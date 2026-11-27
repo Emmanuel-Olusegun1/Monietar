@@ -56,7 +56,7 @@ const PLAN_CONFIG: Record<
     connectedBankLimit: 1,
     cashVaultLimit: 1,
     description:
-      'The essential Monietar experience for everyday merchants who want to move beyond notebooks and start understanding their money.',
+      'The basic Monietar plan for business owners who want to stop relying on notebooks and keep a clear record of their money.',
   },
 
   'growing-merchant': {
@@ -65,7 +65,7 @@ const PLAN_CONFIG: Record<
     connectedBankLimit: 3,
     cashVaultLimit: Infinity,
     description:
-      'For established merchants who need more automation, more connected accounts, and a clearer view of a growing business.',
+      'For business owners who need to connect more bank accounts and keep track of more sales and spending.',
   },
 
   'borderless-pro': {
@@ -74,7 +74,7 @@ const PLAN_CONFIG: Record<
     connectedBankLimit: Infinity,
     cashVaultLimit: Infinity,
     description:
-      'For merchants operating across regions who need deeper financial visibility, multi-currency tracking, and intelligent reporting.',
+      'For business owners who work across different places and use different currencies to run their businesses.',
   },
 };
 
@@ -168,34 +168,6 @@ type Transaction = {
   source: string | null;
 };
 
-type Account = {
-  id: string;
-  business_id: string;
-  name: string;
-  account_type: string;
-  currency: string | null;
-  opening_balance: number | string | null;
-  current_balance: number | string | null;
-  institution: string | null;
-  account_number: string | null;
-  is_default: boolean | null;
-  is_active: boolean | null;
-  user_id: string;
-};
-
-type BankConnection = {
-  id: string;
-  business_id?: string | null;
-  mono_account_id: string | null;
-  mono_display_id: string | null;
-  institution: string | null;
-  account_name: string | null;
-  account_number: string | null;
-  balance: number | string | null;
-  status: string | null;
-  last_sync: string | null;
-};
-
 type CashVault = {
   id: string;
   business_id: string;
@@ -206,8 +178,9 @@ type CashVault = {
 
 type Product = {
   id: string;
-  business_id: string;
   name: string;
+  cost_price: number | string | null;
+  currency: string | null;
   current_stock: number | null;
   available_stock: number | null;
   is_active: boolean | null;
@@ -215,11 +188,16 @@ type Product = {
 
 type Sale = {
   id: string;
-  business_id: string;
+  product_id: string | null;
+  transaction_id: string | null;
+  quantity: number | string;
+  unit_cost: number | string | null;
+  unit_cost_currency: string | null;
   total_amount: number | string;
   currency: string | null;
   status: string | null;
   sale_date: string;
+  created_at: string | null;
 };
 
 type Business = {
@@ -247,12 +225,6 @@ type PeriodRange = {
 /*
 |--------------------------------------------------------------------------
 | Date Helpers
-|--------------------------------------------------------------------------
-|
-| Important:
-| Transactions.date is a DATE column, not a timestamp.
-| We therefore avoid toISOString() for date filtering because it can
-| shift the calendar date depending on timezone.
 |--------------------------------------------------------------------------
 */
 
@@ -325,46 +297,30 @@ function formatDateOnly(date: Date) {
   )}-${String(day).padStart(2, '0')}`;
 }
 
-function addDays(
-  date: Date,
-  amount: number
-) {
+function addDays(date: Date, amount: number) {
   const result = new Date(date);
-
-  result.setDate(
-    result.getDate() + amount
-  );
-
+  result.setDate(result.getDate() + amount);
   return result;
 }
 
 function startOfDay(date: Date) {
   const result = new Date(date);
-
   result.setHours(0, 0, 0, 0);
-
   return result;
 }
 
 function endOfDay(date: Date) {
   const result = new Date(date);
-
   result.setHours(23, 59, 59, 999);
-
   return result;
 }
 
 function startOfWeek(date: Date) {
   const result = startOfDay(date);
-
   const day = result.getDay();
+  const difference = day === 0 ? 6 : day - 1;
 
-  const difference =
-    day === 0 ? 6 : day - 1;
-
-  result.setDate(
-    result.getDate() - difference
-  );
+  result.setDate(result.getDate() - difference);
 
   return result;
 }
@@ -418,8 +374,7 @@ function endOfYear(date: Date) {
 }
 
 function getLagosCalendarDate() {
-  const { year, month, day } =
-    getLagosDateParts();
+  const { year, month, day } = getLagosDateParts();
 
   return new Date(
     year,
@@ -438,24 +393,11 @@ function getPeriodRange(
 ): PeriodRange {
   const today = getLagosCalendarDate();
 
-  /*
-  |--------------------------------------------------------------------------
-  | Today
-  |--------------------------------------------------------------------------
-  */
-
   if (period === 'today') {
     const start = startOfDay(today);
     const end = endOfDay(today);
-
-    const previousStart = addDays(
-      start,
-      -1
-    );
-
-    const previousEnd = endOfDay(
-      previousStart
-    );
+    const previousStart = addDays(start, -1);
+    const previousEnd = endOfDay(previousStart);
 
     return {
       start,
@@ -464,28 +406,12 @@ function getPeriodRange(
       previousEnd,
     };
   }
-
-  /*
-  |--------------------------------------------------------------------------
-  | This Week
-  |--------------------------------------------------------------------------
-  |
-  | Monday -> today.
-  |
-  */
 
   if (period === 'this-week') {
     const start = startOfWeek(now);
     const end = endOfDay(today);
-
-    const previousStart = addDays(
-      start,
-      -7
-    );
-
-    const previousEnd = endOfDay(
-      addDays(today, -7)
-    );
+    const previousStart = addDays(start, -7);
+    const previousEnd = endOfDay(addDays(today, -7));
 
     return {
       start,
@@ -494,15 +420,6 @@ function getPeriodRange(
       previousEnd,
     };
   }
-
-  /*
-  |--------------------------------------------------------------------------
-  | This Month
-  |--------------------------------------------------------------------------
-  |
-  | First day of current month -> today.
-  |
-  */
 
   if (period === 'this-month') {
     const start = startOfMonth(now);
@@ -517,18 +434,10 @@ function getPeriodRange(
     return {
       start,
       end,
-      previousStart:
-        startOfMonth(previousMonth),
-      previousEnd:
-        endOfMonth(previousMonth),
+      previousStart: startOfMonth(previousMonth),
+      previousEnd: endOfMonth(previousMonth),
     };
   }
-
-  /*
-  |--------------------------------------------------------------------------
-  | Last Month
-  |--------------------------------------------------------------------------
-  */
 
   if (period === 'last-month') {
     const lastMonth = new Date(
@@ -546,21 +455,10 @@ function getPeriodRange(
     return {
       start: startOfMonth(lastMonth),
       end: endOfMonth(lastMonth),
-      previousStart:
-        startOfMonth(previousMonth),
-      previousEnd:
-        endOfMonth(previousMonth),
+      previousStart: startOfMonth(previousMonth),
+      previousEnd: endOfMonth(previousMonth),
     };
   }
-
-  /*
-  |--------------------------------------------------------------------------
-  | This Year
-  |--------------------------------------------------------------------------
-  |
-  | January 1 -> today.
-  |
-  */
 
   const start = startOfYear(now);
   const end = endOfDay(today);
@@ -574,18 +472,12 @@ function getPeriodRange(
   return {
     start,
     end,
-    previousStart:
-      startOfYear(previousYear),
-    previousEnd:
-      endOfYear(previousYear),
+    previousStart: startOfYear(previousYear),
+    previousEnd: endOfYear(previousYear),
   };
 }
 
 function dateToISO(date: Date) {
-  /*
-   * Never use date.toISOString() here.
-   * This is a calendar date for a DATE column.
-   */
   return formatDateOnly(date);
 }
 
@@ -604,33 +496,20 @@ function formatCurrency(
   ).toLocaleString('en-NG')}`;
 }
 
-function formatPercentage(
-  value: number | null
-) {
-  if (
-    value === null ||
-    !Number.isFinite(value)
-  ) {
+function formatPercentage(value: number | null) {
+  if (value === null || !Number.isFinite(value)) {
     return '—';
   }
 
-  return `${
-    value > 0 ? '+' : ''
-  }${value.toFixed(1)}%`;
+  return `${value > 0 ? '+' : ''}${value.toFixed(1)}%`;
 }
 
 function toNumber(
-  value:
-    | number
-    | string
-    | null
-    | undefined
+  value: number | string | null | undefined
 ) {
   const parsed = Number(value ?? 0);
 
-  return Number.isFinite(parsed)
-    ? parsed
-    : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function calculateChange(
@@ -638,77 +517,110 @@ function calculateChange(
   previous: number
 ) {
   if (previous === 0) {
-    if (current === 0) {
-      return 0;
-    }
-
+    if (current === 0) return 0;
     return 100;
   }
 
-  return (
-    ((current - previous) / previous) *
-    100
-  );
+  return ((current - previous) / previous) * 100;
 }
 
-function getTransactionAmount(
-  transaction: Transaction
-) {
-  const amountBase =
-    transaction.amount_base;
+function getTransactionAmount(transaction: Transaction): number {
+  const currency = (transaction.currency || 'NGN').toUpperCase();
+  const amount = toNumber(transaction.amount);
+  const rate = toNumber(transaction.exchange_rate);
 
-  if (
-    amountBase !== null &&
-    amountBase !== undefined &&
-    Number(amountBase) !== 0
-  ) {
-    return toNumber(amountBase);
+  if (currency === 'NGN') {
+    const storedBase = toNumber(transaction.amount_base);
+    return storedBase !== 0 ? storedBase : amount;
   }
 
-  return toNumber(transaction.amount);
+  if (currency === 'XOF') {
+    if (rate <= 0 || rate === 1) return 0;
+
+    const storedBase = toNumber(transaction.amount_base);
+    return storedBase !== 0 ? storedBase : amount * rate;
+  }
+
+  return 0;
 }
 
-function getIncome(
-  transactions: Transaction[]
-) {
+function getSaleRevenueBase(sale: Sale): number {
+  if (sale.transaction_id) return 0;
+
+  const currency = (sale.currency || 'NGN').toUpperCase();
+
+  return currency === 'NGN' ? toNumber(sale.total_amount) : 0;
+}
+
+function getCostOfGoodsSold(
+  saleRows: Sale[],
+  productsById: Map<string, Product>,
+  transactionsById: Map<string, Transaction>
+): number {
+  return saleRows.reduce((total, sale) => {
+    if (!sale.product_id) return total;
+
+    const product = productsById.get(sale.product_id);
+    if (!product) return total;
+
+    const unitCost =
+      sale.unit_cost !== null && sale.unit_cost !== undefined
+        ? toNumber(sale.unit_cost)
+        : toNumber(product.cost_price);
+
+    const costCurrency = (
+      sale.unit_cost_currency ||
+      product.currency ||
+      sale.currency ||
+      'NGN'
+    ).toUpperCase();
+
+    let costInNgn = unitCost;
+
+    if (costCurrency === 'XOF') {
+      if (!sale.transaction_id) return total;
+
+      const linked = transactionsById.get(sale.transaction_id);
+      const rate = toNumber(linked?.exchange_rate);
+
+      if (
+        (linked?.currency || '').toUpperCase() !== 'XOF' ||
+        rate <= 1
+      ) {
+        return total;
+      }
+
+      costInNgn *= rate;
+    } else if (costCurrency !== 'NGN') {
+      return total;
+    }
+
+    return total + toNumber(sale.quantity) * costInNgn;
+  }, 0);
+}
+
+function getIncome(transactions: Transaction[]) {
   return transactions
-    .filter(
-      (transaction) =>
-        transaction.type === 'income'
-    )
+    .filter((transaction) => transaction.type === 'income')
     .reduce(
       (total, transaction) =>
-        total +
-        getTransactionAmount(
-          transaction
-        ),
+        total + getTransactionAmount(transaction),
       0
     );
 }
 
-function getExpenses(
-  transactions: Transaction[]
-) {
+function getExpenses(transactions: Transaction[]) {
   return transactions
-    .filter(
-      (transaction) =>
-        transaction.type === 'expense'
-    )
+    .filter((transaction) => transaction.type === 'expense')
     .reduce(
       (total, transaction) =>
-        total +
-        getTransactionAmount(
-          transaction
-        ),
+        total + getTransactionAmount(transaction),
       0
     );
 }
 
 function getUserDisplayName(
-  metadata: Record<
-    string,
-    unknown
-  > | null,
+  metadata: Record<string, unknown> | null,
   email: string | undefined
 ) {
   if (metadata) {
@@ -728,32 +640,23 @@ function getUserDisplayName(
     }
 
     const firstName =
-      typeof metadata.first_name ===
-      'string'
+      typeof metadata.first_name === 'string'
         ? metadata.first_name.trim()
         : '';
 
     const lastName =
-      typeof metadata.last_name ===
-      'string'
+      typeof metadata.last_name === 'string'
         ? metadata.last_name.trim()
         : '';
 
-    const combinedName = [
-      firstName,
-      lastName,
-    ]
+    const combinedName = [firstName, lastName]
       .filter(Boolean)
       .join(' ');
 
-    if (combinedName) {
-      return combinedName;
-    }
+    if (combinedName) return combinedName;
   }
 
-  if (!email) {
-    return 'there';
-  }
+  if (!email) return 'there';
 
   const localPart = email.split('@')[0];
 
@@ -761,9 +664,7 @@ function getUserDisplayName(
     .replace(/[._-]+/g, ' ')
     .trim();
 
-  if (!cleaned) {
-    return 'there';
-  }
+  if (!cleaned) return 'there';
 
   return cleaned
     .split(' ')
@@ -783,24 +684,17 @@ function formatTransactionDate(
     ? new Date(createdAt)
     : parseDateOnly(date);
 
-  if (
-    Number.isNaN(
-      dateValue.getTime()
-    )
-  ) {
+  if (Number.isNaN(dateValue.getTime())) {
     return date;
   }
 
-  return new Intl.DateTimeFormat(
-    'en-NG',
-    {
-      timeZone: BUSINESS_TIME_ZONE,
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    }
-  ).format(dateValue);
+  return new Intl.DateTimeFormat('en-NG', {
+    timeZone: BUSINESS_TIME_ZONE,
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(dateValue);
 }
 
 /*
@@ -813,8 +707,7 @@ function getChartRange(
   period: PeriodKey,
   now = getLagosCalendarDate()
 ) {
-  const selectedRange =
-    getPeriodRange(period, now);
+  const selectedRange = getPeriodRange(period, now);
 
   return {
     start: selectedRange.start,
@@ -826,95 +719,42 @@ function getTodayChartDays(
   transactions: Transaction[],
   now = new Date()
 ): CashFlowDay[] {
-  const todayString =
-    getLagosDateString(now);
-
-  /*
-  |--------------------------------------------------------------------------
-  | Six 4-hour blocks
-  |--------------------------------------------------------------------------
-  |
-  | 12 AM
-  | 4 AM
-  | 8 AM
-  | 12 PM
-  | 4 PM
-  | 8 PM
-  |
-  */
+  const todayString = getLagosDateString(now);
 
   const buckets = [
-    {
-      start: 0,
-      end: 3,
-      label: '12 AM',
-    },
-    {
-      start: 4,
-      end: 7,
-      label: '4 AM',
-    },
-    {
-      start: 8,
-      end: 11,
-      label: '8 AM',
-    },
-    {
-      start: 12,
-      end: 15,
-      label: '12 PM',
-    },
-    {
-      start: 16,
-      end: 19,
-      label: '4 PM',
-    },
-    {
-      start: 20,
-      end: 23,
-      label: '8 PM',
-    },
+    { start: 0, end: 3, label: '12 AM' },
+    { start: 4, end: 7, label: '4 AM' },
+    { start: 8, end: 11, label: '8 AM' },
+    { start: 12, end: 15, label: '12 PM' },
+    { start: 16, end: 19, label: '4 PM' },
+    { start: 20, end: 23, label: '8 PM' },
   ];
 
-  return buckets.map(
-    (bucket, index) => {
-      const bucketTransactions =
-        transactions.filter(
-          (transaction) => {
-            if (
-              transaction.date !==
-                todayString ||
-              !transaction.created_at
-            ) {
-              return false;
-            }
+  return buckets.map((bucket, index) => {
+    const bucketTransactions = transactions.filter(
+      (transaction) => {
+        if (
+          transaction.date !== todayString ||
+          !transaction.created_at
+        ) {
+          return false;
+        }
 
-            const hour =
-              getLagosHour(
-                new Date(
-                  transaction.created_at
-                )
-              );
-
-            return (
-              hour >= bucket.start &&
-              hour <= bucket.end
-            );
-          }
+        const hour = getLagosHour(
+          new Date(transaction.created_at)
         );
 
-      return {
-        key: `today-${index}`,
-        label: bucket.label,
-        income: getIncome(
-          bucketTransactions
-        ),
-        expenses: getExpenses(
-          bucketTransactions
-        ),
-      };
-    }
-  );
+        return hour >= bucket.start && hour <= bucket.end;
+      }
+    );
+
+    return {
+      key: `today-${index}`,
+      label: bucket.label,
+      income: getIncome(bucketTransactions),
+      expenses: getExpenses(bucketTransactions),
+    };
+  });
 }
 
 function getChartDays(
@@ -922,184 +762,89 @@ function getChartDays(
   transactions: Transaction[],
   now = new Date()
 ): CashFlowDay[] {
-  /*
-  |--------------------------------------------------------------------------
-  | Today
-  |--------------------------------------------------------------------------
-  */
-
   if (period === 'today') {
-    return getTodayChartDays(
-      transactions,
-      now
-    );
+    return getTodayChartDays(transactions, now);
   }
 
-  const {
-    start,
-    end,
-  } = getChartRange(
+  const { start, end } = getChartRange(
     period,
     getLagosCalendarDate()
   );
 
-  /*
-  |--------------------------------------------------------------------------
-  | This Year
-  |--------------------------------------------------------------------------
-  |
-  | January -> current month.
-  |
-  */
-
   if (period === 'this-year') {
-    const startYear =
-      start.getFullYear();
-
-    const currentMonth =
-      getLagosDateParts(now).month - 1;
+    const startYear = start.getFullYear();
+    const currentMonth = getLagosDateParts(now).month - 1;
 
     const days: CashFlowDay[] = [];
 
-    for (
-      let month = 0;
-      month <= currentMonth;
-      month++
-    ) {
-      const bucketStart =
-        new Date(
-          startYear,
-          month,
-          1
-        );
+    for (let month = 0; month <= currentMonth; month++) {
+      const bucketStart = new Date(startYear, month, 1);
 
       const bucketEnd =
         month === currentMonth
           ? end
-          : endOfMonth(
-              bucketStart
-            );
+          : endOfMonth(bucketStart);
 
-      const bucketTransactions =
-        transactions.filter(
-          (transaction) => {
-            const transactionDate =
-              parseDateOnly(
-                transaction.date
-              );
+      const bucketTransactions = transactions.filter(
+        (transaction) => {
+          const transactionDate = parseDateOnly(transaction.date);
 
-            return (
-              transactionDate >=
-                bucketStart &&
-              transactionDate <=
-                bucketEnd
-            );
-          }
-        );
+          return (
+            transactionDate >= bucketStart &&
+            transactionDate <= bucketEnd
+          );
+        }
+      );
 
       days.push({
         key: `year-${startYear}-${month}`,
-        label:
-          bucketStart.toLocaleDateString(
-            'en-NG',
-            {
-              month: 'short',
-            }
-          ),
-        income:
-          getIncome(
-            bucketTransactions
-          ),
-        expenses:
-          getExpenses(
-            bucketTransactions
-          ),
+        label: bucketStart.toLocaleDateString('en-NG', {
+          month: 'short',
+        }),
+        income: getIncome(bucketTransactions),
+        expenses: getExpenses(bucketTransactions),
       });
     }
 
     return days;
   }
 
-  /*
-  |--------------------------------------------------------------------------
-  | Daily periods
-  |--------------------------------------------------------------------------
-  |
-  | This week / this month / last month use actual calendar days.
-  |--------------------------------------------------------------------------
-  */
-
-  const startDate =
-    startOfDay(start);
-
-  const endDate =
-    startOfDay(end);
+  const startDate = startOfDay(start);
+  const endDate = startOfDay(end);
 
   const totalDays =
     Math.floor(
-      (endDate.getTime() -
-        startDate.getTime()) /
+      (endDate.getTime() - startDate.getTime()) /
         DAY_IN_MS
     ) + 1;
 
   const days: CashFlowDay[] = [];
 
-  for (
-    let index = 0;
-    index < totalDays;
-    index++
-  ) {
-    const bucketStart =
-      addDays(
-        startDate,
-        index
-      );
+  for (let index = 0; index < totalDays; index++) {
+    const bucketStart = addDays(startDate, index);
+    const dateString = formatDateOnly(bucketStart);
 
-    const dateString =
-      formatDateOnly(
-        bucketStart
-      );
-
-    const bucketTransactions =
-      transactions.filter(
-        (transaction) =>
-          transaction.date ===
-          dateString
-      );
+    const bucketTransactions = transactions.filter(
+      (transaction) => transaction.date === dateString
+    );
 
     let label = '';
 
-    if (
-      period === 'this-week'
-    ) {
-      label =
-        bucketStart.toLocaleDateString(
-          'en-NG',
-          {
-            weekday: 'short',
-          }
-        );
+    if (period === 'this-week') {
+      label = bucketStart.toLocaleDateString('en-NG', {
+        weekday: 'short',
+      });
     } else {
-      label =
-        bucketStart.toLocaleDateString(
-          'en-NG',
-          {
-            day: 'numeric',
-          }
-        );
+      label = bucketStart.toLocaleDateString('en-NG', {
+        day: 'numeric',
+      });
     }
 
     days.push({
       key: `${dateString}-${index}`,
       label,
-      income:
-        getIncome(
-          bucketTransactions
-        ),
-      expenses:
-        getExpenses(
-          bucketTransactions
-        ),
+      income: getIncome(bucketTransactions),
+      expenses: getExpenses(bucketTransactions),
     });
   }
 
@@ -1113,16 +858,10 @@ function getChartDays(
 */
 
 function getGreeting() {
-  const hour =
-    getLagosHour();
+  const hour = getLagosHour();
 
-  if (hour < 12) {
-    return 'Good morning';
-  }
-
-  if (hour < 17) {
-    return 'Good afternoon';
-  }
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
 
   return 'Good evening';
 }
@@ -1134,91 +873,44 @@ function getGreeting() {
 */
 
 export default function OverviewPage() {
-  const supabase = useMemo(
-    () => createClient(),
-    []
+  const supabase = useMemo(() => createClient(), []);
+
+  const [currentPlan, setCurrentPlan] = useState<Plan>(
+    'retail-starter'
   );
 
-  const [currentPlan, setCurrentPlan] =
-    useState<Plan>(
-      'retail-starter'
-    );
+  const [selectedPeriod, setSelectedPeriod] =
+    useState<PeriodKey>('this-month');
 
-  const [
-    selectedPeriod,
-    setSelectedPeriod,
-  ] = useState<PeriodKey>(
-    'this-month'
-  );
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
 
-  const [periodOpen, setPeriodOpen] =
-    useState(false);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [previousTransactions, setPreviousTransactions] =
+    useState<Transaction[]>([]);
+  const [recentTransactions, setRecentTransactions] =
+    useState<Transaction[]>([]);
 
-  const [hoveredDay, setHoveredDay] =
-    useState<string | null>(null);
+  const [cashVaults, setCashVaults] = useState<CashVault[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [previousSales, setPreviousSales] = useState<Sale[]>([]);
 
-  const [
-    transactions,
-    setTransactions,
-  ] = useState<Transaction[]>([]);
-
-  const [
-    previousTransactions,
-    setPreviousTransactions,
-  ] = useState<Transaction[]>([]);
-
-  const [
-    recentTransactions,
-    setRecentTransactions,
-  ] = useState<Transaction[]>([]);
-
-  const [business, setBusiness] =
-    useState<Business | null>(
-      null
-    );
-
-  const [accounts, setAccounts] =
-    useState<Account[]>([]);
-
-  const [
-    bankConnections,
-    setBankConnections,
-  ] = useState<BankConnection[]>(
-    []
-  );
-
-  const [
-    cashVaults,
-    setCashVaults,
-  ] = useState<CashVault[]>(
-    []
-  );
-
-  const [products, setProducts] =
-    useState<Product[]>([]);
-
-  const [sales, setSales] =
-    useState<Sale[]>([]);
+  const [allTimeTransactions, setAllTimeTransactions] =
+    useState<Transaction[]>([]);
+  const [allTimeSales, setAllTimeSales] = useState<Sale[]>([]);
 
   const [
     automaticTransactionCount,
     setAutomaticTransactionCount,
   ] = useState(0);
 
-  const [userName, setUserName] =
-    useState('there');
+  const [userName, setUserName] = useState('there');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState<string | null>(null);
-
-  const plan =
-    PLAN_CONFIG[currentPlan];
-
-  const period =
-    PERIODS[selectedPeriod];
+  const plan = PLAN_CONFIG[currentPlan];
+  const period = PERIODS[selectedPeriod];
 
   /*
   |--------------------------------------------------------------------------
@@ -1237,17 +929,15 @@ export default function OverviewPage() {
         const {
           data: { session },
           error: authError,
-        } =
-          await supabase.auth.getSession();
+        } = await supabase.auth.getSession();
+
         const user = session?.user ?? null;
 
-        if (authError) {
-          throw authError;
-        }
+        if (authError) throw authError;
 
         if (!user) {
           throw new Error(
-            'You must be signed in to view your overview.'
+            'Please sign in to see your business information.'
           );
         }
 
@@ -1257,23 +947,16 @@ export default function OverviewPage() {
         |--------------------------------------------------------------------------
         */
 
-        const metadata =
-          user.user_metadata || {};
+        const metadata = user.user_metadata || {};
 
-        const userPlan =
-          normalizePlan(
-            metadata.subscription_plan ??
-              metadata.plan
-          );
+        const userPlan = normalizePlan(
+          metadata.subscription_plan ?? metadata.plan
+        );
 
-        const displayName =
-          getUserDisplayName(
-            metadata as Record<
-              string,
-              unknown
-            >,
-            user.email
-          );
+        const displayName = getUserDisplayName(
+          metadata as Record<string, unknown>,
+          user.email
+        );
 
         if (mounted) {
           setCurrentPlan(userPlan);
@@ -1291,19 +974,15 @@ export default function OverviewPage() {
           end,
           previousStart,
           previousEnd,
-        } = getPeriodRange(
-          selectedPeriod
+        } = getPeriodRange(selectedPeriod);
+
+        const currentMonthStart = startOfMonth(
+          getLagosCalendarDate()
         );
 
-        const currentMonthStart =
-          startOfMonth(
-            getLagosCalendarDate()
-          );
-
-        const currentMonthEnd =
-          endOfDay(
-            getLagosCalendarDate()
-          );
+        const currentMonthEnd = endOfDay(
+          getLagosCalendarDate()
+        );
 
         /*
         |--------------------------------------------------------------------------
@@ -1316,52 +995,49 @@ export default function OverviewPage() {
           error: businessError,
         } = await supabase
           .from('businesses')
-          .select(
-            `
-              id,
-              owner_id,
-              name,
-              currency,
-              is_active
-            `
-          )
-          .eq(
-            'owner_id',
-            user.id
-          )
-          .eq(
-            'is_active',
-            true
-          )
+          .select(`
+            id,
+            owner_id,
+            name,
+            currency,
+            is_active
+          `)
+          .eq('owner_id', user.id)
+          .eq('is_active', true)
           .order('created_at', {
             ascending: true,
           });
 
         if (businessError) {
-          console.error('Failed to load business record:', businessError);
+          console.error(
+            'Failed to load business record:',
+            businessError
+          );
         }
 
         let activeBusiness =
           (businesses?.[0] ?? null) as Business | null;
 
         if (!activeBusiness) {
-          const provisionResponse = await fetch('/api/business/provision', {
-            method: 'POST',
-          });
+          const provisionResponse = await fetch(
+            '/api/business/provision',
+            {
+              method: 'POST',
+            }
+          );
+
           const provisionData = await provisionResponse.json();
 
           if (!provisionResponse.ok) {
             console.error(
-              'Could not provision a business profile for the overview:',
-              provisionData.error || 'Unknown provisioning error'
+              'Could not create a business profile for the overview:',
+              provisionData.error || 'Unknown error'
             );
           } else {
-            activeBusiness = (provisionData.business ?? null) as Business | null;
+            activeBusiness = (
+              provisionData.business ?? null
+            ) as Business | null;
           }
-        }
-
-        if (mounted) {
-          setBusiness(activeBusiness);
         }
 
         /*
@@ -1382,6 +1058,7 @@ export default function OverviewPage() {
           created_at,
           status,
           currency,
+          exchange_rate,
           amount_base,
           reference,
           notes,
@@ -1395,47 +1072,22 @@ export default function OverviewPage() {
         |--------------------------------------------------------------------------
         */
 
-        let currentQuery =
-          supabase
-            .from('transactions')
-            .select(
-              transactionSelect
-            )
-            .eq(
-              'user_id',
-              user.id
-            )
-            .eq(
-              'status',
-              'completed'
-            )
-            .eq(
-              'is_deleted',
-              false
-            )
-            .gte(
-              'date',
-              dateToISO(start)
-            )
-            .lte(
-              'date',
-              dateToISO(end)
-            );
+        let currentQuery = supabase
+          .from('transactions')
+          .select(transactionSelect)
+          .eq('user_id', user.id)
+          .eq('status', 'completed')
+          .eq('is_deleted', false)
+          .gte('date', dateToISO(start))
+          .lte('date', dateToISO(end));
 
-        /*
-        |--------------------------------------------------------------------------
-        | Business Scope
-        |--------------------------------------------------------------------------
-        */
-
-        currentQuery =
-          currentQuery
-            .order('date', {
-              ascending: false,
-            })
-            .order('created_at', {
-              ascending: false,
-            });
+        currentQuery = currentQuery
+          .order('date', {
+            ascending: false,
+          })
+          .order('created_at', {
+            ascending: false,
+          });
 
         /*
         |--------------------------------------------------------------------------
@@ -1443,61 +1095,30 @@ export default function OverviewPage() {
         |--------------------------------------------------------------------------
         */
 
-        let previousQuery =
-          supabase
-            .from('transactions')
-            .select(
-              transactionSelect
-            )
-            .eq(
-              'user_id',
-              user.id
-            )
-            .eq(
-              'status',
-              'completed'
-            )
-            .eq(
-              'is_deleted',
-              false
-            );
+        let previousQuery = supabase
+          .from('transactions')
+          .select(transactionSelect)
+          .eq('user_id', user.id)
+          .eq('status', 'completed')
+          .eq('is_deleted', false);
 
-        if (
-          previousStart &&
-          previousEnd
-        ) {
-          previousQuery =
-            previousQuery
-              .gte(
-                'date',
-                dateToISO(
-                  previousStart
-                )
-              )
-              .lte(
-                'date',
-                dateToISO(
-                  previousEnd
-                )
-              );
+        if (previousStart && previousEnd) {
+          previousQuery = previousQuery
+            .gte('date', dateToISO(previousStart))
+            .lte('date', dateToISO(previousEnd));
 
-          previousQuery =
-            previousQuery
-              .order('date', {
-                ascending: false,
-              })
-              .order(
-                'created_at',
-                {
-                  ascending: false,
-                }
-              );
+          previousQuery = previousQuery
+            .order('date', {
+              ascending: false,
+            })
+            .order('created_at', {
+              ascending: false,
+            });
         } else {
-          previousQuery =
-            previousQuery.eq(
-              'id',
-              '00000000-0000-0000-0000-000000000000'
-            );
+          previousQuery = previousQuery.eq(
+            'id',
+            '00000000-0000-0000-0000-000000000000'
+          );
         }
 
         /*
@@ -1506,89 +1127,46 @@ export default function OverviewPage() {
         |--------------------------------------------------------------------------
         */
 
-        let recentQuery =
-          supabase
-            .from('transactions')
-            .select(
-              transactionSelect
-            )
-            .eq(
-              'user_id',
-              user.id
-            )
-            .eq(
-              'status',
-              'completed'
-            )
-            .eq(
-              'is_deleted',
-              false
-            );
+        let recentQuery = supabase
+          .from('transactions')
+          .select(transactionSelect)
+          .eq('user_id', user.id)
+          .eq('status', 'completed')
+          .eq('is_deleted', false);
 
-        recentQuery =
-          recentQuery
-            .order('date', {
-              ascending: false,
-            })
-            .order(
-              'created_at',
-              {
-                ascending: false,
-              }
-            )
-            .limit(4);
+        recentQuery = recentQuery
+          .order('date', {
+            ascending: false,
+          })
+          .order('created_at', {
+            ascending: false,
+          })
+          .limit(4);
 
         /*
         |--------------------------------------------------------------------------
-        | Automatic Transactions — Current Month
+        | Automatically Added Bank Records — Current Month
         |--------------------------------------------------------------------------
-        |
-        | This count is intentionally independent of the selected
-        | dashboard period because the plan limit is monthly.
-        |
         */
 
-        let automaticQuery =
-          supabase
-            .from('transactions')
-            .select(
-              `
-                id,
-                source
-              `,
-              {
-                count: 'exact',
-                head: true,
-              }
-            )
-            .eq(
-              'user_id',
-              user.id
-            )
-            .eq(
-              'status',
-              'completed'
-            )
-            .eq(
-              'is_deleted',
-              false
-            )
-            .neq(
-              'source',
-              'manual'
-            )
-            .gte(
-              'date',
-              dateToISO(
-                currentMonthStart
-              )
-            )
-            .lte(
-              'date',
-              dateToISO(
-                currentMonthEnd
-              )
-            );
+        let automaticQuery = supabase
+          .from('transactions')
+          .select(
+            `
+              id,
+              source
+            `,
+            {
+              count: 'exact',
+              head: true,
+            }
+          )
+          .eq('user_id', user.id)
+          .eq('status', 'completed')
+          .eq('is_deleted', false)
+          .neq('source', 'manual')
+          .gte('date', dateToISO(currentMonthStart))
+          .lte('date', dateToISO(currentMonthEnd));
 
         /*
         |--------------------------------------------------------------------------
@@ -1596,36 +1174,16 @@ export default function OverviewPage() {
         |--------------------------------------------------------------------------
         */
 
-        let accountsResult:
-          | {
-              data: Account[] | null;
-              error: Error | null;
-            }
-          | null = null;
-
-        let bankConnectionsResult:
-          | {
-              data:
-                | BankConnection[]
-                | null;
-              error: Error | null;
-            }
-          | null = null;
-
         let cashVaultsResult:
           | {
-              data:
-                | CashVault[]
-                | null;
+              data: CashVault[] | null;
               error: Error | null;
             }
           | null = null;
 
         let productsResult:
           | {
-              data:
-                | Product[]
-                | null;
+              data: Product[] | null;
               error: Error | null;
             }
           | null = null;
@@ -1637,153 +1195,83 @@ export default function OverviewPage() {
             }
           | null = null;
 
+        let previousSalesResult:
+          | {
+              data: Sale[] | null;
+              error: Error | null;
+            }
+          | null = null;
+
+        let allTimeSalesResult:
+          | {
+              data: Sale[] | null;
+              error: Error | null;
+            }
+          | null = null;
+
         if (activeBusiness) {
-          const businessId =
-            activeBusiness.id;
+          const businessId = activeBusiness.id;
 
-          const [
-            accountsResponse,
-            bankConnectionsResponse,
-            cashVaultsResponse,
-            productsResponse,
-            salesResponse,
-          ] = await Promise.all([
-            supabase
-              .from('accounts')
-              .select(
-                `
-                  id,
-                  business_id,
-                  name,
-                  account_type,
-                  currency,
-                  opening_balance,
-                  current_balance,
-                  institution,
-                  account_number,
-                  is_default,
-                  is_active,
-                  user_id
-                `
-              )
-              .eq(
-                'business_id',
-                businessId
-              )
-              .eq(
-                'is_active',
-                true
-              ),
+          const cashVaultsResponse = await supabase
+            .from('cash_vaults')
+            .select(`
+              id,
+              business_id,
+              name,
+              currency,
+              balance
+            `)
+            .eq('business_id', businessId);
 
-            supabase
-              .from(
-                'bank_connections'
-              )
-              .select(
-                `
-                  id,
-                  mono_account_id,
-                  mono_display_id,
-                  institution,
-                  account_name,
-                  account_number,
-                  balance,
-                  status,
-                  last_sync,
-                  business_id
-                `
-              )
-              .eq(
-                'business_id',
-                businessId
-              )
-              .in(
-                'status',
-                ['active', 'connected']
-              ),
-
-            supabase
-              .from('cash_vaults')
-              .select(
-                `
-                  id,
-                  business_id,
-                  name,
-                  currency,
-                  balance
-                `
-              )
-              .eq(
-                'business_id',
-                businessId
-              ),
-
-            supabase
-              .from('products')
-              .select(
-                `
-                  id,
-                  business_id,
-                  name,
-                  current_stock,
-                  available_stock,
-                  is_active
-                `
-              )
-              .eq(
-                'business_id',
-                businessId
-              )
-              .eq(
-                'is_active',
-                true
-              ),
-
-            supabase
-              .from('sales')
-              .select(
-                `
-                  id,
-                  business_id,
-                  total_amount,
-                  currency,
-                  status,
-                  sale_date
-                `
-              )
-              .eq(
-                'business_id',
-                businessId
-              )
-              .eq(
-                'status',
-                'completed'
-              )
-              .gte(
-                'sale_date',
-                dateToISO(start)
-              )
-              .lte(
-                'sale_date',
-                dateToISO(end)
-              ),
-          ]);
-
-          accountsResult =
-            accountsResponse;
-
-          bankConnectionsResult =
-            bankConnectionsResponse;
-
-          cashVaultsResult =
-            cashVaultsResponse;
-
-          productsResult =
-            productsResponse;
-
-          salesResult =
-            salesResponse;
+          cashVaultsResult = cashVaultsResponse;
         }
+
+        // Products and sales belong to the signed-in user.
+        [productsResult, salesResult] = await Promise.all([
+          supabase
+            .from('products')
+            .select(`
+              id, name, cost_price, currency,
+              current_stock, available_stock, is_active
+            `)
+            .eq('user_id', user.id),
+
+          supabase
+            .from('sales')
+            .select(`
+              id, product_id, transaction_id, quantity,
+              unit_cost, unit_cost_currency, total_amount,
+              currency, status, sale_date, created_at
+            `)
+            .eq('user_id', user.id)
+            .eq('status', 'completed')
+            .gte('sale_date', dateToISO(start))
+            .lte('sale_date', dateToISO(end)),
+        ]);
+
+        if (previousStart && previousEnd) {
+          previousSalesResult = await supabase
+            .from('sales')
+            .select(`
+              id, product_id, transaction_id, quantity,
+              unit_cost, unit_cost_currency, total_amount,
+              currency, status, sale_date, created_at
+            `)
+            .eq('user_id', user.id)
+            .eq('status', 'completed')
+            .gte('sale_date', dateToISO(previousStart))
+            .lte('sale_date', dateToISO(previousEnd));
+        }
+
+        allTimeSalesResult = await supabase
+          .from('sales')
+          .select(`
+            id, product_id, transaction_id, quantity,
+            unit_cost, unit_cost_currency, total_amount,
+            currency, status, sale_date, created_at
+          `)
+          .eq('user_id', user.id)
+          .eq('status', 'completed');
 
         /*
         |--------------------------------------------------------------------------
@@ -1796,127 +1284,116 @@ export default function OverviewPage() {
           previousResult,
           recentResult,
           automaticResult,
+          allTimeTransactionsResult,
         ] = await Promise.all([
           currentQuery,
           previousQuery,
           recentQuery,
           automaticQuery,
+          supabase
+            .from('transactions')
+            .select(transactionSelect)
+            .eq('user_id', user.id)
+            .eq('status', 'completed')
+            .eq('is_deleted', false),
         ]);
 
-        if (currentResult.error) {
-          throw currentResult.error;
-        }
-
-        if (previousResult.error) {
-          throw previousResult.error;
-        }
-
-        if (recentResult.error) {
-          throw recentResult.error;
-        }
-
-        if (automaticResult.error) {
-          throw automaticResult.error;
-        }
-
-        if (accountsResult?.error) {
-          console.error('Failed to load accounts:', accountsResult.error);
-        }
-
-        if (bankConnectionsResult?.error) {
-          console.error(
-            'Failed to load bank connections:',
-            bankConnectionsResult.error
-          );
+        if (currentResult.error) throw currentResult.error;
+        if (previousResult.error) throw previousResult.error;
+        if (recentResult.error) throw recentResult.error;
+        if (automaticResult.error) throw automaticResult.error;
+        if (allTimeTransactionsResult.error) {
+          throw allTimeTransactionsResult.error;
         }
 
         if (cashVaultsResult?.error) {
-          console.error('Failed to load cash vaults:', cashVaultsResult.error);
+          console.error(
+            'Failed to load saved cash:',
+            cashVaultsResult.error
+          );
         }
 
         if (productsResult?.error) {
-          console.error('Failed to load products:', productsResult.error);
+          console.error(
+            'Failed to load products:',
+            productsResult.error
+          );
         }
 
         if (salesResult?.error) {
-          console.error('Failed to load sales:', salesResult.error);
+          console.error(
+            'Failed to load sales:',
+            salesResult.error
+          );
         }
 
-        if (!mounted) {
-          return;
+        if (previousSalesResult?.error) {
+          console.error(
+            'Failed to load earlier sales:',
+            previousSalesResult.error
+          );
         }
+
+        if (allTimeSalesResult?.error) {
+          console.error(
+            'Failed to load all sales:',
+            allTimeSalesResult.error
+          );
+        }
+
+        if (!mounted) return;
 
         setTransactions(
-          (currentResult.data ??
-            []) as Transaction[]
+          (currentResult.data ?? []) as Transaction[]
         );
 
         setPreviousTransactions(
-          (previousResult.data ??
-            []) as Transaction[]
+          (previousResult.data ?? []) as Transaction[]
         );
 
         setRecentTransactions(
-          (recentResult.data ??
-            []) as Transaction[]
+          (recentResult.data ?? []) as Transaction[]
         );
 
         setAutomaticTransactionCount(
           automaticResult.count ?? 0
         );
 
-        setAccounts(
-          accountsResult?.data ??
-            []
+        setCashVaults(cashVaultsResult?.data ?? []);
+        setProducts(productsResult?.data ?? []);
+        setSales(salesResult?.data ?? []);
+
+        setPreviousSales(previousSalesResult?.data ?? []);
+
+        setAllTimeTransactions(
+          (allTimeTransactionsResult.data ?? []) as Transaction[]
         );
 
-        setBankConnections(
-          bankConnectionsResult?.data ??
-            []
-        );
-
-        setCashVaults(
-          cashVaultsResult?.data ??
-            []
-        );
-
-        setProducts(
-          productsResult?.data ??
-            []
-        );
-
-        setSales(
-          salesResult?.data ??
-            []
-        );
+        setAllTimeSales(allTimeSalesResult?.data ?? []);
       } catch (loadError) {
         console.error(
           'Failed to load dashboard overview:',
           loadError
         );
 
-        if (!mounted) {
-          return;
-        }
+        if (!mounted) return;
 
         setError(
           loadError instanceof Error
             ? loadError.message
-            : 'We could not load your business overview.'
+            : 'We could not load your business information.'
         );
 
         setTransactions([]);
         setPreviousTransactions([]);
         setRecentTransactions([]);
-        setBusiness(null);
-        setAccounts([]);
-        setBankConnections([]);
         setCashVaults([]);
         setProducts([]);
         setSales([]);
-        setAutomaticTransactionCount(
-          0
-        );
+        setPreviousSales([]);
+        setAllTimeTransactions([]);
+        setAllTimeSales([]);
+        setAutomaticTransactionCount(0);
       } finally {
         if (mounted) {
           setLoading(false);
@@ -1929,10 +1406,7 @@ export default function OverviewPage() {
     return () => {
       mounted = false;
     };
-  }, [
-    selectedPeriod,
-    supabase,
-  ]);
+  }, [selectedPeriod, supabase]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1940,190 +1414,148 @@ export default function OverviewPage() {
   |--------------------------------------------------------------------------
   */
 
-  const moneyIn = useMemo(
-    () => getIncome(transactions),
-    [transactions]
-  );
-
-  const moneyOut = useMemo(
+  const transactionsById = useMemo(
     () =>
-      getExpenses(
-        transactions
+      new Map<string, Transaction>(
+        transactions.map(
+          (transaction): [string, Transaction] => [
+            transaction.id,
+            transaction,
+          ]
+        )
       ),
     [transactions]
   );
 
-  const netMovement =
-    moneyIn - moneyOut;
+  const productsById = useMemo(
+    () =>
+      new Map<string, Product>(
+        products.map(
+          (product): [string, Product] => [
+            product.id,
+            product,
+          ]
+        )
+      ),
+    [products]
+  );
+
+  const transactionMoneyIn = getIncome(transactions);
+
+  const standaloneSalesRevenue = sales.reduce(
+    (total, sale) => total + getSaleRevenueBase(sale),
+    0
+  );
+
+  const moneyIn = transactionMoneyIn + standaloneSalesRevenue;
+  const moneyOut = getExpenses(transactions);
+
+  const cogs = getCostOfGoodsSold(
+    sales,
+    productsById,
+    transactionsById
+  );
+
+  const grossProfit = moneyIn - cogs;
+  const netProfit = grossProfit - moneyOut;
+  const netMovement = netProfit;
+
+  const previousTransactionsById = new Map<string, Transaction>(
+    previousTransactions.map(
+      (transaction): [string, Transaction] => [
+        transaction.id,
+        transaction,
+      ]
+    )
+  );
 
   const previousMoneyIn =
-    useMemo(
-      () =>
-        getIncome(
-          previousTransactions
-        ),
-      [previousTransactions]
+    getIncome(previousTransactions) +
+    previousSales.reduce(
+      (total, sale) => total + getSaleRevenueBase(sale),
+      0
     );
 
-  const previousMoneyOut =
-    useMemo(
-      () =>
-        getExpenses(
-          previousTransactions
-        ),
-      [previousTransactions]
-    );
+  const previousMoneyOut = getExpenses(previousTransactions);
 
-  const previousNetMovement =
-    previousMoneyIn -
-    previousMoneyOut;
+  const previousCogs = getCostOfGoodsSold(
+    previousSales,
+    productsById,
+    previousTransactionsById
+  );
+
+  const previousNetProfit =
+    previousMoneyIn - previousCogs - previousMoneyOut;
 
   const revenue = moneyIn;
+  const profit = netProfit;
 
-  const profit = netMovement;
+  const revenueChange = calculateChange(
+    revenue,
+    previousMoneyIn
+  );
 
-  const revenueChange =
-    calculateChange(
-      revenue,
-      previousMoneyIn
-    );
+  const profitChange = calculateChange(
+    profit,
+    previousNetProfit
+  );
 
-  const profitChange =
-    calculateChange(
-      profit,
-      previousNetMovement
-    );
+  const unconvertedXofCount = transactions.filter(
+    (transaction) =>
+      (transaction.currency || '').toUpperCase() === 'XOF' &&
+      toNumber(transaction.exchange_rate) <= 1
+  ).length;
+
+  const unconvertedXofSalesCount = sales.filter(
+    (sale) =>
+      (sale.currency || '').toUpperCase() === 'XOF' &&
+      !sale.transaction_id
+  ).length;
+
+  const estimatedCogsSalesCount = sales.filter(
+    (sale) =>
+      sale.product_id &&
+      (sale.unit_cost === null || sale.unit_cost === undefined)
+  ).length;
 
   /*
   |--------------------------------------------------------------------------
-  | Money You Have
+  | Total Money Left
   |--------------------------------------------------------------------------
   */
 
-  const accountBalance =
-    useMemo(
-      () =>
-        accounts.reduce(
-          (
-            total,
-            account
-          ) =>
-            total +
-            toNumber(
-              account.current_balance
-            ),
-          0
-        ),
-      [accounts]
+  const businessCashPosition = useMemo(() => {
+    const transactionMovement =
+      getIncome(allTimeTransactions) -
+      getExpenses(allTimeTransactions);
+
+    const unlinkedSales = allTimeSales.reduce(
+      (total, sale) => total + getSaleRevenueBase(sale),
+      0
     );
 
-  const cashVaultBalance =
-    useMemo(
-      () => {
-        const usableVaults =
-          plan.cashVaultLimit ===
-          Infinity
-            ? cashVaults
-            : cashVaults.slice(
-                0,
-                plan.cashVaultLimit
-              );
+    return transactionMovement + unlinkedSales;
+  }, [allTimeTransactions, allTimeSales]);
 
-        return usableVaults.reduce(
-          (
-            total,
-            vault
-          ) =>
-            total +
-            toNumber(
-              vault.balance
-            ),
-          0
-        );
-      },
-      [
-        cashVaults,
-        plan.cashVaultLimit,
-      ]
+  const displayCurrency = '₦';
+
+  const cashVaultBalance = cashVaults
+    .slice(0, plan.cashVaultLimit)
+    .filter(
+      (vault) =>
+        (vault.currency || 'NGN').toUpperCase() === 'NGN'
+    )
+    .reduce(
+      (total, vault) => total + toNumber(vault.balance),
+      0
     );
 
   const visibleCashVaultCount =
     plan.cashVaultLimit === Infinity
       ? cashVaults.length
-      : Math.min(
-          cashVaults.length,
-          plan.cashVaultLimit
-        );
+      : Math.min(cashVaults.length, plan.cashVaultLimit);
 
-  const cashPosition =
-    accounts.length > 0
-      ? accountBalance +
-        cashVaultBalance
-      : cashVaults.length > 0
-      ? cashVaultBalance
-      : bankConnections.length >
-        0
-      ? bankConnections.reduce(
-          (
-            total,
-            connection
-          ) =>
-            total +
-            toNumber(
-              connection.balance
-            ),
-          0
-        )
-      : 0;
-
-  const hasCashPositionData =
-    accounts.length > 0 ||
-    cashVaults.length > 0 ||
-    bankConnections.length > 0;
-
-  const displayCurrency =
-    business?.currency === 'NGN'
-      ? '₦'
-      : business?.currency || '₦';
-
-  /*
-  |--------------------------------------------------------------------------
-  | Bank Activity
-  |--------------------------------------------------------------------------
-  */
-
-  const connectedBankCount =
-    bankConnections.filter(
-      (connection) =>
-        !connection.status ||
-        connection.status
-          .toLowerCase() ===
-          'connected'
-    ).length;
-
-  const automaticTransactions =
-    automaticTransactionCount;
-
-  const transactionUsage =
-    plan.transactionLimit === Infinity
-      ? null
-      : Math.min(
-          100,
-          Math.round(
-            (automaticTransactions /
-              plan.transactionLimit) *
-              100
-          )
-        );
-
-  const remainingTransactions =
-    plan.transactionLimit === Infinity
-      ? null
-      : Math.max(
-          0,
-          plan.transactionLimit -
-            automaticTransactions
-        );
+  const automaticTransactions = automaticTransactionCount;
 
   /*
   |--------------------------------------------------------------------------
@@ -2131,47 +1563,72 @@ export default function OverviewPage() {
   |--------------------------------------------------------------------------
   */
 
-  const salesCount =
-    sales.length;
+  const salesCount = sales.length;
 
-  const lowStockCount =
-    products.filter(
-      (product) => {
-        const available =
-          product.available_stock ??
-          product.current_stock ??
-          0;
+  const activeProductCount = products.filter(
+    (product) => product.is_active !== false
+  ).length;
 
-        return available <= 0;
-      }
-    ).length;
+  const lowStockCount = products.filter((product) => {
+    if (product.is_active === false) return false;
+
+    const available =
+      product.available_stock ??
+      product.current_stock ??
+      0;
+
+    return available <= 0;
+  }).length;
 
   /*
   |--------------------------------------------------------------------------
-  | Cash Flow
+  | Money In and Out Chart
   |--------------------------------------------------------------------------
   */
 
+  const chartTransactions = useMemo<Transaction[]>(
+    () => [
+      ...transactions,
+      ...sales
+        .filter(
+          (sale) =>
+            !sale.transaction_id &&
+            (sale.currency || 'NGN').toUpperCase() === 'NGN'
+        )
+        .map((sale) => ({
+          id: `sale-${sale.id}`,
+          user_id: '',
+          account_id: null,
+          type: 'income',
+          amount: sale.total_amount,
+          category: 'Sale',
+          description: 'Recorded sale',
+          date: sale.sale_date,
+          created_at: sale.created_at,
+          status: 'completed',
+          currency: 'NGN',
+          exchange_rate: 1,
+          amount_base: sale.total_amount,
+          reference: null,
+          notes: null,
+          is_deleted: false,
+          source: 'sales',
+        })),
+    ],
+    [transactions, sales]
+  );
+
   const cashFlow = useMemo(
-    () =>
-      getChartDays(
-        selectedPeriod,
-        transactions
-      ),
-    [
-      selectedPeriod,
-      transactions,
-    ]
+    () => getChartDays(selectedPeriod, chartTransactions),
+    [selectedPeriod, chartTransactions]
   );
 
   const chartMax = Math.max(
     1,
-    ...cashFlow.flatMap(
-      (item) => [
-        item.income,
-        item.expenses,
-      ]
-    )
+    ...cashFlow.flatMap((item) => [
+      item.income,
+      item.expenses,
+    ])
   );
 
   /*
@@ -2180,51 +1637,43 @@ export default function OverviewPage() {
   |--------------------------------------------------------------------------
   */
 
-  const transactionCount =
-    transactions.length;
-
-  const recentTransactionCount =
-    recentTransactions.length;
+  const transactionCount = transactions.length;
+  const recentTransactionCount = recentTransactions.length;
 
   /*
   |--------------------------------------------------------------------------
-  | Insight
+  | Monietar's Advice
   |--------------------------------------------------------------------------
   */
 
   let insightTitle =
-    'Start recording your business activity to see useful money insights.';
+    'Start adding your sales and spending to see how your business is doing.';
 
-  const overviewName =
-    business?.name?.trim() || userName;
+  const overviewName = userName;
 
   let insightDescription =
-    'As you record sales, expenses and other money movements, Monietar will help you understand what is happening with your money.';
+    'As you add your sales, expenses and other money records, Monietar will help you see where your money is coming from and where it is going.';
 
   if (!loading) {
-    if (
-      transactions.length > 0
-    ) {
-      if (netMovement > 0) {
+    if (transactions.length > 0 || sales.length > 0) {
+      if (netProfit > 0) {
         insightTitle =
-          'More money came in than went out this period.';
+          'You have money left after paying for goods and other expenses.';
 
         insightDescription =
-          'You received more money than you spent during this period. Keep an eye on your spending as the period continues.';
-      } else if (
-        netMovement < 0
-      ) {
+          'You received more money than you spent on goods and other business costs during this period.';
+      } else if (netProfit < 0) {
         insightTitle =
-          'More money went out than came in this period.';
+          'You spent more than you made during this period.';
 
         insightDescription =
-          'Take a look at your recent spending to see what is taking the most money out of your business.';
+          'Take a closer look at the money you spend and how much you pay to buy your goods.';
       } else {
         insightTitle =
-          'The money coming in and going out is about the same.';
+          'Your money received and spending are equal this period.';
 
         insightDescription =
-          'Keep recording your business activity so Monietar can give you a clearer picture of your money.';
+          'Keep adding your sales and spending so Monietar can give you a clearer picture of your money.';
       }
     }
   }
@@ -2239,9 +1688,7 @@ export default function OverviewPage() {
     <main className="min-h-full bg-[#f1f1f1] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="mx-auto max-w-[1500px]">
 
-        {/* -------------------------------------------------------------- */}
         {/* Page Introduction */}
-        {/* -------------------------------------------------------------- */}
 
         <section className="mb-7 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -2260,9 +1707,7 @@ export default function OverviewPage() {
             </div>
 
             <p className="mt-2 max-w-xl text-sm leading-6 text-gray-500">
-              {business?.name
-                ? `Here is what is happening with ${business.name}.`
-                : 'Here is what is happening with your business.'}
+              Here is a look at the money coming into your business and what you spend.
             </p>
           </div>
 
@@ -2271,11 +1716,7 @@ export default function OverviewPage() {
           <div className="relative">
             <button
               type="button"
-              onClick={() =>
-                setPeriodOpen(
-                  (open) => !open
-                )
-              }
+              onClick={() => setPeriodOpen((open) => !open)}
               className="
                 flex h-10 w-fit items-center gap-2
                 border border-gray-200
@@ -2288,22 +1729,15 @@ export default function OverviewPage() {
               aria-expanded={periodOpen}
               aria-haspopup="listbox"
             >
-              <CalendarDays
-                size={16}
-                strokeWidth={1.7}
-              />
+              <CalendarDays size={16} strokeWidth={1.7} />
 
-              <span>
-                {period.label}
-              </span>
+              <span>{period.label}</span>
 
               <ChevronDown
                 size={15}
                 strokeWidth={1.7}
                 className={`text-gray-400 transition-transform ${
-                  periodOpen
-                    ? 'rotate-180'
-                    : ''
+                  periodOpen ? 'rotate-180' : ''
                 }`}
               />
             </button>
@@ -2321,61 +1755,40 @@ export default function OverviewPage() {
                 role="listbox"
               >
                 {(
-                  Object.entries(
-                    PERIODS
-                  ) as [
+                  Object.entries(PERIODS) as [
                     PeriodKey,
                     (typeof PERIODS)[PeriodKey]
                   ][]
-                ).map(
-                  ([key, option]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      role="option"
-                      aria-selected={
-                        selectedPeriod ===
-                        key
-                      }
-                      onClick={() => {
-                        setSelectedPeriod(
-                          key
-                        );
-                        setPeriodOpen(
-                          false
-                        );
-                        setHoveredDay(
-                          null
-                        );
-                      }}
-                      className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-sm transition-colors ${
-                        selectedPeriod ===
-                        key
-                          ? 'bg-emerald-50 text-emerald-900'
-                          : 'text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      <span>
-                        {
-                          option.label
-                        }
-                      </span>
+                ).map(([key, option]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="option"
+                    aria-selected={selectedPeriod === key}
+                    onClick={() => {
+                      setSelectedPeriod(key);
+                      setPeriodOpen(false);
+                      setHoveredDay(null);
+                    }}
+                    className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-sm transition-colors ${
+                      selectedPeriod === key
+                        ? 'bg-emerald-50 text-emerald-900'
+                        : 'text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    <span>{option.label}</span>
 
-                      {selectedPeriod ===
-                        key && (
-                        <span className="h-1.5 w-1.5 bg-emerald-900" />
-                      )}
-                    </button>
-                  )
-                )}
+                    {selectedPeriod === key && (
+                      <span className="h-1.5 w-1.5 bg-emerald-900" />
+                    )}
+                  </button>
+                ))}
               </div>
             )}
           </div>
         </section>
 
-        {/* -------------------------------------------------------------- */}
         {/* Error */}
-        {/* -------------------------------------------------------------- */}
 
         {error && (
           <section className="mb-6 border border-red-200 bg-red-50 px-5 py-4">
@@ -2387,8 +1800,7 @@ export default function OverviewPage() {
 
               <div>
                 <p className="text-sm font-medium text-red-900">
-                  We couldn&apos;t load your
-                  business information.
+                  We couldn&apos;t load your business information.
                 </p>
 
                 <p className="mt-1 text-xs leading-5 text-red-700">
@@ -2399,173 +1811,90 @@ export default function OverviewPage() {
           </section>
         )}
 
-        {/* -------------------------------------------------------------- */}
-        {/* Financial Snapshot */}
-        {/* -------------------------------------------------------------- */}
+        {/* Money Summary */}
 
-        <section className="grid grid-cols-1 gap-px overflow-hidden border border-gray-200 bg-gray-200 sm:grid-cols-2 xl:grid-cols-4">
-
+        <section className="grid grid-cols-1 gap-px overflow-hidden border border-gray-200 bg-gray-200 sm:grid-cols-2 xl:grid-cols-3">
           <MetricCard
-            label="Money In"
+            label="Money Received"
             value={
               loading
                 ? '—'
-                : formatCurrency(
-                    revenue,
-                    displayCurrency
-                  )
+                : formatCurrency(revenue, displayCurrency)
             }
             change={revenueChange}
-            description="Money received during this period"
+            description="Money you received during this period"
             icon={ArrowDownRight}
           />
 
-          <MetricCard
-            label="What You Made"
+          {/* <MetricCard
+            label="Money Left After Buying Goods"
             value={
               loading
                 ? '—'
-                : formatCurrency(
-                    profit,
-                    displayCurrency
-                  )
-            }
-            change={profitChange}
-            description="Money in after recorded spending"
-            icon={BarChart3}
-          />
-
-          <MetricCard
-            label="Money You Have"
-            value={
-              loading
-                ? '—'
-                : hasCashPositionData
-                ? formatCurrency(
-                    cashPosition,
-                    displayCurrency
-                  )
-                : '—'
+                : formatCurrency(grossProfit, displayCurrency)
             }
             change={null}
             description={
-              hasCashPositionData
-                ? 'Money in your bank and cash'
-                : 'Connect a bank or add cash'
+              estimatedCogsSalesCount > 0
+                ? 'Some older sales use estimated buying costs'
+                : 'Money received after paying for the goods you sold'
             }
+            icon={BarChart3}
+          /> */}
+
+          <MetricCard
+            label="Money Left After Spending"
+            value={
+              loading
+                ? '—'
+                : formatCurrency(netProfit, displayCurrency)
+            }
+            change={profitChange}
+            description="What is left after goods costs and other spending"
             icon={Wallet}
           />
 
-          {/* Auto-logged Transactions */}
-
-          <div className="bg-white p-5 sm:p-6">
-            <div className="mb-5 flex items-start justify-between">
-              <div>
-                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-gray-400">
-                  Auto-logged Transactions
-                </p>
-
-                <p className="mt-2 text-2xl font-semibold tracking-tight text-gray-900">
-                  {loading
-                    ? '—'
-                    : automaticTransactions}
-
-                  <span className="text-base font-normal text-gray-400">
-                    {' '}
-                    /{' '}
-                    {plan.transactionLimit ===
-                    Infinity
-                      ? '∞'
-                      : plan.transactionLimit}
-                  </span>
-                </p>
-              </div>
-
-              <div className="flex h-9 w-9 items-center justify-center bg-emerald-50 text-emerald-900">
-                <Zap
-                  size={17}
-                  strokeWidth={1.7}
-                />
-              </div>
-            </div>
-
-            <p className="text-xs leading-5 text-gray-400">
-              {currentPlan ===
-              'retail-starter'
-                ? 'Your first 30 bank transactions each month are logged automatically. Manual bookkeeping entries and bank statement imports are unlimited.'
-                : currentPlan ===
-                  'growing-merchant'
-                ? 'Up to 2,500 bank transactions can be logged automatically each month.'
-                : 'Bank transactions can be logged automatically without a monthly limit.'}
-            </p>
-
-            <div className="mt-3 text-[10px] text-gray-400">
-              {connectedBankCount}{' '}
-              connected bank{' '}
-              {connectedBankCount === 1
-                ? 'account'
-                : 'accounts'}
-
-              {plan.connectedBankLimit !==
-                Infinity && (
-                <>
-                  {' '}
-                  /{' '}
-                  {plan.connectedBankLimit}{' '}
-                  allowed
-                </>
-              )}
-            </div>
-
-            {transactionUsage !==
-              null && (
-              <div className="mt-4">
-                <div className="h-1.5 w-full bg-gray-100">
-                  <div
-                    className="h-full bg-emerald-900 transition-all"
-                    style={{
-                      width: `${transactionUsage}%`,
-                    }}
-                  />
-                </div>
-
-                <div className="mt-2 flex justify-between text-[10px] text-gray-400">
-                  <span>
-                    {
-                      remainingTransactions
-                    }{' '}
-                    left this month
-                  </span>
-
-                  <span>
-                    {transactionUsage}%{' '}
-                    used
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          <MetricCard
+            label="Total Money Left"
+            value={
+              loading
+                ? '—'
+                : formatCurrency(businessCashPosition, displayCurrency)
+            }
+            change={null}
+            description="All money received minus all money spent"
+            icon={Zap}
+          />
         </section>
 
-        {/* -------------------------------------------------------------- */}
+        {(unconvertedXofCount > 0 ||
+          unconvertedXofSalesCount > 0) && (
+          <p className="mt-3 border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+            {unconvertedXofCount + unconvertedXofSalesCount}{' '}
+            record
+            {unconvertedXofCount + unconvertedXofSalesCount === 1
+              ? ''
+              : 's'}{' '}
+            in CFA francs do not have a usable rate for changing them to naira.
+            These records are not included in the naira totals.
+          </p>
+        )}
+
         {/* Main Content */}
-        {/* -------------------------------------------------------------- */}
 
         <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
 
-          {/* ------------------------------------------------------------ */}
-          {/* Money Flow */}
-          {/* ------------------------------------------------------------ */}
+          {/* Money In and Out */}
 
           <section className="border border-gray-200 bg-white">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
               <div>
                 <p className="text-sm font-semibold text-gray-900">
-                  Money In &amp; Out
+                  Money Received and Spent
                 </p>
 
                 <p className="mt-1 text-xs text-gray-400">
-                  See how much money came in and went out
+                  See how much money came in and how much went out
                 </p>
               </div>
 
@@ -2573,11 +1902,8 @@ export default function OverviewPage() {
                 href="/dashboard/reports"
                 className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
               >
-                View report
-                <ArrowRight
-                  size={13}
-                  strokeWidth={1.8}
-                />
+                See report
+                <ArrowRight size={13} strokeWidth={1.8} />
               </Link>
             </div>
 
@@ -2588,43 +1914,36 @@ export default function OverviewPage() {
               <div className="mb-7 grid grid-cols-2 gap-6 sm:grid-cols-3">
                 <div>
                   <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                    Money in
+                    Received
                   </p>
 
                   <p className="mt-1 text-lg font-semibold text-gray-900">
                     {loading
                       ? '—'
-                      : formatCurrency(
-                          moneyIn,
-                          displayCurrency
-                        )}
+                      : formatCurrency(moneyIn, displayCurrency)}
                   </p>
                 </div>
 
                 <div>
                   <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                    Money out
+                    Spent
                   </p>
 
                   <p className="mt-1 text-lg font-semibold text-gray-900">
                     {loading
                       ? '—'
-                      : formatCurrency(
-                          moneyOut,
-                          displayCurrency
-                        )}
+                      : formatCurrency(moneyOut, displayCurrency)}
                   </p>
                 </div>
 
                 <div className="col-span-2 sm:col-span-1">
                   <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                    Difference
+                    Money Left
                   </p>
 
                   <p
                     className={`mt-1 text-lg font-semibold ${
-                      netMovement >=
-                      0
+                      netMovement >= 0
                         ? 'text-emerald-900'
                         : 'text-red-600'
                     }`}
@@ -2632,10 +1951,7 @@ export default function OverviewPage() {
                     {loading
                       ? '—'
                       : `${
-                          netMovement >=
-                          0
-                            ? '+'
-                            : ''
+                          netMovement >= 0 ? '+' : ''
                         }${formatCurrency(
                           netMovement,
                           displayCurrency
@@ -2648,286 +1964,204 @@ export default function OverviewPage() {
 
               {!loading &&
                 !error &&
-                transactions.length ===
-                  0 && (
+                transactions.length === 0 && (
                   <div className="flex min-h-[230px] flex-col items-center justify-center border border-dashed border-gray-200 px-6 text-center">
                     <div className="flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
-                      <BarChart3
-                        size={18}
-                        strokeWidth={
-                          1.7
-                        }
-                      />
+                      <BarChart3 size={18} strokeWidth={1.7} />
                     </div>
 
                     <p className="mt-3 text-sm font-medium text-gray-700">
-                      No money records for this period
+                      Nothing has been added for this period
                     </p>
 
                     <p className="mt-1 max-w-sm text-xs leading-5 text-gray-400">
-                      Add your first sale,
-                      expense or other money
-                      activity to start seeing
-                      your business here.
+                      Add your first sale, expense or other money record to see it here.
                     </p>
 
                     <Link
                       href="/dashboard/transactions"
                       className="mt-4 inline-flex items-center gap-2 bg-emerald-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-emerald-800"
                     >
-                      <Plus
-                        size={13}
-                        strokeWidth={1.8}
-                      />
-                      Add money record
+                      <Plus size={13} strokeWidth={1.8} />
+                      Add a record
                     </Link>
                   </div>
                 )}
 
               {/* Chart */}
 
-              {(loading ||
-                transactions.length >
-                  0) && (
+              {(loading || transactions.length > 0) && (
                 <div className="relative h-[230px]">
 
                   {/* Grid */}
 
                   <div className="absolute inset-0 flex flex-col justify-between">
-                    {[
-                      1,
-                      2,
-                      3,
-                      4,
-                    ].map(
-                      (line) => (
-                        <div
-                          key={line}
-                          className="border-t border-dashed border-gray-100"
-                        />
-                      )
-                    )}
+                    {[1, 2, 3, 4].map((line) => (
+                      <div
+                        key={line}
+                        className="border-t border-dashed border-gray-100"
+                      />
+                    ))}
                   </div>
 
                   {/* Loading bars */}
 
                   {loading ? (
                     <div className="absolute inset-x-0 bottom-6 top-2 flex items-end justify-between gap-2">
-                      {Array.from({
-                        length: 7,
-                      }).map(
-                        (
-                          _,
-                          index
-                        ) => (
+                      {Array.from({ length: 7 }).map((_, index) => (
+                        <div
+                          key={index}
+                          className="flex h-full flex-1 items-end justify-center gap-1"
+                        >
                           <div
-                            key={
-                              index
-                            }
-                            className="flex h-full flex-1 items-end justify-center gap-1"
-                          >
-                            <div
-                              className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
-                              style={{
-                                height: `${
-                                  25 +
-                                  ((index *
-                                    17) %
-                                    55)
-                                }%`,
-                              }}
-                            />
+                            className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
+                            style={{
+                              height: `${25 + ((index * 17) % 55)}%`,
+                            }}
+                          />
 
-                            <div
-                              className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
-                              style={{
-                                height: `${
-                                  15 +
-                                  ((index *
-                                    13) %
-                                    40)
-                                }%`,
-                              }}
-                            />
-                          </div>
-                        )
-                      )}
+                          <div
+                            className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
+                            style={{
+                              height: `${15 + ((index * 13) % 40)}%`,
+                            }}
+                          />
+                        </div>
+                      ))}
                     </div>
                   ) : (
                     <div
                       className={`absolute inset-x-0 bottom-6 top-2 flex items-end justify-between ${
-                        cashFlow.length >
-                        20
-                          ? 'gap-0'
-                          : 'gap-2'
+                        cashFlow.length > 20 ? 'gap-0' : 'gap-2'
                       }`}
                     >
-                      {cashFlow.map(
-                        (day) => {
-                          const incomeHeight =
-                            (day.income /
-                              chartMax) *
-                            100;
+                      {cashFlow.map((day) => {
+                        const incomeHeight =
+                          (day.income / chartMax) * 100;
 
-                          const expenseHeight =
-                            (day.expenses /
-                              chartMax) *
-                            100;
+                        const expenseHeight =
+                          (day.expenses / chartMax) * 100;
 
-                          const isHovered =
-                            hoveredDay ===
-                            day.key;
+                        const isHovered = hoveredDay === day.key;
 
-                          return (
-                            <div
-                              key={
-                                day.key
-                              }
-                              className="relative flex h-full min-w-0 flex-1 items-end justify-center gap-px"
-                              onMouseEnter={() =>
-                                setHoveredDay(
-                                  day.key
-                                )
-                              }
-                              onMouseLeave={() =>
-                                setHoveredDay(
-                                  null
-                                )
-                              }
-                            >
+                        return (
+                          <div
+                            key={day.key}
+                            className="relative flex h-full min-w-0 flex-1 items-end justify-center gap-px"
+                            onMouseEnter={() => setHoveredDay(day.key)}
+                            onMouseLeave={() => setHoveredDay(null)}
+                          >
 
-                              {/* Tooltip */}
+                            {/* Tooltip */}
 
-                              {isHovered && (
-                                <div className="absolute bottom-[calc(100%-10px)] left-1/2 z-20 w-40 -translate-x-1/2 border border-gray-200 bg-white p-3 shadow-lg">
-                                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">
-                                    {
-                                      day.label
-                                    }
-                                  </p>
+                            {isHovered && (
+                              <div className="absolute bottom-[calc(100%-10px)] left-1/2 z-20 w-40 -translate-x-1/2 border border-gray-200 bg-white p-3 shadow-lg">
+                                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">
+                                  {day.label}
+                                </p>
 
-                                  <div className="space-y-1.5">
-                                    <div className="flex items-center justify-between gap-3">
-                                      <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 bg-emerald-900" />
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2">
+                                      <span className="h-2 w-2 bg-emerald-900" />
 
-                                        <span className="text-[10px] text-gray-500">
-                                          Money
-                                          in
-                                        </span>
-                                      </div>
-
-                                      <span className="text-[10px] font-semibold text-gray-900">
-                                        {formatCurrency(
-                                          day.income,
-                                          displayCurrency
-                                        )}
+                                      <span className="text-[10px] text-gray-500">
+                                        Received
                                       </span>
                                     </div>
 
-                                    <div className="flex items-center justify-between gap-3">
-                                      <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 bg-gray-200" />
+                                    <span className="text-[10px] font-semibold text-gray-900">
+                                      {formatCurrency(
+                                        day.income,
+                                        displayCurrency
+                                      )}
+                                    </span>
+                                  </div>
 
-                                        <span className="text-[10px] text-gray-500">
-                                          Money
-                                          out
-                                        </span>
-                                      </div>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2">
+                                      <span className="h-2 w-2 bg-gray-200" />
 
-                                      <span className="text-[10px] font-semibold text-gray-900">
-                                        {formatCurrency(
-                                          day.expenses,
-                                          displayCurrency
-                                        )}
+                                      <span className="text-[10px] text-gray-500">
+                                        Spent
                                       </span>
                                     </div>
 
-                                    <div className="mt-2 border-t border-gray-100 pt-2">
-                                      <div className="flex items-center justify-between">
-                                        <span className="text-[10px] text-gray-400">
-                                          Difference
-                                        </span>
+                                    <span className="text-[10px] font-semibold text-gray-900">
+                                      {formatCurrency(
+                                        day.expenses,
+                                        displayCurrency
+                                      )}
+                                    </span>
+                                  </div>
 
-                                        <span
-                                          className={`text-[10px] font-semibold ${
-                                            day.income -
-                                              day.expenses >=
-                                            0
-                                              ? 'text-emerald-900'
-                                              : 'text-red-600'
-                                          }`}
-                                        >
-                                          {day.income -
-                                            day.expenses >=
-                                          0
-                                            ? '+'
-                                            : '-'}
-                                          {formatCurrency(
-                                            Math.abs(
-                                              day.income -
-                                                day.expenses
-                                            ),
-                                            displayCurrency
-                                          )}
-                                        </span>
-                                      </div>
+                                  <div className="mt-2 border-t border-gray-100 pt-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[10px] text-gray-400">
+                                        Money Left
+                                      </span>
+
+                                      <span
+                                        className={`text-[10px] font-semibold ${
+                                          day.income - day.expenses >= 0
+                                            ? 'text-emerald-900'
+                                            : 'text-red-600'
+                                        }`}
+                                      >
+                                        {day.income - day.expenses >= 0
+                                          ? '+'
+                                          : '-'}
+                                        {formatCurrency(
+                                          Math.abs(
+                                            day.income - day.expenses
+                                          ),
+                                          displayCurrency
+                                        )}
+                                      </span>
                                     </div>
                                   </div>
                                 </div>
-                              )}
+                              </div>
+                            )}
 
-                              <div
-                                className={`bg-emerald-900 transition-opacity ${
-                                  cashFlow.length >
-                                  20
-                                    ? 'w-1'
-                                    : 'w-2.5 sm:w-3'
-                                }`}
-                                style={{
-                                  height: `${Math.max(
-                                    day.income >
-                                      0
-                                      ? 2
-                                      : 0,
-                                    incomeHeight
-                                  )}%`,
-                                  opacity:
-                                    hoveredDay &&
-                                    hoveredDay !==
-                                      day.key
-                                      ? 0.45
-                                      : 1,
-                                }}
-                              />
+                            <div
+                              className={`bg-emerald-900 transition-opacity ${
+                                cashFlow.length > 20
+                                  ? 'w-1'
+                                  : 'w-2.5 sm:w-3'
+                              }`}
+                              style={{
+                                height: `${Math.max(
+                                  day.income > 0 ? 2 : 0,
+                                  incomeHeight
+                                )}%`,
+                                opacity:
+                                  hoveredDay && hoveredDay !== day.key
+                                    ? 0.45
+                                    : 1,
+                              }}
+                            />
 
-                              <div
-                                className={`bg-gray-200 transition-opacity ${
-                                  cashFlow.length >
-                                  20
-                                    ? 'w-1'
-                                    : 'w-2.5 sm:w-3'
-                                }`}
-                                style={{
-                                  height: `${Math.max(
-                                    day.expenses >
-                                      0
-                                      ? 2
-                                      : 0,
-                                    expenseHeight
-                                  )}%`,
-                                  opacity:
-                                    hoveredDay &&
-                                    hoveredDay !==
-                                      day.key
-                                      ? 0.65
-                                      : 1,
-                                }}
-                              />
-                            </div>
-                          );
-                        }
-                      )}
+                            <div
+                              className={`bg-gray-200 transition-opacity ${
+                                cashFlow.length > 20
+                                  ? 'w-1'
+                                  : 'w-2.5 sm:w-3'
+                              }`}
+                              style={{
+                                height: `${Math.max(
+                                  day.expenses > 0 ? 2 : 0,
+                                  expenseHeight
+                                )}%`,
+                                opacity:
+                                  hoveredDay && hoveredDay !== day.key
+                                    ? 0.65
+                                    : 1,
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2935,59 +2169,34 @@ export default function OverviewPage() {
 
                   <div className="absolute inset-x-0 bottom-0 flex justify-between gap-0">
                     {loading
-                      ? Array.from({
-                          length: 7,
-                        }).map(
-                          (
-                            _,
-                            index
-                          ) => (
-                            <span
-                              key={
-                                index
-                              }
-                              className="h-2 flex-1 animate-pulse bg-gray-100"
-                            />
-                          )
-                        )
-                      : cashFlow.map(
-                          (
-                            day,
-                            index
-                          ) => {
-                            const shouldShowLabel =
-                              cashFlow.length <=
-                                16 ||
-                              index ===
-                                0 ||
-                              index ===
-                                cashFlow.length -
-                                  1 ||
-                              index %
-                                5 ===
-                                0;
+                      ? Array.from({ length: 7 }).map((_, index) => (
+                          <span
+                            key={index}
+                            className="h-2 flex-1 animate-pulse bg-gray-100"
+                          />
+                        ))
+                      : cashFlow.map((day, index) => {
+                          const shouldShowLabel =
+                            cashFlow.length <= 16 ||
+                            index === 0 ||
+                            index === cashFlow.length - 1 ||
+                            index % 5 === 0;
 
-                            return (
-                              <span
-                                key={
-                                  day.key
-                                }
-                                className={`min-w-0 flex-1 text-center text-[9px] ${
-                                  shouldShowLabel
-                                    ? hoveredDay ===
-                                      day.key
-                                      ? 'font-medium text-emerald-900'
-                                      : 'text-gray-400'
-                                    : 'text-transparent'
-                                }`}
-                              >
-                                {
-                                  day.label
-                                }
-                              </span>
-                            );
-                          }
-                        )}
+                          return (
+                            <span
+                              key={day.key}
+                              className={`min-w-0 flex-1 text-center text-[9px] ${
+                                shouldShowLabel
+                                  ? hoveredDay === day.key
+                                    ? 'font-medium text-emerald-900'
+                                    : 'text-gray-400'
+                                  : 'text-transparent'
+                              }`}
+                            >
+                              {day.label}
+                            </span>
+                          );
+                        })}
                   </div>
                 </div>
               )}
@@ -2999,7 +2208,7 @@ export default function OverviewPage() {
                   <span className="h-2 w-2 bg-emerald-900" />
 
                   <span className="text-[10px] text-gray-400">
-                    Money in
+                    Received
                   </span>
                 </div>
 
@@ -3007,35 +2216,30 @@ export default function OverviewPage() {
                   <span className="h-2 w-2 bg-gray-200" />
 
                   <span className="text-[10px] text-gray-400">
-                    Money out
+                    Spent
                   </span>
                 </div>
               </div>
             </div>
           </section>
 
-          {/* ------------------------------------------------------------ */}
-          {/* Monietar Insight */}
-          {/* ------------------------------------------------------------ */}
+          {/* Monietar's Advice */}
 
           <section className="border border-gray-200 bg-emerald-900 text-white">
             <div className="border-b border-white/10 px-5 py-5 sm:px-6">
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm font-semibold">
-                    Monietar Insight
+                    Monietar&apos;s Advice
                   </p>
 
                   <p className="mt-1 text-xs text-emerald-200">
-                    A simple look at your money
+                    A simple look at how your money is doing
                   </p>
                 </div>
 
                 <div className="flex h-9 w-9 items-center justify-center border border-white/10 bg-white/5">
-                  <Zap
-                    size={17}
-                    strokeWidth={1.7}
-                  />
+                  <Zap size={17} strokeWidth={1.7} />
                 </div>
               </div>
             </div>
@@ -3049,9 +2253,7 @@ export default function OverviewPage() {
 
                   <div className="mt-6 space-y-2">
                     <div className="h-3 w-full animate-pulse bg-white/10" />
-
                     <div className="h-3 w-11/12 animate-pulse bg-white/10" />
-
                     <div className="h-3 w-4/5 animate-pulse bg-white/10" />
                   </div>
                 </>
@@ -3075,8 +2277,7 @@ export default function OverviewPage() {
 
                   <span
                     className={`text-sm font-semibold ${
-                      netMovement >=
-                      0
+                      netMovement >= 0
                         ? 'text-white'
                         : 'text-red-200'
                     }`}
@@ -3084,14 +2285,9 @@ export default function OverviewPage() {
                     {loading
                       ? '—'
                       : `${
-                          netMovement >=
-                          0
-                            ? '+'
-                            : '-'
+                          netMovement >= 0 ? '+' : '-'
                         }${formatCurrency(
-                          Math.abs(
-                            netMovement
-                          ),
+                          Math.abs(netMovement),
                           displayCurrency
                         )}`}
                   </span>
@@ -3101,13 +2297,11 @@ export default function OverviewPage() {
           </section>
         </div>
 
-        {/* -------------------------------------------------------------- */}
         {/* Lower Content */}
-        {/* -------------------------------------------------------------- */}
 
         <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
 
-          {/* Recent Transactions */}
+          {/* Recent Money Activity */}
 
           <section className="border border-gray-200 bg-white">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
@@ -3117,7 +2311,7 @@ export default function OverviewPage() {
                 </p>
 
                 <p className="mt-1 text-xs text-gray-400">
-                  Your latest money records
+                  The latest money you received or spent
                 </p>
               </div>
 
@@ -3125,53 +2319,38 @@ export default function OverviewPage() {
                 href="/dashboard/transactions"
                 className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
               >
-                View all
-                <ArrowRight
-                  size={13}
-                  strokeWidth={1.8}
-                />
+                See all
+                <ArrowRight size={13} strokeWidth={1.8} />
               </Link>
             </div>
 
             {loading ? (
               <div className="divide-y divide-gray-100">
-                {Array.from({
-                  length: 4,
-                }).map(
-                  (_, index) => (
-                    <div
-                      key={index}
-                      className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="h-9 w-9 shrink-0 animate-pulse bg-gray-100" />
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <div
+                    key={index}
+                    className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="h-9 w-9 shrink-0 animate-pulse bg-gray-100" />
 
-                        <div className="min-w-0">
-                          <div className="h-3 w-28 animate-pulse bg-gray-100" />
-
-                          <div className="mt-2 h-2 w-20 animate-pulse bg-gray-100" />
-                        </div>
-                      </div>
-
-                      <div className="shrink-0">
-                        <div className="h-3 w-20 animate-pulse bg-gray-100" />
-
-                        <div className="mt-2 ml-auto h-2 w-14 animate-pulse bg-gray-100" />
+                      <div className="min-w-0">
+                        <div className="h-3 w-28 animate-pulse bg-gray-100" />
+                        <div className="mt-2 h-2 w-20 animate-pulse bg-gray-100" />
                       </div>
                     </div>
-                  )
-                )}
+
+                    <div className="shrink-0">
+                      <div className="h-3 w-20 animate-pulse bg-gray-100" />
+                      <div className="mt-2 ml-auto h-2 w-14 animate-pulse bg-gray-100" />
+                    </div>
+                  </div>
+                ))}
               </div>
-            ) : recentTransactionCount ===
-              0 ? (
+            ) : recentTransactionCount === 0 ? (
               <div className="px-6 py-12 text-center">
                 <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
-                  <Receipt
-                    size={18}
-                    strokeWidth={
-                      1.7
-                    }
-                  />
+                  <Receipt size={18} strokeWidth={1.7} />
                 </div>
 
                 <p className="mt-3 text-sm font-medium text-gray-700">
@@ -3179,153 +2358,127 @@ export default function OverviewPage() {
                 </p>
 
                 <p className="mt-1 text-xs leading-5 text-gray-400">
-                  Your latest sales,
-                  expenses and other money
-                  activity will appear here.
+                  Your latest sales, spending and other money records will appear here.
                 </p>
 
                 <Link
                   href="/dashboard/transactions"
                   className="mt-4 inline-flex items-center gap-2 border border-gray-200 px-4 py-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
                 >
-                  <Plus
-                    size={13}
-                    strokeWidth={
-                      1.8
-                    }
-                  />
+                  <Plus size={13} strokeWidth={1.8} />
                   Add money activity
                 </Link>
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
-                {recentTransactions.map(
-                  (
-                    transaction
-                  ) => {
-                    const amount =
-                      getTransactionAmount(
-                        transaction
-                      );
+                {recentTransactions.map((transaction) => {
+                  const amount = getTransactionAmount(transaction);
 
-                    const isIncome =
-                      transaction.type ===
-                      'income';
+                  const isUnconvertedXof =
+                    (transaction.currency || '').toUpperCase() === 'XOF' &&
+                    toNumber(transaction.exchange_rate) <= 1;
 
-                    return (
-                      <div
-                        key={
-                          transaction.id
-                        }
-                        className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                              isIncome
-                                ? 'bg-emerald-50 text-emerald-900'
-                                : 'bg-gray-100 text-gray-500'
-                            }`}
-                          >
-                            {isIncome ? (
-                              <ArrowDownRight
-                                size={
-                                  16
-                                }
-                                strokeWidth={
-                                  1.7
-                                }
-                              />
-                            ) : (
-                              <ArrowUpRight
-                                size={
-                                  16
-                                }
-                                strokeWidth={
-                                  1.7
-                                }
-                              />
-                            )}
-                          </div>
+                  const recentAmount = isUnconvertedXof
+                    ? toNumber(transaction.amount)
+                    : amount;
 
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-gray-900">
-                              {transaction.description?.trim() ||
-                                transaction.category ||
-                                'Money activity'}
-                            </p>
+                  const recentCurrency = isUnconvertedXof
+                    ? 'XOF'
+                    : displayCurrency;
 
-                            <div className="mt-1 flex items-center gap-2">
-                              <span className="text-[10px] text-gray-400">
-                                {
-                                  transaction.category
-                                }
-                              </span>
+                  const isIncome = transaction.type === 'income';
 
-                              <span className="h-0.5 w-0.5 rounded-full bg-gray-300" />
-
-                              <span className="text-[10px] text-gray-400">
-                                {transaction.currency ||
-                                  'NGN'}
-                              </span>
-                            </div>
-                          </div>
+                  return (
+                    <div
+                      key={transaction.id}
+                      className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                            isIncome
+                              ? 'bg-emerald-50 text-emerald-900'
+                              : 'bg-gray-100 text-gray-500'
+                          }`}
+                        >
+                          {isIncome ? (
+                            <ArrowDownRight size={16} strokeWidth={1.7} />
+                          ) : (
+                            <ArrowUpRight size={16} strokeWidth={1.7} />
+                          )}
                         </div>
 
-                        <div className="shrink-0 text-right">
-                          <p
-                            className={`text-sm font-semibold ${
-                              isIncome
-                                ? 'text-emerald-900'
-                                : 'text-gray-900'
-                            }`}
-                          >
-                            {isIncome
-                              ? '+'
-                              : '-'}
-                            {formatCurrency(
-                              amount,
-                              displayCurrency
-                            )}
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-gray-900">
+                            {transaction.description?.trim() ||
+                              transaction.category ||
+                              'Money activity'}
                           </p>
 
-                          <p className="mt-1 text-[10px] text-gray-400">
-                            {formatTransactionDate(
-                              transaction.date,
-                              transaction.created_at
-                            )}
-                          </p>
+                          <div className="mt-1 flex items-center gap-2">
+                            <span className="text-[10px] text-gray-400">
+                              {transaction.category}
+                            </span>
+
+                            <span className="h-0.5 w-0.5 rounded-full bg-gray-300" />
+
+                            <span className="text-[10px] text-gray-400">
+                              {transaction.currency || 'NGN'}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    );
-                  }
-                )}
+
+                      <div className="shrink-0 text-right">
+                        <p
+                          className={`text-sm font-semibold ${
+                            isIncome
+                              ? 'text-emerald-900'
+                              : 'text-gray-900'
+                          }`}
+                        >
+                          {isIncome ? '+' : '-'}
+                          {formatCurrency(
+                            recentAmount,
+                            recentCurrency
+                          )}
+                        </p>
+
+                        <p className="mt-1 text-[10px] text-gray-400">
+                          {formatTransactionDate(
+                            transaction.date,
+                            transaction.created_at
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
 
-          {/* Business Snapshot */}
+          {/* Business at a Glance */}
 
           <section className="border border-gray-200 bg-white">
             <div className="border-b border-gray-200 px-5 py-5 sm:px-6">
               <p className="text-sm font-semibold text-gray-900">
-                Business at a Glance
+                Your Business at a Glance
               </p>
 
               <p className="mt-1 text-xs text-gray-400">
-                A quick look at your business
+                A quick look at what you have added
               </p>
             </div>
 
             <div className="divide-y divide-gray-100">
-
               <SnapshotRow
                 icon={Receipt}
                 label="Money Records"
                 value={
                   loading
                     ? 'Loading...'
-                    : `${transactionCount} recorded`
+                    : `${transactionCount} added`
                 }
                 detail="This period"
               />
@@ -3336,7 +2489,7 @@ export default function OverviewPage() {
                 value={
                   loading
                     ? 'Loading...'
-                    : `${salesCount} recorded`
+                    : `${salesCount} added`
                 }
                 detail={
                   salesCount > 0
@@ -3352,40 +2505,36 @@ export default function OverviewPage() {
                 value={
                   loading
                     ? 'Loading...'
-                    : `${products.length} active`
+                    : `${activeProductCount} available`
                 }
                 detail={
                   lowStockCount > 0
-                    ? `${lowStockCount} need restocking`
-                    : 'View products'
+                    ? `${lowStockCount} need more`
+                    : 'See products'
                 }
                 href="/dashboard/products"
-                warning={
-                  lowStockCount > 0
-                }
+                warning={lowStockCount > 0}
               />
 
               <SnapshotRow
                 icon={Wallet}
-                label="Cash Vault"
+                label="Cash Kept Aside"
                 value={
                   loading
                     ? 'Loading...'
                     : `${visibleCashVaultCount} ${
-                        visibleCashVaultCount ===
-                        1
-                          ? 'vault'
-                          : 'vaults'
+                        visibleCashVaultCount === 1
+                          ? 'place'
+                          : 'places'
                       }`
                 }
                 detail={
-                  visibleCashVaultCount >
-                  0
+                  visibleCashVaultCount > 0
                     ? formatCurrency(
                         cashVaultBalance,
                         displayCurrency
                       )
-                    : 'Add cash vault'
+                    : 'Add saved cash'
                 }
                 href="/dashboard/cash-vault"
               />
@@ -3396,31 +2545,21 @@ export default function OverviewPage() {
                 href="/dashboard/transactions"
                 className="flex w-full items-center justify-center gap-2 border border-gray-200 bg-white px-4 py-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
               >
-                <Plus
-                  size={14}
-                  strokeWidth={1.8}
-                />
-
-                Add money record
+                <Plus size={14} strokeWidth={1.8} />
+                Add a money record
               </Link>
             </div>
           </section>
         </div>
 
-        {/* -------------------------------------------------------------- */}
         {/* Retail Starter Plan */}
-        {/* -------------------------------------------------------------- */}
 
-        {currentPlan ===
-          'retail-starter' && (
+        {currentPlan === 'retail-starter' && (
           <section className="mt-6 border border-gray-200 bg-white">
             <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex items-start gap-4">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-emerald-50 text-emerald-900">
-                  <Zap
-                    size={17}
-                    strokeWidth={1.7}
-                  />
+                  <Zap size={17} strokeWidth={1.7} />
                 </div>
 
                 <div>
@@ -3429,13 +2568,11 @@ export default function OverviewPage() {
                   </p>
 
                   <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-400">
-                    Your free Monietar plan gives you
-                    the essentials: one connected bank
-                    account, 30 automatically logged bank
-                    transactions each month, unlimited
-                    manual bookkeeping and bank statement
-                    imports, one physical Cash Vault, and
-                    basic product and sales tracking.
+                    Your free Monietar plan lets you connect one bank account,
+                    add up to 30 bank transactions automatically each month,
+                    add records yourself without a limit, upload bank
+                    statements, keep one Cash Vault and keep track of your
+                    products and sales.
                   </p>
                 </div>
               </div>
@@ -3443,9 +2580,7 @@ export default function OverviewPage() {
               <div className="flex shrink-0 items-center gap-5">
                 <div className="text-right">
                   <p className="text-lg font-semibold text-gray-900">
-                    {loading
-                      ? '—'
-                      : automaticTransactions}
+                    {loading ? '—' : automaticTransactions}
 
                     <span className="text-sm font-normal text-gray-400">
                       {' '}
@@ -3454,7 +2589,7 @@ export default function OverviewPage() {
                   </p>
 
                   <p className="text-[10px] text-gray-400">
-                    auto-logged transactions this month
+                    Bank records added automatically this month
                   </p>
                 </div>
               </div>
@@ -3499,10 +2634,7 @@ function MetricCard({
         </div>
 
         <div className="flex h-9 w-9 items-center justify-center bg-emerald-50 text-emerald-900">
-          <Icon
-            size={17}
-            strokeWidth={1.7}
-          />
+          <Icon size={17} strokeWidth={1.7} />
         </div>
       </div>
 
@@ -3520,20 +2652,12 @@ function MetricCard({
             }`}
           >
             {change >= 0 ? (
-              <ArrowUpRight
-                size={12}
-                strokeWidth={1.8}
-              />
+              <ArrowUpRight size={12} strokeWidth={1.8} />
             ) : (
-              <ArrowDownRight
-                size={12}
-                strokeWidth={1.8}
-              />
+              <ArrowDownRight size={12} strokeWidth={1.8} />
             )}
 
-            {formatPercentage(
-              change
-            )}
+            {formatPercentage(change)}
           </span>
         ) : (
           <span className="text-[10px] text-gray-400">
@@ -3570,10 +2694,7 @@ function SnapshotRow({
     <div className="flex items-center justify-between gap-4 px-5 py-4 transition-colors sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-gray-50 text-gray-500">
-          <Icon
-            size={16}
-            strokeWidth={1.7}
-          />
+          <Icon size={16} strokeWidth={1.7} />
         </div>
 
         <div className="min-w-0">
@@ -3592,24 +2713,18 @@ function SnapshotRow({
           warning
             ? 'text-amber-600'
             : href
-            ? 'text-emerald-900'
-            : 'text-gray-400'
+              ? 'text-emerald-900'
+              : 'text-gray-400'
         }`}
       >
         {warning && (
-          <CircleAlert
-            size={12}
-            strokeWidth={1.7}
-          />
+          <CircleAlert size={12} strokeWidth={1.7} />
         )}
 
         {detail}
 
         {href && (
-          <ArrowRight
-            size={11}
-            strokeWidth={1.8}
-          />
+          <ArrowRight size={11} strokeWidth={1.8} />
         )}
       </div>
     </div>
