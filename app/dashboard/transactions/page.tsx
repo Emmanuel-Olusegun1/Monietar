@@ -66,6 +66,7 @@ type TransactionRow = {
   type: string;
   amount: number | string;
   amount_base: number | string | null;
+  exchange_rate: number | string | null;
   currency: string | null;
   category: string;
   description: string | null;
@@ -84,6 +85,9 @@ type Transaction = {
   description: string;
   category: string;
   amount: number;
+  amountBase: number | null;
+  exchangeRate: number | null;
+  hasValidConversion: boolean;
   type: TransactionType;
   date: string;
   createdAt: string | null;
@@ -374,6 +378,23 @@ function formatTransactionDate(
   ).format(date);
 }
 
+function formatEntryTimestamp(value: string | null) {
+  if (!value) return 'Entry time unavailable';
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Entry time unavailable';
+
+  return new Intl.DateTimeFormat('en-NG', {
+    timeZone: BUSINESS_TIME_ZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
 function formatShortDate(
   value: string
 ) {
@@ -529,6 +550,9 @@ function normalizeTransaction(
       getTransactionAmount(
         transaction
       ),
+    amountBase: transaction.amount_base == null ? null : toNumber(transaction.amount_base),
+    exchangeRate: transaction.exchange_rate == null ? null : toNumber(transaction.exchange_rate),
+    hasValidConversion: currency === 'NGN' || (transaction.exchange_rate != null && toNumber(transaction.exchange_rate) > 0 && toNumber(transaction.exchange_rate) !== 1),
     type:
       transaction.type === 'expense'
         ? 'expense'
@@ -771,7 +795,11 @@ function downloadCsv(
     'Type',
     'Amount',
     'Currency',
-    'Date',
+    'Exchange Rate (NGN per unit)',
+    'Base Amount (NGN)',
+    'Conversion Status',
+    'Transaction Date',
+    'Recorded At (Africa/Lagos)',
     'Account',
     'Reference',
     'Source',
@@ -786,7 +814,11 @@ function downloadCsv(
         transaction.type,
         transaction.amount,
         transaction.currency,
+        transaction.exchangeRate ?? '',
+        transaction.hasValidConversion && transaction.amountBase !== null ? transaction.amountBase : '',
+        transaction.hasValidConversion ? 'Converted' : 'Conversion not recorded',
         transaction.date,
+        transaction.createdAt ? formatEntryTimestamp(transaction.createdAt) : '',
         transaction.accountLabel,
         transaction.reference,
         transaction.source,
@@ -1014,6 +1046,8 @@ export default function TransactionsPage() {
     'NGN'
   );
 
+  const [exchangeRate, setExchangeRate] = useState('');
+
   const [
     accountId,
     setAccountId,
@@ -1219,6 +1253,7 @@ export default function TransactionsPage() {
               type,
               amount,
               amount_base,
+              exchange_rate,
               currency,
               category,
               description,
@@ -1852,6 +1887,7 @@ export default function TransactionsPage() {
     );
 
     setAmount('');
+    setExchangeRate('');
     setCategory('');
     setDescription('');
     setDate(
@@ -1913,6 +1949,7 @@ export default function TransactionsPage() {
 
     const parsedAmount =
       Number(amount);
+    const parsedExchangeRate = currency === 'NGN' ? 1 : Number(exchangeRate);
 
     const trimmedCategory =
       category.trim();
@@ -1962,6 +1999,11 @@ export default function TransactionsPage() {
       setTransactionError(
         'Please select a transaction date.'
       );
+      return;
+    }
+
+    if (currency === 'XOF' && (!Number.isFinite(parsedExchangeRate) || parsedExchangeRate <= 0)) {
+      setTransactionError('Enter a valid agreed exchange rate greater than zero (NGN per 1 XOF).');
       return;
     }
 
@@ -2030,11 +2072,11 @@ export default function TransactionsPage() {
           amount:
             parsedAmount,
           amount_base:
-            parsedAmount,
+            Number((parsedAmount * parsedExchangeRate).toFixed(2)),
           currency:
             currency,
           exchange_rate:
-            1,
+            parsedExchangeRate,
           category:
             trimmedCategory,
           description:
@@ -3309,6 +3351,18 @@ export default function TransactionsPage() {
                                         transaction.date
                                       )}
                                     </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
+                                    {transaction.currency === 'XOF' && (
+                                      <>
+                                        <span className="text-[10px] text-gray-300">•</span>
+                                        <span className="text-[10px] text-gray-400">
+                                          {transaction.hasValidConversion && transaction.exchangeRate !== null
+                                            ? `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF`
+                                            : 'Conversion not recorded'}
+                                        </span>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -3499,10 +3553,10 @@ export default function TransactionsPage() {
                             }
                           </span>
 
-                          <span className="text-[10px] text-gray-400">
-                            {formatTransactionDate(
-                              transaction.date
-                            )}
+                          <span className="text-right text-[10px] text-gray-400">
+                            <span className="block">{formatTransactionDate(transaction.date)}</span>
+                            <span className="block">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
+                            {transaction.currency === 'XOF' && <span className="block">{transaction.hasValidConversion && transaction.exchangeRate !== null ? `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF` : 'Conversion not recorded'}</span>}
                           </span>
                         </div>
                       </div>
@@ -4019,6 +4073,22 @@ export default function TransactionsPage() {
                   </div>
                 </div>
 
+                {currency === 'XOF' && (
+                  <div className="space-y-2 border border-amber-200 bg-amber-50/60 p-3">
+                    <label className="block">
+                      <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-500">Agreed exchange rate</span>
+                      <div className="flex items-center border border-gray-200 bg-white">
+                        <span className="border-r border-gray-200 px-3 py-2 text-xs text-gray-500">₦ per 1 XOF</span>
+                        <input type="number" min="0.000001" step="any" inputMode="decimal" value={exchangeRate} onChange={(event) => setExchangeRate(event.target.value)} placeholder="Enter agreed rate" required className="h-10 min-w-0 flex-1 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900" />
+                      </div>
+                    </label>
+                    <p className="text-[11px] leading-5 text-gray-600">Enter the actual rate agreed for this transaction, not an automatically assumed market rate.</p>
+                    {Number(amount) > 0 && Number(exchangeRate) > 0 && Number.isFinite(Number(exchangeRate)) && (
+                      <p className="text-xs font-medium text-gray-800">Base-currency value: {formatCurrency(Number(amount) * Number(exchangeRate), 'NGN')}</p>
+                    )}
+                  </div>
+                )}
+
                 {/* Category + Date */}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -4124,6 +4194,7 @@ export default function TransactionsPage() {
                           setCurrency(
                             nextCurrency
                           );
+                          if (nextCurrency === 'XOF') setExchangeRate('');
 
                           const matchingAccount =
                             accounts.find(
@@ -4204,6 +4275,7 @@ export default function TransactionsPage() {
                             setCurrency(
                               selected.currency
                             );
+                            if (selected.currency === 'XOF') setExchangeRate('');
                           }
                         }}
                         className="h-10 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-sm text-gray-900 outline-none focus:border-emerald-900"
