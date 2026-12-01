@@ -37,6 +37,15 @@ reports, and plan-based feature access.
 - Admin metrics cover users, businesses, transactions, budgets, accounts, bank
   connections, sales, products, cash vaults, contact messages, and waitlist
   activity, with dedicated product-usage and banking-operations views.
+- Users can manually record immutable income and expense transactions in NGN
+  or XOF. NGN uses a fixed rate of 1; each manual XOF entry requires its actual
+  NGN-per-XOF rate, and stores the converted naira amount.
+- Transaction history is responsive on desktop and mobile, displays original
+  currency, exchange rate, transaction date, and entry timestamp, and exports
+  both conversion details and entry time to CSV.
+- XOF bank-statement imports are unavailable until imports can capture the
+  actual exchange rate for each transaction; NGN statement imports remain
+  supported.
 
 ## Completed change plan
 
@@ -44,3 +53,14 @@ reports, and plan-based feature access.
 2. Removed trust in client-supplied user IDs for account and statement operations.
 3. Added confirmation before dashboard sign-out actions.
 4. Validated the changes with TypeScript and repository diff checks.
+
+## Completed transaction MVP checklist
+
+1. Reviewed manual income and expense creation, NGN/XOF rate handling,
+   immutable history, responsive transaction history, and CSV export fields.
+2. Corrected conversion-validity handling so any positive manual XOF rate,
+   including 1, is treated as valid throughout transaction history and
+   overview calculations.
+3. Prevented XOF statement imports from silently assigning a false rate of 1;
+   manual XOF entry remains available with a required per-transaction rate.
+4. Validated the changes with TypeScript and focused code checks.

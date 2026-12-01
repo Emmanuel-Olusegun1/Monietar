@@ -454,6 +454,16 @@ export async function POST(request: NextRequest) {
     const currency = String(formData.get('currency') || 'NGN').trim().toUpperCase();
     const password = String(formData.get('password') || '').trim();
 
+    if (currency !== 'NGN') {
+      return NextResponse.json(
+        {
+          error:
+            'Only NGN statements can be imported. Add XOF transactions manually so each transaction can include its actual exchange rate.',
+        },
+        { status: 400 }
+      );
+    }
+
     if (!(file instanceof File)) {
       return NextResponse.json(
         { error: 'No bank statement file was provided.' },

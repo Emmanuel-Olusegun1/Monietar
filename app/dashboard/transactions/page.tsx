@@ -537,6 +537,18 @@ function normalizeTransaction(
     return null;
   }
 
+  const exchangeRate =
+    currency === 'NGN'
+      ? 1
+      : transaction.exchange_rate == null
+        ? null
+        : toNumber(transaction.exchange_rate);
+  const hasValidConversion =
+    currency === 'NGN' ||
+    (exchangeRate !== null &&
+      exchangeRate > 0 &&
+      !(transaction.source === 'statement_import' && exchangeRate === 1));
+
   return {
     id: transaction.id,
     description:
@@ -550,9 +562,15 @@ function normalizeTransaction(
       getTransactionAmount(
         transaction
       ),
-    amountBase: transaction.amount_base == null ? null : toNumber(transaction.amount_base),
-    exchangeRate: transaction.exchange_rate == null ? null : toNumber(transaction.exchange_rate),
-    hasValidConversion: currency === 'NGN' || (transaction.exchange_rate != null && toNumber(transaction.exchange_rate) > 0 && toNumber(transaction.exchange_rate) !== 1),
+    amountBase: hasValidConversion
+      ? transaction.amount_base == null
+        ? currency === 'NGN'
+          ? getTransactionAmount(transaction)
+          : getTransactionAmount(transaction) * (exchangeRate ?? 0)
+        : toNumber(transaction.amount_base)
+      : null,
+    exchangeRate,
+    hasValidConversion,
     type:
       transaction.type === 'expense'
         ? 'expense'
@@ -575,6 +593,21 @@ function normalizeTransaction(
       transaction.source ||
       'manual',
   };
+}
+
+function formatTransactionExchangeRate(transaction: Transaction) {
+  if (transaction.currency === 'NGN') {
+    return 'Rate: 1 NGN / NGN';
+  }
+
+  if (
+    !transaction.hasValidConversion ||
+    transaction.exchangeRate === null
+  ) {
+    return 'Conversion not recorded';
+  }
+
+  return `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF`;
 }
 
 function getDateValue(
@@ -2154,9 +2187,7 @@ export default function TransactionsPage() {
     setStatementPassword('');
     setStatementPasswordRequired(false);
 
-    setStatementCurrency(
-      selectedCurrency
-    );
+    setStatementCurrency('NGN');
     setStatementAccountId(
       ''
     );
@@ -2193,6 +2224,13 @@ export default function TransactionsPage() {
     setStatementError(
       null
     );
+
+    if (statementCurrency !== 'NGN') {
+      setStatementError(
+        'XOF statement imports are unavailable because each transaction needs its actual exchange rate. Add XOF transactions manually instead.'
+      );
+      return;
+    }
 
     if (!statementFile) {
       setStatementError(
@@ -3347,22 +3385,18 @@ export default function TransactionsPage() {
                                     </span>
 
                                     <span className="text-[10px] text-gray-400">
-                                      {formatTransactionDate(
-                                        transaction.date
-                                      )}
+                                      {transaction.currency}
+                                    </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {formatTransactionExchangeRate(transaction)}
+                                    </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {formatTransactionDate(transaction.date)}
                                     </span>
                                     <span className="text-[10px] text-gray-300">•</span>
                                     <span className="text-[10px] text-gray-400">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
-                                    {transaction.currency === 'XOF' && (
-                                      <>
-                                        <span className="text-[10px] text-gray-300">•</span>
-                                        <span className="text-[10px] text-gray-400">
-                                          {transaction.hasValidConversion && transaction.exchangeRate !== null
-                                            ? `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF`
-                                            : 'Conversion not recorded'}
-                                        </span>
-                                      </>
-                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -3404,6 +3438,13 @@ export default function TransactionsPage() {
                                   )
                                 }
                               </p>
+                              {transaction.currency === 'XOF' &&
+                                transaction.hasValidConversion &&
+                                transaction.amountBase !== null && (
+                                  <p className="mt-1 text-[10px] text-gray-400">
+                                    NGN equivalent: {formatCurrency(transaction.amountBase)}
+                                  </p>
+                                )}
                             </td>
                           </tr>
                         )
@@ -3525,25 +3566,34 @@ export default function TransactionsPage() {
                             </div>
                           </div>
 
-                          <p
-                            className={`shrink-0 text-sm font-semibold ${
-                              transaction.type ===
+                          <div className="shrink-0 text-right">
+                            <p
+                              className={`text-sm font-semibold ${
+                                transaction.type ===
+                                'income'
+                                  ? 'text-emerald-900'
+                                  : 'text-gray-900'
+                              }`}
+                            >
+                              {transaction.type ===
                               'income'
-                                ? 'text-emerald-900'
-                                : 'text-gray-900'
-                            }`}
-                          >
-                            {transaction.type ===
-                            'income'
-                              ? '+'
-                              : '-'}
-                            {
-                              formatCurrency(
-                                transaction.amount,
-                                transaction.currency
-                              )
-                            }
-                          </p>
+                                ? '+'
+                                : '-'}
+                              {
+                                formatCurrency(
+                                  transaction.amount,
+                                  transaction.currency
+                                )
+                              }
+                            </p>
+                            {transaction.currency === 'XOF' &&
+                              transaction.hasValidConversion &&
+                              transaction.amountBase !== null && (
+                                <p className="mt-1 text-[10px] text-gray-400">
+                                  NGN equivalent: {formatCurrency(transaction.amountBase)}
+                                </p>
+                              )}
+                          </div>
                         </div>
 
                         <div className="mt-3 flex items-center justify-between pl-[84px]">
@@ -3554,9 +3604,10 @@ export default function TransactionsPage() {
                           </span>
 
                           <span className="text-right text-[10px] text-gray-400">
+                            <span className="block">{transaction.currency}</span>
+                            <span className="block">{formatTransactionExchangeRate(transaction)}</span>
                             <span className="block">{formatTransactionDate(transaction.date)}</span>
                             <span className="block">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
-                            {transaction.currency === 'XOF' && <span className="block">{transaction.hasValidConversion && transaction.exchangeRate !== null ? `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF` : 'Conversion not recorded'}</span>}
                           </span>
                         </div>
                       </div>
@@ -4223,8 +4274,8 @@ export default function TransactionsPage() {
                           NGN — Nigerian Naira
                         </option>
 
-                        <option value="XOF">
-                          XOF — CFA Franc
+                        <option value="XOF" disabled>
+                          XOF — Use manual entry (rate required)
                         </option>
                       </select>
 
@@ -4322,6 +4373,9 @@ export default function TransactionsPage() {
                     </div>
                   </label>
                 </div>
+                <p className="text-[11px] leading-5 text-gray-500">
+                  XOF statements cannot be imported yet because each transaction needs its own actual exchange rate. Add XOF transactions manually to record the rate.
+                </p>
 
                 {/* Description - REQUIRED */}
 

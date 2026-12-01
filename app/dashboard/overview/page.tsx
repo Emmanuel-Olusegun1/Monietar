@@ -524,6 +524,15 @@ function calculateChange(
   return ((current - previous) / previous) * 100;
 }
 
+function hasValidXofConversion(transaction: Transaction): boolean {
+  const rate = toNumber(transaction.exchange_rate);
+
+  return (
+    rate > 0 &&
+    !(transaction.source === 'statement_import' && rate === 1)
+  );
+}
+
 function getTransactionAmount(transaction: Transaction): number {
   const currency = (transaction.currency || 'NGN').toUpperCase();
   const amount = toNumber(transaction.amount);
@@ -535,7 +544,7 @@ function getTransactionAmount(transaction: Transaction): number {
   }
 
   if (currency === 'XOF') {
-    if (rate <= 0 || rate === 1) return 0;
+    if (!hasValidXofConversion(transaction)) return 0;
 
     const storedBase = toNumber(transaction.amount_base);
     return storedBase !== 0 ? storedBase : amount * rate;
@@ -585,7 +594,8 @@ function getCostOfGoodsSold(
 
       if (
         (linked?.currency || '').toUpperCase() !== 'XOF' ||
-        rate <= 1
+        !linked ||
+        !hasValidXofConversion(linked)
       ) {
         return total;
       }
@@ -1503,7 +1513,7 @@ export default function OverviewPage() {
   const unconvertedXofCount = transactions.filter(
     (transaction) =>
       (transaction.currency || '').toUpperCase() === 'XOF' &&
-      toNumber(transaction.exchange_rate) <= 1
+      !hasValidXofConversion(transaction)
   ).length;
 
   const unconvertedXofSalesCount = sales.filter(
@@ -1825,22 +1835,6 @@ export default function OverviewPage() {
             description="Money you received during this period"
             icon={ArrowDownRight}
           />
-
-          {/* <MetricCard
-            label="Money Left After Buying Goods"
-            value={
-              loading
-                ? '—'
-                : formatCurrency(grossProfit, displayCurrency)
-            }
-            change={null}
-            description={
-              estimatedCogsSalesCount > 0
-                ? 'Some older sales use estimated buying costs'
-                : 'Money received after paying for the goods you sold'
-            }
-            icon={BarChart3}
-          /> */}
 
           <MetricCard
             label="Money Left After Spending"
@@ -2376,7 +2370,7 @@ export default function OverviewPage() {
 
                   const isUnconvertedXof =
                     (transaction.currency || '').toUpperCase() === 'XOF' &&
-                    toNumber(transaction.exchange_rate) <= 1;
+                    !hasValidXofConversion(transaction);
 
                   const recentAmount = isUnconvertedXof
                     ? toNumber(transaction.amount)
