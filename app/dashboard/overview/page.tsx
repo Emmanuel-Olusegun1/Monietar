@@ -14,9 +14,18 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 
 /*
@@ -878,6 +887,7 @@ function getChartDays(
     } else {
       label = bucketStart.toLocaleDateString('en-NG', {
         day: 'numeric',
+        month: 'short',
       });
     }
 
@@ -924,7 +934,7 @@ export default function OverviewPage() {
     useState<PeriodKey>('this-month');
 
   const [periodOpen, setPeriodOpen] = useState(false);
-  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const chartScrollRef = useRef<HTMLDivElement>(null);
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [previousTransactions, setPreviousTransactions] =
@@ -1715,13 +1725,28 @@ export default function OverviewPage() {
     [selectedPeriod, chartTransactions]
   );
 
-  const chartMax = Math.max(
-    1,
-    ...cashFlow.flatMap((item) => [
-      item.income,
-      item.expenses,
-    ])
-  );
+  const areaChartData = loading
+    ? Array.from({ length: 7 }, (_, index) => ({
+        key: `loading-${index}`,
+        label: '',
+        income: 25 + ((index * 19) % 55),
+        expenses: 15 + ((index * 13) % 40),
+      }))
+    : cashFlow;
+
+  useEffect(() => {
+    if (loading) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const scrollContainer = chartScrollRef.current;
+
+      if (scrollContainer) {
+        scrollContainer.scrollLeft = scrollContainer.scrollWidth;
+      }
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [cashFlow, loading]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1860,7 +1885,6 @@ export default function OverviewPage() {
                     onClick={() => {
                       setSelectedPeriod(key);
                       setPeriodOpen(false);
-                      setHoveredDay(null);
                     }}
                     className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-sm transition-colors ${
                       selectedPeriod === key
@@ -2088,85 +2112,132 @@ export default function OverviewPage() {
               {(loading ||
                 transactions.length > 0 ||
                 sales.length > 0) && (
-                <div className="relative h-[230px]">
-
-                  {/* Grid */}
-
-                  <div className="absolute inset-0 flex flex-col justify-between">
-                    {[1, 2, 3, 4].map((line) => (
-                      <div
-                        key={line}
-                        className="border-t border-dashed border-gray-100"
-                      />
-                    ))}
-                  </div>
-
-                  {/* Loading bars */}
-
-                  {loading ? (
-                    <div className="absolute inset-x-0 bottom-6 top-2 flex items-end justify-between gap-2">
-                      {Array.from({ length: 7 }).map((_, index) => (
-                        <div
-                          key={index}
-                          className="flex h-full flex-1 items-end justify-center gap-1"
-                        >
-                          <div
-                            className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
-                            style={{
-                              height: `${25 + ((index * 17) % 55)}%`,
-                            }}
-                          />
-
-                          <div
-                            className="w-2.5 animate-pulse bg-gray-100 sm:w-3"
-                            style={{
-                              height: `${15 + ((index * 13) % 40)}%`,
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div
-                      className={`absolute inset-x-0 bottom-6 top-2 flex items-end justify-between ${
-                        cashFlow.length > 20 ? 'gap-0' : 'gap-2'
-                      }`}
-                    >
-                      {cashFlow.map((day) => {
-                        const incomeHeight =
-                          (day.income / chartMax) * 100;
-
-                        const expenseHeight =
-                          (day.expenses / chartMax) * 100;
-
-                        const isHovered = hoveredDay === day.key;
-
-                        return (
-                          <div
-                            key={day.key}
-                            className="relative flex h-full min-w-0 flex-1 items-end justify-center gap-px"
-                            onMouseEnter={() => setHoveredDay(day.key)}
-                            onMouseLeave={() => setHoveredDay(null)}
+                <div
+                  ref={chartScrollRef}
+                  className="overflow-x-auto"
+                  role="region"
+                  aria-label="Money received and spent chart. Scroll right to see the latest dates."
+                  tabIndex={0}
+                >
+                  <div
+                    className="h-[270px]"
+                    style={{
+                      width: `${Math.max(
+                        360,
+                        areaChartData.length * 52
+                      )}px`,
+                      minWidth: '100%',
+                    }}
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={areaChartData}
+                        margin={{
+                          top: 8,
+                          right: 24,
+                          left: 0,
+                          bottom: 0,
+                        }}
+                      >
+                        <defs>
+                          <linearGradient
+                            id="overview-income-fill"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
                           >
+                            <stop
+                              offset="5%"
+                              stopColor="#16A34A"
+                              stopOpacity={0.25}
+                            />
+                            <stop
+                              offset="95%"
+                              stopColor="#16A34A"
+                              stopOpacity={0.02}
+                            />
+                          </linearGradient>
+                          <linearGradient
+                            id="overview-expenses-fill"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="5%"
+                              stopColor="#DC2626"
+                              stopOpacity={0.2}
+                            />
+                            <stop
+                              offset="95%"
+                              stopColor="#DC2626"
+                              stopOpacity={0.02}
+                            />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid
+                          vertical={false}
+                          stroke="#E5E7EB"
+                          strokeDasharray="3 3"
+                        />
+                        <XAxis
+                          dataKey="label"
+                          hide={loading}
+                          interval={0}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{
+                            fill: '#6B7280',
+                            fontSize: 10,
+                          }}
+                          tickMargin={8}
+                        />
+                        <YAxis
+                          hide={loading}
+                          width={48}
+                          domain={[0, 'auto']}
+                          axisLine={false}
+                          tickLine={false}
+                          tickCount={4}
+                          tick={{
+                            fill: '#9CA3AF',
+                            fontSize: 9,
+                          }}
+                          tickFormatter={(value) =>
+                            `₦${Intl.NumberFormat('en-NG', {
+                              notation: 'compact',
+                              maximumFractionDigits: 1,
+                            }).format(Number(value))}`
+                          }
+                        />
+                        <Tooltip
+                          cursor={{
+                            stroke: '#CBD5E1',
+                            strokeDasharray: '4 4',
+                          }}
+                          content={({ active, label }) => {
+                            if (!active || loading) return null;
 
-                            {/* Tooltip */}
+                            const day = cashFlow.find(
+                              (item) => item.label === label
+                            );
 
-                            {isHovered && (
-                              <div className="absolute bottom-[calc(100%-10px)] left-1/2 z-20 w-40 -translate-x-1/2 border border-gray-200 bg-white p-3 shadow-lg">
-                                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">
+                            if (!day) return null;
+
+                            const cashLeft = day.income - day.expenses;
+
+                            return (
+                              <div className="w-44 border border-gray-200 bg-white p-3 shadow-lg">
+                                <p className="mb-2 text-xs font-medium text-gray-700">
                                   {day.label}
                                 </p>
-
                                 <div className="space-y-1.5">
                                   <div className="flex items-center justify-between gap-3">
-                                    <div className="flex items-center gap-2">
-                                      <span className="h-2 w-2 bg-emerald-900" />
-
-                                      <span className="text-[10px] text-gray-500">
-                                        Received
-                                      </span>
-                                    </div>
-
+                                    <span className="text-[10px] text-gray-500">
+                                      Received
+                                    </span>
                                     <span className="text-[10px] font-semibold text-gray-900">
                                       {formatCurrency(
                                         day.income,
@@ -2174,16 +2245,10 @@ export default function OverviewPage() {
                                       )}
                                     </span>
                                   </div>
-
                                   <div className="flex items-center justify-between gap-3">
-                                    <div className="flex items-center gap-2">
-                                      <span className="h-2 w-2 bg-gray-200" />
-
-                                      <span className="text-[10px] text-gray-500">
-                                        Spent
-                                      </span>
-                                    </div>
-
+                                    <span className="text-[10px] text-gray-500">
+                                      Spent
+                                    </span>
                                     <span className="text-[10px] font-semibold text-gray-900">
                                       {formatCurrency(
                                         day.expenses,
@@ -2191,109 +2256,69 @@ export default function OverviewPage() {
                                       )}
                                     </span>
                                   </div>
-
-                                  <div className="mt-2 border-t border-gray-100 pt-2">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-[10px] text-gray-400">
-                                        Cash Left
-                                      </span>
-
-                                      <span
-                                        className={`text-[10px] font-semibold ${
-                                          day.income - day.expenses >= 0
-                                            ? 'text-emerald-900'
-                                            : 'text-red-600'
-                                        }`}
-                                      >
-                                        {day.income - day.expenses >= 0
-                                          ? '+'
-                                          : '-'}
-                                        {formatCurrency(
-                                          Math.abs(
-                                            day.income - day.expenses
-                                          ),
-                                          displayCurrency
-                                        )}
-                                      </span>
-                                    </div>
+                                  <div className="flex items-center justify-between border-t border-gray-100 pt-2">
+                                    <span className="text-[10px] text-gray-400">
+                                      Cash left
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-semibold ${
+                                        cashLeft >= 0
+                                          ? 'text-emerald-900'
+                                          : 'text-red-600'
+                                      }`}
+                                    >
+                                      {cashLeft >= 0 ? '+' : '-'}
+                                      {formatCurrency(
+                                        Math.abs(cashLeft),
+                                        displayCurrency
+                                      )}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
-                            )}
-
-                            <div
-                              className={`bg-emerald-900 transition-opacity ${
-                                cashFlow.length > 20
-                                  ? 'w-1'
-                                  : 'w-2.5 sm:w-3'
-                              }`}
-                              style={{
-                                height: `${Math.max(
-                                  day.income > 0 ? 2 : 0,
-                                  incomeHeight
-                                )}%`,
-                                opacity:
-                                  hoveredDay && hoveredDay !== day.key
-                                    ? 0.45
-                                    : 1,
-                              }}
-                            />
-
-                            <div
-                              className={`bg-gray-200 transition-opacity ${
-                                cashFlow.length > 20
-                                  ? 'w-1'
-                                  : 'w-2.5 sm:w-3'
-                              }`}
-                              style={{
-                                height: `${Math.max(
-                                  day.expenses > 0 ? 2 : 0,
-                                  expenseHeight
-                                )}%`,
-                                opacity:
-                                  hoveredDay && hoveredDay !== day.key
-                                    ? 0.65
-                                    : 1,
-                              }}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Labels */}
-
-                  <div className="absolute inset-x-0 bottom-0 flex justify-between gap-0">
-                    {loading
-                      ? Array.from({ length: 7 }).map((_, index) => (
-                          <span
-                            key={index}
-                            className="h-2 flex-1 animate-pulse bg-gray-100"
-                          />
-                        ))
-                      : cashFlow.map((day, index) => {
-                          const shouldShowLabel =
-                            cashFlow.length <= 16 ||
-                            index === 0 ||
-                            index === cashFlow.length - 1 ||
-                            index % 5 === 0;
-
-                          return (
-                            <span
-                              key={day.key}
-                              className={`min-w-0 flex-1 text-center text-[9px] ${
-                                shouldShowLabel
-                                  ? hoveredDay === day.key
-                                    ? 'font-medium text-emerald-900'
-                                    : 'text-gray-400'
-                                  : 'text-transparent'
-                              }`}
-                            >
-                              {day.label}
-                            </span>
-                          );
-                        })}
+                            );
+                          }}
+                        />
+                        <Area
+                          type="linear"
+                          dataKey="income"
+                          name="Received"
+                          stroke={loading ? '#E5E7EB' : '#16A34A'}
+                          strokeWidth={2}
+                          fill={
+                            loading
+                              ? '#F3F4F6'
+                              : 'url(#overview-income-fill)'
+                          }
+                          dot={
+                            !loading && areaChartData.length <= 16
+                              ? { r: 2, fill: '#16A34A', strokeWidth: 0 }
+                              : false
+                          }
+                          activeDot={{ r: 4 }}
+                          isAnimationActive={!loading}
+                        />
+                        <Area
+                          type="linear"
+                          dataKey="expenses"
+                          name="Spent"
+                          stroke={loading ? '#E5E7EB' : '#DC2626'}
+                          strokeWidth={2}
+                          fill={
+                            loading
+                              ? '#F3F4F6'
+                              : 'url(#overview-expenses-fill)'
+                          }
+                          dot={
+                            !loading && areaChartData.length <= 16
+                              ? { r: 2, fill: '#DC2626', strokeWidth: 0 }
+                              : false
+                          }
+                          activeDot={{ r: 4 }}
+                          isAnimationActive={!loading}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
                   </div>
                 </div>
               )}
@@ -2302,7 +2327,7 @@ export default function OverviewPage() {
 
               <div className="mt-5 flex items-center gap-5 border-t border-gray-100 pt-4">
                 <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 bg-emerald-900" />
+                  <span className="h-2 w-2 bg-green-600" />
 
                   <span className="text-[10px] text-gray-400">
                     Received
@@ -2310,7 +2335,7 @@ export default function OverviewPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 bg-gray-200" />
+                  <span className="h-2 w-2 bg-red-600" />
 
                   <span className="text-[10px] text-gray-400">
                     Spent
