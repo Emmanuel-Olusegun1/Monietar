@@ -55,6 +55,13 @@ reports, and plan-based feature access.
 - Overview profit uses saved sale-time cost snapshots; legacy sales without a
   snapshot are called out and excluded instead of using the product's current
   cost.
+- The Overview counts linked sales through their transactions and includes
+  standalone sales without counting them twice. It excludes unconverted XOF
+  amounts from naira totals and charts, and warns about missing exchange rates
+  and older sales without saved cost snapshots.
+- Overview profit is sales less saved product costs and other spending for the
+  selected period. Business Cash Position is all-time money received less
+  all-time spending.
 
 ## Completed change plan
 
@@ -84,3 +91,15 @@ reports, and plan-based feature access.
 3. Snapshot the product's cost and cost currency in each new sale; Overview
    uses those historical snapshots and warns when legacy sales lack one.
 4. Validated the frontend and migration changes with TypeScript and diff checks.
+
+## Completed Overview dashboard MVP checklist
+
+1. Made period comparisons use matching elapsed time, including month-end and
+   leap-year date clamping.
+2. Counted standalone sales in Overview totals, charts, and recent activity
+   without counting linked sales twice.
+3. Kept all naira totals in NGN, excluded XOF records without reliable rates,
+   and added clear warnings for missing rates and sale-time cost snapshots.
+4. Added the all-time Business Cash Position and kept Money You Have focused on
+   profit after product costs and other spending for the selected period.
+5. Validated with TypeScript and repository diff checks.

@@ -198,6 +198,18 @@ type Sale = {
   created_at: string | null;
 };
 
+type RecentSale = Pick<
+  Sale,
+  | 'id'
+  | 'transaction_id'
+  | 'quantity'
+  | 'total_amount'
+  | 'currency'
+  | 'status'
+  | 'sale_date'
+  | 'created_at'
+>;
+
 type Business = {
   id: string;
   owner_id: string;
@@ -359,18 +371,6 @@ function startOfYear(date: Date) {
   );
 }
 
-function endOfYear(date: Date) {
-  return new Date(
-    date.getFullYear(),
-    11,
-    31,
-    23,
-    59,
-    59,
-    999
-  );
-}
-
 function getLagosCalendarDate() {
   const { year, month, day } = getLagosDateParts();
 
@@ -428,12 +428,26 @@ function getPeriodRange(
       now.getMonth() - 1,
       1
     );
+    const previousMonthDay = Math.min(
+      now.getDate(),
+      new Date(
+        previousMonth.getFullYear(),
+        previousMonth.getMonth() + 1,
+        0
+      ).getDate()
+    );
 
     return {
       start,
       end,
       previousStart: startOfMonth(previousMonth),
-      previousEnd: endOfMonth(previousMonth),
+      previousEnd: endOfDay(
+        new Date(
+          previousMonth.getFullYear(),
+          previousMonth.getMonth(),
+          previousMonthDay
+        )
+      ),
     };
   }
 
@@ -466,12 +480,26 @@ function getPeriodRange(
     0,
     1
   );
+  const previousYearMonthDay = Math.min(
+    now.getDate(),
+    new Date(
+      previousYear.getFullYear(),
+      now.getMonth() + 1,
+      0
+    ).getDate()
+  );
 
   return {
     start,
     end,
     previousStart: startOfYear(previousYear),
-    previousEnd: endOfYear(previousYear),
+    previousEnd: endOfDay(
+      new Date(
+        previousYear.getFullYear(),
+        now.getMonth(),
+        previousYearMonthDay
+      )
+    ),
   };
 }
 
@@ -556,8 +584,16 @@ function getTransactionAmount(transaction: Transaction): number {
   return 0;
 }
 
-function getSaleRevenueBase(sale: Sale): number {
-  if (sale.transaction_id) return 0;
+function getSaleRevenueBase(
+  sale: Sale,
+  transactionsById: Map<string, Transaction>
+): number {
+  if (
+    sale.transaction_id &&
+    transactionsById.has(sale.transaction_id)
+  ) {
+    return 0;
+  }
 
   const currency = (sale.currency || 'NGN').toUpperCase();
 
@@ -895,6 +931,7 @@ export default function OverviewPage() {
     useState<Transaction[]>([]);
   const [recentTransactions, setRecentTransactions] =
     useState<Transaction[]>([]);
+  const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
 
   const [cashVaults, setCashVaults] = useState<CashVault[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -1287,12 +1324,26 @@ export default function OverviewPage() {
           currentResult,
           previousResult,
           recentResult,
+          recentSalesResult,
           automaticResult,
           allTimeTransactionsResult,
         ] = await Promise.all([
           currentQuery,
           previousQuery,
           recentQuery,
+          supabase
+            .from('sales')
+            .select(`
+              id, transaction_id, quantity, total_amount,
+              currency, status, sale_date, created_at
+            `)
+            .eq('user_id', user.id)
+            .eq('status', 'completed')
+            .is('transaction_id', null)
+            .order('created_at', {
+              ascending: false,
+            })
+            .limit(4),
           automaticQuery,
           supabase
             .from('transactions')
@@ -1305,6 +1356,7 @@ export default function OverviewPage() {
         if (currentResult.error) throw currentResult.error;
         if (previousResult.error) throw previousResult.error;
         if (recentResult.error) throw recentResult.error;
+        if (recentSalesResult.error) throw recentSalesResult.error;
         if (automaticResult.error) throw automaticResult.error;
         if (allTimeTransactionsResult.error) {
           throw allTimeTransactionsResult.error;
@@ -1324,26 +1376,9 @@ export default function OverviewPage() {
           );
         }
 
-        if (salesResult?.error) {
-          console.error(
-            'Failed to load sales:',
-            salesResult.error
-          );
-        }
-
-        if (previousSalesResult?.error) {
-          console.error(
-            'Failed to load earlier sales:',
-            previousSalesResult.error
-          );
-        }
-
-        if (allTimeSalesResult?.error) {
-          console.error(
-            'Failed to load all sales:',
-            allTimeSalesResult.error
-          );
-        }
+        if (salesResult?.error) throw salesResult.error;
+        if (previousSalesResult?.error) throw previousSalesResult.error;
+        if (allTimeSalesResult?.error) throw allTimeSalesResult.error;
 
         if (!mounted) return;
 
@@ -1358,6 +1393,7 @@ export default function OverviewPage() {
         setRecentTransactions(
           (recentResult.data ?? []) as Transaction[]
         );
+        setRecentSales((recentSalesResult.data ?? []) as RecentSale[]);
 
         setAutomaticTransactionCount(
           automaticResult.count ?? 0
@@ -1391,6 +1427,7 @@ export default function OverviewPage() {
         setTransactions([]);
         setPreviousTransactions([]);
         setRecentTransactions([]);
+        setRecentSales([]);
         setCashVaults([]);
         setProducts([]);
         setSales([]);
@@ -1431,10 +1468,24 @@ export default function OverviewPage() {
     [transactions]
   );
 
+  const allTimeTransactionsById = useMemo(
+    () =>
+      new Map<string, Transaction>(
+        allTimeTransactions.map(
+          (transaction): [string, Transaction] => [
+            transaction.id,
+            transaction,
+          ]
+        )
+      ),
+    [allTimeTransactions]
+  );
+
   const transactionMoneyIn = getIncome(transactions);
 
   const standaloneSalesRevenue = sales.reduce(
-    (total, sale) => total + getSaleRevenueBase(sale),
+    (total, sale) =>
+      total + getSaleRevenueBase(sale, transactionsById),
     0
   );
 
@@ -1443,7 +1494,7 @@ export default function OverviewPage() {
 
   const cogs = getCostOfGoodsSold(
     sales,
-    transactionsById
+    allTimeTransactionsById
   );
 
   const grossProfit = moneyIn - cogs;
@@ -1462,7 +1513,8 @@ export default function OverviewPage() {
   const previousMoneyIn =
     getIncome(previousTransactions) +
     previousSales.reduce(
-      (total, sale) => total + getSaleRevenueBase(sale),
+      (total, sale) =>
+        total + getSaleRevenueBase(sale, previousTransactionsById),
       0
     );
 
@@ -1470,7 +1522,7 @@ export default function OverviewPage() {
 
   const previousCogs = getCostOfGoodsSold(
     previousSales,
-    previousTransactionsById
+    allTimeTransactionsById
   );
 
   const previousNetProfit =
@@ -1489,20 +1541,20 @@ export default function OverviewPage() {
     previousNetProfit
   );
 
-  const unconvertedXofCount = transactions.filter(
+  const unconvertedXofCount = allTimeTransactions.filter(
     (transaction) =>
       (transaction.currency || '').toUpperCase() === 'XOF' &&
       !hasValidXofConversion(transaction)
   ).length;
 
-  const unconvertedXofSalesCount = sales.filter(
+  const unconvertedXofSalesCount = allTimeSales.filter(
     (sale) =>
       (sale.currency || '').toUpperCase() === 'XOF' &&
       (!sale.transaction_id ||
-        !transactionsById.has(sale.transaction_id))
+        !allTimeTransactionsById.has(sale.transaction_id))
   ).length;
 
-  const missingCostSnapshotSalesCount = sales.filter(
+  const missingCostSnapshotSalesCount = allTimeSales.filter(
     (sale) =>
       sale.product_id &&
       sale.unit_cost === null
@@ -1510,7 +1562,7 @@ export default function OverviewPage() {
 
   /*
   |--------------------------------------------------------------------------
-  | Total Money Left
+  | Business Cash Position
   |--------------------------------------------------------------------------
   */
 
@@ -1520,12 +1572,13 @@ export default function OverviewPage() {
       getExpenses(allTimeTransactions);
 
     const unlinkedSales = allTimeSales.reduce(
-      (total, sale) => total + getSaleRevenueBase(sale),
+      (total, sale) =>
+        total + getSaleRevenueBase(sale, allTimeTransactionsById),
       0
     );
 
     return transactionMovement + unlinkedSales;
-  }, [allTimeTransactions, allTimeSales]);
+  }, [allTimeTransactions, allTimeSales, allTimeTransactionsById]);
 
   const displayCurrency = '₦';
 
@@ -1582,7 +1635,10 @@ export default function OverviewPage() {
       ...sales
         .filter(
           (sale) =>
-            !sale.transaction_id &&
+            !(
+              sale.transaction_id &&
+              transactionsById.has(sale.transaction_id)
+            ) &&
             (sale.currency || 'NGN').toUpperCase() === 'NGN'
         )
         .map((sale) => ({
@@ -1605,8 +1661,54 @@ export default function OverviewPage() {
           source: 'sales',
         })),
     ],
-    [transactions, sales]
+    [transactions, sales, transactionsById]
   );
+
+  const recentMoneyActivity = useMemo(() => {
+    const standaloneSaleTransactions = recentSales.map(
+      (sale): Transaction => ({
+        id: `standalone-sale-${sale.id}`,
+        user_id: '',
+        account_id: null,
+        type: 'income',
+        amount: sale.total_amount,
+        category: 'Sales',
+        description: 'Standalone sale',
+        date: sale.sale_date,
+        created_at: sale.created_at,
+        status: sale.status,
+        currency: sale.currency || 'NGN',
+        exchange_rate:
+          (sale.currency || 'NGN').toUpperCase() === 'NGN'
+            ? 1
+            : null,
+        amount_base:
+          (sale.currency || 'NGN').toUpperCase() === 'NGN'
+            ? sale.total_amount
+            : null,
+        reference: null,
+        notes: null,
+        is_deleted: false,
+        source: 'sales',
+      })
+    );
+
+    return [...recentTransactions, ...standaloneSaleTransactions]
+      .sort((left, right) => {
+        const leftTime = new Date(
+          left.created_at || left.date
+        ).getTime();
+        const rightTime = new Date(
+          right.created_at || right.date
+        ).getTime();
+
+        return (
+          (Number.isNaN(rightTime) ? 0 : rightTime) -
+          (Number.isNaN(leftTime) ? 0 : leftTime)
+        );
+      })
+      .slice(0, 4);
+  }, [recentSales, recentTransactions]);
 
   const cashFlow = useMemo(
     () => getChartDays(selectedPeriod, chartTransactions),
@@ -1628,7 +1730,7 @@ export default function OverviewPage() {
   */
 
   const transactionCount = transactions.length;
-  const recentTransactionCount = recentTransactions.length;
+  const recentActivityCount = recentMoneyActivity.length;
 
   /*
   |--------------------------------------------------------------------------
@@ -1637,33 +1739,33 @@ export default function OverviewPage() {
   */
 
   let insightTitle =
-    'Start adding your sales and spending to see how your business is doing.';
+    'Add sales and spending to see how your business is doing.';
 
   const overviewName = userName;
 
   let insightDescription =
-    'As you add your sales, expenses and other money records, Monietar will help you see where your money is coming from and where it is going.';
+    'As you add sales and spending, you will see where your money comes from and where it goes.';
 
   if (!loading) {
     if (transactions.length > 0 || sales.length > 0) {
       if (netProfit > 0) {
         insightTitle =
-          'You have money left after paying for goods and other expenses.';
+          'You have money left after paying for products and other bills.';
 
         insightDescription =
-          'You received more money than you spent on goods and other business costs during this period.';
+          'More money came in than went out on products and other costs during this period.';
       } else if (netProfit < 0) {
         insightTitle =
-          'You spent more than you made during this period.';
+          'You spent more than you received during this period.';
 
         insightDescription =
-          'Take a closer look at the money you spend and how much you pay to buy your goods.';
+          'Review your sales and what you spent on products and other bills.';
       } else {
         insightTitle =
-          'Your money received and spending are equal this period.';
+          'The money you received and spent was equal this period.';
 
         insightDescription =
-          'Keep adding your sales and spending so Monietar can give you a clearer picture of your money.';
+          'Keep adding sales and spending to get a clearer picture of your money.';
       }
     }
   }
@@ -1817,26 +1919,26 @@ export default function OverviewPage() {
           />
 
           <MetricCard
-            label="Money Left After Spending"
+            label="Money You Have"
             value={
               loading
                 ? '—'
                 : formatCurrency(netProfit, displayCurrency)
             }
             change={profitChange}
-            description="What is left after goods costs and other spending"
+            description="Sales minus product costs and other bills this period"
             icon={Wallet}
           />
 
           <MetricCard
-            label="Total Money Left"
+            label="Business Cash Position"
             value={
               loading
                 ? '—'
                 : formatCurrency(businessCashPosition, displayCurrency)
             }
             change={null}
-            description="All money received minus all money spent"
+            description="All-time money received minus all-time spending"
             icon={Zap}
           />
         </section>
@@ -1849,19 +1951,26 @@ export default function OverviewPage() {
             {unconvertedXofCount + unconvertedXofSalesCount === 1
               ? ''
               : 's'}{' '}
-            in CFA francs do not have a usable rate for changing them to naira.
-            These records are not included in the naira totals.
+            in CFA francs{' '}
+            {unconvertedXofCount + unconvertedXofSalesCount === 1
+              ? 'does'
+              : 'do'}{' '}
+            not have a reliable exchange rate. We leave{' '}
+            {unconvertedXofCount + unconvertedXofSalesCount === 1
+              ? 'it'
+              : 'them'}{' '}
+            out of naira totals.
           </p>
         )}
 
         {missingCostSnapshotSalesCount > 0 && (
           <p className="mt-3 border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
             {missingCostSnapshotSalesCount}{' '}
-            completed sale
-            {missingCostSnapshotSalesCount === 1 ? '' : 's'}{' '}
-            {missingCostSnapshotSalesCount === 1 ? 'has' : 'have'} no saved
-            product cost. Their goods costs are excluded from profit totals;
-            current product costs are not used to rewrite historical sales.
+            older sale
+            {missingCostSnapshotSalesCount === 1 ? ' has' : 's have'} no saved
+            product cost.{' '}
+            We leave those costs out of profit totals instead of guessing from
+            today&apos;s product price.
           </p>
         )}
 
@@ -1923,7 +2032,7 @@ export default function OverviewPage() {
 
                 <div className="col-span-2 sm:col-span-1">
                   <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                    Money Left
+                    Cash Left
                   </p>
 
                   <p
@@ -1949,7 +2058,8 @@ export default function OverviewPage() {
 
               {!loading &&
                 !error &&
-                transactions.length === 0 && (
+                transactions.length === 0 &&
+                sales.length === 0 && (
                   <div className="flex min-h-[230px] flex-col items-center justify-center border border-dashed border-gray-200 px-6 text-center">
                     <div className="flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
                       <BarChart3 size={18} strokeWidth={1.7} />
@@ -1975,7 +2085,9 @@ export default function OverviewPage() {
 
               {/* Chart */}
 
-              {(loading || transactions.length > 0) && (
+              {(loading ||
+                transactions.length > 0 ||
+                sales.length > 0) && (
                 <div className="relative h-[230px]">
 
                   {/* Grid */}
@@ -2083,7 +2195,7 @@ export default function OverviewPage() {
                                   <div className="mt-2 border-t border-gray-100 pt-2">
                                     <div className="flex items-center justify-between">
                                       <span className="text-[10px] text-gray-400">
-                                        Money Left
+                                        Cash Left
                                       </span>
 
                                       <span
@@ -2257,7 +2369,7 @@ export default function OverviewPage() {
               <div className="mt-7 border-t border-white/10 pt-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-emerald-200">
-                    Money left after spending
+                    Profit this period
                   </span>
 
                   <span
@@ -2292,7 +2404,7 @@ export default function OverviewPage() {
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
               <div>
                 <p className="text-sm font-semibold text-gray-900">
-                  Recent Money Activity
+                  Recent money activity
                 </p>
 
                 <p className="mt-1 text-xs text-gray-400">
@@ -2300,13 +2412,22 @@ export default function OverviewPage() {
                 </p>
               </div>
 
-              <Link
-                href="/dashboard/transactions"
-                className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
-              >
-                See all
-                <ArrowRight size={13} strokeWidth={1.8} />
-              </Link>
+              <div className="flex items-center gap-4">
+                <Link
+                  href="/dashboard/sales"
+                  className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
+                >
+                  See sales
+                  <ArrowRight size={13} strokeWidth={1.8} />
+                </Link>
+                <Link
+                  href="/dashboard/transactions"
+                  className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
+                >
+                  See money entries
+                  <ArrowRight size={13} strokeWidth={1.8} />
+                </Link>
+              </div>
             </div>
 
             {loading ? (
@@ -2332,7 +2453,7 @@ export default function OverviewPage() {
                   </div>
                 ))}
               </div>
-            ) : recentTransactionCount === 0 ? (
+            ) : recentActivityCount === 0 ? (
               <div className="px-6 py-12 text-center">
                 <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
                   <Receipt size={18} strokeWidth={1.7} />
@@ -2356,7 +2477,7 @@ export default function OverviewPage() {
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
-                {recentTransactions.map((transaction) => {
+                {recentMoneyActivity.map((transaction) => {
                   const amount = getTransactionAmount(transaction);
 
                   const isUnconvertedXof =
@@ -2448,7 +2569,7 @@ export default function OverviewPage() {
           <section className="border border-gray-200 bg-white">
             <div className="border-b border-gray-200 px-5 py-5 sm:px-6">
               <p className="text-sm font-semibold text-gray-900">
-                Your Business at a Glance
+                Your business summary
               </p>
 
               <p className="mt-1 text-xs text-gray-400">
