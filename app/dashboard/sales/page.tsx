@@ -446,6 +446,9 @@ export default function SalesPage() {
   const [saleCurrency, setSaleCurrency] =
     useState<Currency>('NGN');
 
+  const [saleExchangeRate, setSaleExchangeRate] =
+    useState('');
+
   const [customerName, setCustomerName] =
     useState('');
 
@@ -786,6 +789,7 @@ export default function SalesPage() {
     setSaleCurrency(
       selectedCurrency
     );
+    setSaleExchangeRate('');
     setCustomerName('');
     setCustomerReference('');
     setSaleDate(
@@ -830,6 +834,7 @@ export default function SalesPage() {
         selectedCurrency
       );
       setSaleUnitPrice('');
+      setSaleExchangeRate('');
       setSaleFormError(null);
       return;
     }
@@ -845,6 +850,7 @@ export default function SalesPage() {
       );
 
       setSaleUnitPrice('');
+      setSaleExchangeRate('');
 
       return;
     }
@@ -864,6 +870,7 @@ export default function SalesPage() {
     setSaleCurrency(
       productCurrency
     );
+    setSaleExchangeRate('');
 
     if (
       productCurrency !==
@@ -923,6 +930,11 @@ export default function SalesPage() {
     const unitPrice =
       toNumber(saleUnitPrice);
 
+    const exchangeRate =
+      saleCurrency === 'NGN'
+        ? 1
+        : Number(saleExchangeRate);
+
     if (
       quantity <= 0
     ) {
@@ -966,6 +978,28 @@ export default function SalesPage() {
     if (unitPrice < 0) {
       setSaleFormError(
         'Unit price cannot be negative.'
+      );
+
+      return;
+    }
+
+    if (
+      !selectedProduct.is_service &&
+      selectedProduct.cost_price === null
+    ) {
+      setSaleFormError(
+        'Add a cost price to this inventory product before recording a sale.'
+      );
+
+      return;
+    }
+
+    if (
+      saleCurrency === 'XOF' &&
+      (!Number.isFinite(exchangeRate) || exchangeRate <= 0)
+    ) {
+      setSaleFormError(
+        'Enter the actual agreed exchange rate in NGN per 1 XOF.'
       );
 
       return;
@@ -1021,6 +1055,8 @@ export default function SalesPage() {
           p_unit_price: unitPrice,
           p_currency:
             saleCurrency,
+          p_exchange_rate:
+            exchangeRate,
           p_sale_date:
             saleDate,
           p_customer_name:
@@ -2653,10 +2689,7 @@ export default function SalesPage() {
                                   .value as Currency
                               )
                             }
-                            disabled={
-                              recordingSale ||
-                              !selectedProduct
-                            }
+                            disabled
                             className="border-r border-gray-200 bg-gray-50 px-3 text-xs font-medium text-gray-500 outline-none disabled:cursor-not-allowed"
                           >
                             {SUPPORTED_CURRENCIES.map(
@@ -2711,6 +2744,50 @@ export default function SalesPage() {
                         )}
                       </div>
                     </div>
+
+                    {saleCurrency === 'XOF' && (
+                      <div className="space-y-2 border border-amber-200 bg-amber-50/60 p-3">
+                        <label
+                          htmlFor="sale-exchange-rate"
+                          className="block text-xs font-medium text-gray-700"
+                        >
+                          Actual exchange rate
+                        </label>
+                        <div className="flex border border-gray-200 bg-white">
+                          <span className="border-r border-gray-200 px-3 py-2.5 text-xs text-gray-500">
+                            ₦ per 1 XOF
+                          </span>
+                          <input
+                            id="sale-exchange-rate"
+                            type="number"
+                            min="0.000001"
+                            step="any"
+                            inputMode="decimal"
+                            value={saleExchangeRate}
+                            onChange={(event) =>
+                              setSaleExchangeRate(event.target.value)
+                            }
+                            disabled={recordingSale}
+                            required
+                            placeholder="Enter agreed rate"
+                            className="min-w-0 flex-1 px-3 py-2.5 text-sm text-gray-700 outline-none disabled:bg-gray-50"
+                          />
+                        </div>
+                        <p className="text-[11px] leading-5 text-gray-600">
+                          Use the actual rate agreed for this sale. The naira value will be calculated from the sale total.
+                        </p>
+                        {saleTotal > 0 &&
+                          Number(saleExchangeRate) > 0 &&
+                          Number.isFinite(Number(saleExchangeRate)) && (
+                            <p className="text-xs font-medium text-gray-800">
+                              Naira value: {formatCurrency(
+                                saleTotal * Number(saleExchangeRate),
+                                'NGN'
+                              )}
+                            </p>
+                          )}
+                      </div>
+                    )}
 
                     {/* Total */}
                     <div className="flex items-center justify-between border border-gray-200 bg-gray-50 px-4 py-3">

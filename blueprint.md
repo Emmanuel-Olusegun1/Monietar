@@ -46,6 +46,15 @@ reports, and plan-based feature access.
 - XOF bank-statement imports are unavailable until imports can capture the
   actual exchange rate for each transaction; NGN statement imports remain
   supported.
+- Inventory sales use the product's currency, require an actual per-sale XOF
+  exchange rate, create a linked income transaction with the converted NGN
+  value, and snapshot the product cost and cost currency at sale time.
+- Inventory-sale transactions have a distinct manual-entry source so they
+  remain excluded from automatic bank-sync counts while legacy XOF sales with
+  the old hard-coded rate are identified as unconverted.
+- Overview profit uses saved sale-time cost snapshots; legacy sales without a
+  snapshot are called out and excluded instead of using the product's current
+  cost.
 
 ## Completed change plan
 
@@ -64,3 +73,14 @@ reports, and plan-based feature access.
 3. Prevented XOF statement imports from silently assigning a false rate of 1;
    manual XOF entry remains available with a required per-transaction rate.
 4. Validated the changes with TypeScript and focused code checks.
+
+## Completed sales and expenses MVP checklist
+
+1. Kept the sale linked to the selected product and its income transaction,
+   with inventory stock checks and deductions handled atomically by the
+   database function.
+2. Added an actual per-sale XOF rate, enforced product-currency matching, and
+   calculated the transaction's NGN base value in `record_inventory_sale`.
+3. Snapshot the product's cost and cost currency in each new sale; Overview
+   uses those historical snapshots and warns when legacy sales lack one.
+4. Validated the frontend and migration changes with TypeScript and diff checks.

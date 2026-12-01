@@ -179,8 +179,6 @@ type CashVault = {
 type Product = {
   id: string;
   name: string;
-  cost_price: number | string | null;
-  currency: string | null;
   current_stock: number | null;
   available_stock: number | null;
   is_active: boolean | null;
@@ -526,10 +524,15 @@ function calculateChange(
 
 function hasValidXofConversion(transaction: Transaction): boolean {
   const rate = toNumber(transaction.exchange_rate);
+  const isLegacyInventorySale =
+    transaction.source === 'manual' &&
+    transaction.category === 'Sales' &&
+    transaction.reference?.startsWith('SALE-');
 
   return (
     rate > 0 &&
-    !(transaction.source === 'statement_import' && rate === 1)
+    !(transaction.source === 'statement_import' && rate === 1) &&
+    !(isLegacyInventorySale && rate === 1)
   );
 }
 
@@ -563,23 +566,15 @@ function getSaleRevenueBase(sale: Sale): number {
 
 function getCostOfGoodsSold(
   saleRows: Sale[],
-  productsById: Map<string, Product>,
   transactionsById: Map<string, Transaction>
 ): number {
   return saleRows.reduce((total, sale) => {
-    if (!sale.product_id) return total;
+    if (!sale.product_id || sale.unit_cost === null) return total;
 
-    const product = productsById.get(sale.product_id);
-    if (!product) return total;
-
-    const unitCost =
-      sale.unit_cost !== null && sale.unit_cost !== undefined
-        ? toNumber(sale.unit_cost)
-        : toNumber(product.cost_price);
+    const unitCost = toNumber(sale.unit_cost);
 
     const costCurrency = (
       sale.unit_cost_currency ||
-      product.currency ||
       sale.currency ||
       'NGN'
     ).toUpperCase();
@@ -1174,7 +1169,7 @@ export default function OverviewPage() {
           .eq('user_id', user.id)
           .eq('status', 'completed')
           .eq('is_deleted', false)
-          .neq('source', 'manual')
+          .eq('source', 'bank_sync')
           .gte('date', dateToISO(currentMonthStart))
           .lte('date', dateToISO(currentMonthEnd));
 
@@ -1241,8 +1236,7 @@ export default function OverviewPage() {
           supabase
             .from('products')
             .select(`
-              id, name, cost_price, currency,
-              current_stock, available_stock, is_active
+              id, name, current_stock, available_stock, is_active
             `)
             .eq('user_id', user.id),
 
@@ -1437,19 +1431,6 @@ export default function OverviewPage() {
     [transactions]
   );
 
-  const productsById = useMemo(
-    () =>
-      new Map<string, Product>(
-        products.map(
-          (product): [string, Product] => [
-            product.id,
-            product,
-          ]
-        )
-      ),
-    [products]
-  );
-
   const transactionMoneyIn = getIncome(transactions);
 
   const standaloneSalesRevenue = sales.reduce(
@@ -1462,7 +1443,6 @@ export default function OverviewPage() {
 
   const cogs = getCostOfGoodsSold(
     sales,
-    productsById,
     transactionsById
   );
 
@@ -1490,7 +1470,6 @@ export default function OverviewPage() {
 
   const previousCogs = getCostOfGoodsSold(
     previousSales,
-    productsById,
     previousTransactionsById
   );
 
@@ -1519,13 +1498,14 @@ export default function OverviewPage() {
   const unconvertedXofSalesCount = sales.filter(
     (sale) =>
       (sale.currency || '').toUpperCase() === 'XOF' &&
-      !sale.transaction_id
+      (!sale.transaction_id ||
+        !transactionsById.has(sale.transaction_id))
   ).length;
 
-  const estimatedCogsSalesCount = sales.filter(
+  const missingCostSnapshotSalesCount = sales.filter(
     (sale) =>
       sale.product_id &&
-      (sale.unit_cost === null || sale.unit_cost === undefined)
+      sale.unit_cost === null
   ).length;
 
   /*
@@ -1871,6 +1851,17 @@ export default function OverviewPage() {
               : 's'}{' '}
             in CFA francs do not have a usable rate for changing them to naira.
             These records are not included in the naira totals.
+          </p>
+        )}
+
+        {missingCostSnapshotSalesCount > 0 && (
+          <p className="mt-3 border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+            {missingCostSnapshotSalesCount}{' '}
+            completed sale
+            {missingCostSnapshotSalesCount === 1 ? '' : 's'}{' '}
+            {missingCostSnapshotSalesCount === 1 ? 'has' : 'have'} no saved
+            product cost. Their goods costs are excluded from profit totals;
+            current product costs are not used to rewrite historical sales.
           </p>
         )}
 

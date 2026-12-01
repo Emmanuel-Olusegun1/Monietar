@@ -58,6 +58,7 @@ type TransactionSource =
   | 'manual'
   | 'bank_sync'
   | 'statement_import'
+  | 'inventory_sale'
   | string;
 
 type TransactionRow = {
@@ -547,7 +548,13 @@ function normalizeTransaction(
     currency === 'NGN' ||
     (exchangeRate !== null &&
       exchangeRate > 0 &&
-      !(transaction.source === 'statement_import' && exchangeRate === 1));
+      !(transaction.source === 'statement_import' && exchangeRate === 1) &&
+      !(
+        transaction.source === 'manual' &&
+        transaction.category === 'Sales' &&
+        transaction.reference?.startsWith('SALE-') &&
+        exchangeRate === 1
+      ));
 
   return {
     id: transaction.id,
@@ -3376,6 +3383,9 @@ export default function TransactionsPage() {
                                             : transaction.source ===
                                                 'bank_sync'
                                               ? 'Bank sync'
+                                              : transaction.source ===
+                                                  'inventory_sale'
+                                                ? 'Inventory sale'
                                               : transaction.source
                                       }
                                     </span>
