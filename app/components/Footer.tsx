@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion } from 'framer-motion';
@@ -71,7 +72,26 @@ const socialLinks = [
 
 export default function Footer() {
   return (
-    <footer className="relative overflow-hidden bg-[#f1f1f1] text-gray-500">
+    <footer className="relative isolate overflow-hidden bg-[#f1f1f1] text-gray-500">
+
+    {/* Full-width background wordmark */}
+<div
+  aria-hidden="true"
+  className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex w-full justify-center overflow-hidden"
+>
+  <span
+    className="block w-full select-none whitespace-nowrap text-center text-[22vw] font-black leading-[0.72] tracking-[-0.09em] text-emerald-950/[0.045]"
+    style={{
+      WebkitMaskImage:
+        'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
+      maskImage:
+        'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
+    }}
+  >
+    MONIETAR
+  </span>
+</div>
+
       <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
 
         {/* Top rule */}
@@ -103,9 +123,10 @@ export default function Footer() {
               </motion.a>
 
               <p className="mt-5 max-w-xs text-sm leading-6 text-gray-500">
-                Safely link your shop’s bank transfers, physical
-                cash box, and cross-border currency pools into one
-                hands-free ledger. No manual math, no missing flow.
+                Record your income and expenses, import bank
+                statements, and manage your physical cash and
+                different currencies in one place. Understand
+                where your money goes and how your business is doing.
               </p>
 
               {/* Social media */}
@@ -160,7 +181,7 @@ export default function Footer() {
 
         {/* Bottom metadata */}
         <motion.div
-          className="border-t border-gray-300 py-5"
+          className="relative z-10 border-t border-gray-300 py-5"
           initial={{ opacity: 0 }}
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}
@@ -172,7 +193,7 @@ export default function Footer() {
               href="https://algoritic.com.ng"
               target="_blank"
               rel="noopener noreferrer"
-              className="transition-colors duration-200 text-emerald-700 hover:text-emerald-800"
+              className="text-emerald-700 transition-colors duration-200 hover:text-emerald-800"
             >
               Powered by Algoritic Inc
             </a>

@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion } from 'framer-motion';
@@ -83,7 +84,7 @@ export default function Hero() {
                         className="mb-7 flex items-center gap-3 sm:mb-8"
                     >
                         <span className="text-[9px] hidden md:block font-semibold uppercase tracking-[0.2em] text-gray-500 sm:text-xs sm:tracking-[0.25em]">
-                            Financial visibility for modern business
+                            Financial clarity for growing businesses
                         </span>
                     </motion.div>
 
@@ -95,13 +96,10 @@ export default function Hero() {
                         className="max-w-[1200px]"
                     >
                         <h1 className="text-[clamp(3rem,8vw,8rem)] font-bold leading-[0.92] tracking-[-0.055em]">
-                            Track Your Sales,
+                           Your Business Sales, Profits, and Cash Flow.
                             <br />
-                            Profits, and Cash Flow
-                            <br />
-                            <span className="text-emerald-900">
-                                Automatically
-                            </span>
+                            All in One <span className="text-emerald-900"> Place.
+                         </span>
                         </h1>
                     </motion.div>
 
@@ -132,10 +130,7 @@ export default function Hero() {
                             className="w-full max-w-3xl"
                         >
                             <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base lg:text-lg lg:leading-8">
-                                Safely link your shop’s bank transfers,
-                                physical cash box, and cross-border currency
-                                pools into one hands-free ledger. No manual
-                                math, No missing flow.
+                                Bring your business bank transfers, physical cash, and different currencies together in one place. Track your money, understand your profits, and stay in control.
                             </p>
 
                             {/* Waitlist */}
@@ -203,7 +198,7 @@ export default function Hero() {
                     <span>Profit</span>
                     <span>Cash Flow</span>
                     <span className="hidden sm:block">
-                        One hands-free ledger
+                        One unified ledger
                     </span>
                 </motion.div>
             </div>

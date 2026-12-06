@@ -1,4 +1,3 @@
-'use client';
 
 import { motion } from 'framer-motion';
 import {
@@ -20,38 +19,38 @@ const features: Feature[] = [
   {
     number: '01',
     icon: <TrendingUp className="h-4 w-4" />,
-    title: 'Instant Profit and Loss Tracking',
-    desc: 'View your true net margin updated with every transaction.',
+    title: 'Profit and Loss Tracking',
+    desc: 'See your income, expenses, and actual business profit as transactions are recorded.',
   },
   {
     number: '02',
     icon: <Repeat className="h-4 w-4" />,
-    title: 'Hands-Free Transfer Logging',
-    desc: 'Bank transfers sync automatically so no transaction gets missed.',
+    title: 'Bank Transfer Records',
+    desc: 'Record bank transfers manually or import statements to keep your transactions together.',
   },
   {
     number: '03',
     icon: <BoxIcon className="h-4 w-4" />,
-    title: 'Independent Physical Cash Vault',
-    desc: 'Track cash sales, daily payouts, and money awaiting deposit.',
+    title: 'Physical Cash Management',
+    desc: 'Track cash received, daily spending, and the money available in your business.',
   },
   {
     number: '04',
     icon: <BoxIcon className="h-4 w-4" />,
-    title: 'Automated Inventory Tracking',
-    desc: 'Monitor stock levels automatically as sales happen.',
+    title: 'Business Expense Tracking',
+    desc: 'Keep track of business spending and understand where your money goes.',
   },
   {
     number: '05',
     icon: <Globe className="h-4 w-4" />,
-    title: 'Dual-Currency Sourcing Corridors',
-    desc: 'Keep multi-currency accounting stable with automated rates.',
+    title: 'Multi-Currency Management',
+    desc: 'Manage money in different currencies and record the exchange rates you use.',
   },
   {
     number: '06',
     icon: <FileText className="h-4 w-4" />,
-    title: 'Pre-compiled Financial Statements',
-    desc: 'Share verified financial records with banks and partners.',
+    title: 'Financial Reports and Statements',
+    desc: 'Create clear financial reports to understand your business and share your records when needed.',
   },
 ];
 
@@ -85,8 +84,8 @@ export default function Feature() {
           </div>
 
           <p className="max-w-sm text-sm leading-6 text-gray-500 md:text-right">
-            Bank transfers, physical cash, inventory, currencies, and
-            financial records, connected in the background.
+            From bank transfers and physical cash to expenses, currencies,
+            and financial reports, manage your business finances in one place.
           </p>
         </motion.div>
 

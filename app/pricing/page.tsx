@@ -26,7 +26,7 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
   free: {
     name: 'Retail Starter',
     description:
-      'The essential Monietar experience for everyday merchants who want to move beyond notebooks and start understanding their money.',
+      'The essentials for keeping your business money organised, recording transactions, and understanding where your money goes.',
     price: {
       NGN: 0,
       XOF: 0,
@@ -37,8 +37,6 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
     },
     originalPrice: null,
     features: [
-      '1 connected merchant bank account',
-      '30 automatically logged transactions per month',
       'Unlimited Bank Statement (PDF/CSV) auto-parsing',
       'Unlimited manual bookkeeping entries',
       'Basic Profit & Loss (P&L) dashboard views',
@@ -55,23 +53,21 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
   pro: {
     name: 'Growing Merchant',
     description:
-      'For established merchants who need more automation, more connected accounts, and a clearer view of a growing business.',
+      'For growing businesses that need help managing daily activity, working with a team, and understanding their cash flow.',
     price: {
-      NGN: 7500,
+      NGN: 3500,
       XOF: 2800,
     },
     yearlyPrice: {
-      NGN: 75000,
+      NGN: 35000,
       XOF: 28000,
     },
     originalPrice: {
-      NGN: 15000,
+      NGN: 7000,
       XOF: 5600,
     },
     features: [
-      'Up to 2,500 automatically logged bank transactions monthly',
-      '3 connected merchant bank accounts',
-      'Multi-device alert syncing for shop assistants',
+      'Team access for shop assistants to help manage daily business activity, even when you are away',
       'Live, instant Profit & Loss (P&L) dashboard views',
       'Automated inventory tracking & running-low stock alerts',
       'Deeper cash-flow visibility for daily operations',
@@ -86,23 +82,23 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
   premium: {
     name: 'Borderless Pro',
     description:
-      'For merchants operating across regions who need deeper financial visibility, multi-currency tracking, and intelligent reporting.',
+      'For businesses working across currencies or regions that need detailed financial records, useful reports, and a clearer view of their money.',
     price: {
-      NGN: 22500,
+      NGN: 15000,
       XOF: 8500,
     },
     yearlyPrice: {
-      NGN: 225000,
+      NGN: 150000,
       XOF: 85000,
     },
     originalPrice: {
-      NGN: 45000,
+      NGN: 30000,
       XOF: 17000,
     },
     features: [
-      'Unlimited monthly transactions across all channels',
+      'Unlimited monthly transaction records',
       'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
-      'Automated Parallel Market Rate Auto-Indexing',
+      'User-entered exchange rates with date and time history',
       '1-Tap audit-ready financial statement exports (PDF/Excel)',
       'Custom AI Accounting Chatbot assistance',
       'Weekly AI Voice Report Card summaries (Pidgin or English)',
@@ -122,21 +118,9 @@ const comparisonRows: Array<{
   premium: string | boolean;
 }> = [
   {
-    feature: 'Automatic bank transaction logging',
-    free: '30 free transactions / month',
-    pro: 'Up to 2,500 / month',
-    premium: 'Unlimited',
-  },
-  {
-    feature: 'Bank Statement auto-parsing',
+    feature: 'Bank statement imports',
     free: 'Unlimited PDF / CSV',
     pro: 'Unlimited',
-    premium: 'Unlimited',
-  },
-  {
-    feature: 'Connected bank accounts',
-    free: '1 account',
-    pro: '3 accounts',
     premium: 'Unlimited',
   },
   {
@@ -170,7 +154,7 @@ const comparisonRows: Array<{
     premium: 'Advanced',
   },
   {
-    feature: 'Multi-device alert syncing',
+    feature: 'Team access for shop assistants',
     free: false,
     pro: true,
     premium: true,
@@ -200,10 +184,10 @@ const comparisonRows: Array<{
     premium: 'Naira ⇄ CFA Franc',
   },
   {
-    feature: 'Parallel Market Rate Indexing',
+    feature: 'Exchange rate history',
     free: false,
     pro: false,
-    premium: true,
+    premium: 'User-entered rates with date and time history',
   },
   {
     feature: 'AI Accounting Assistant',
@@ -302,10 +286,7 @@ export default function PricingPage() {
                 </div>
 
                 <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                  Start with the core Monietar experience for free. As your
-                  business grows, move into higher limits, deeper automation,
-                  and more financial intelligence without changing how you
-                  work.
+                  Start with the essentials for free. As your business grows, get more ways to manage daily operations, understand your cash flow, and make sense of your finances across currencies.
                 </p>
               </motion.div>
             </div>
@@ -580,10 +561,7 @@ export default function PricingPage() {
               </div>
 
               <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                Retail Starter gives you the core Monietar workflow from day
-                one. Growing Merchant increases your automation and operating
-                capacity, while Borderless Pro adds the tools needed for
-                multi-currency and cross-region operations.
+                Retail Starter gives you the tools to record transactions and understand your business finances. Growing Merchant adds team access and stronger day-to-day business visibility, while Borderless Pro adds multi-currency tools, financial exports, and AI-powered reports.
               </p>
             </motion.div>
 
@@ -716,9 +694,9 @@ export default function PricingPage() {
                   </h3>
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
-                    Connect one bank account, automatically capture everyday
-                    transactions, track cash, and start understanding your
-                    business.
+                    Record income and expenses, import bank statements, keep
+                    track of cash, and get a clearer picture of your business
+                    money.
                   </p>
                 </div>
 
@@ -729,13 +707,13 @@ export default function PricingPage() {
                   </span>
 
                   <h3 className="mt-4 text-xl font-semibold tracking-[-0.025em] text-gray-950">
-                    Automate more
+                    Manage more
                   </h3>
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
-                    Connect more accounts, handle higher transaction volume,
-                    sync shop assistants, and get deeper visibility into daily
-                    operations.
+                    Bring your team into daily operations, keep track of stock,
+                    and get a clearer view of your profits and cash flow as your
+                    business grows.
                   </p>
                 </div>
 
@@ -750,8 +728,9 @@ export default function PricingPage() {
                   </h3>
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
-                    Manage multiple currencies, monitor market rates, generate
-                    financial reports, and use deeper AI-powered intelligence.
+                    Keep track of money in different currencies, record exchange
+                    rates, export financial statements, and get helpful AI voice
+                    reports in Pidgin or English.
                   </p>
                 </div>
               </div>
@@ -765,11 +744,11 @@ export default function PricingPage() {
             <div className="flex flex-col gap-6 border-t border-gray-300 pt-6 md:flex-row md:items-center md:justify-between">
               <div className="flex flex-wrap gap-x-6 gap-y-2">
                 <span className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                  Read-only security
+                  Manual records you control
                 </span>
 
                 <span className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                  No transaction manipulation
+                  Bank statement imports
                 </span>
 
                 <span className="text-[10px] uppercase tracking-[0.12em] text-gray-400">

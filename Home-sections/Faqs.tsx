@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion, AnimatePresence } from 'framer-motion';
@@ -11,27 +12,37 @@ export default function FAQ() {
     {
       question: 'What is Monietar?',
       answer:
-        'Monietar is an AI-driven financial intelligence platform for SMEs and startups in Africa. It links bank transfers, on-site cash, and multi-currency balances to surface real-time sales, profit, and cash flow insights, automatically.',
+        'Monietar is a financial management platform that helps African businesses keep track of their money. You can record income and expenses, import bank statements, manage physical cash, track different currencies, and understand your business profits and cash flow in one place.',
+    },
+    {
+      question: 'Do I need to connect my bank account?',
+      answer:
+        'No. You can use Monietar without connecting your bank account. Simply record transactions yourself or upload your bank statements in PDF or CSV format. Monietar helps organise the information so you can understand your business finances better.',
     },
     {
       question: 'Is joining the waitlist free?',
       answer:
-        'Yes. Joining the waitlist is free and early members get access perks when their cohort token unlocks.',
+        'Yes. Joining the waitlist is free. You can get started with the Retail Starter plan at no cost, while paid plans offer additional tools as your business grows.',
     },
     {
-      question: 'Are my connected accounts safe with Monietar?',
+      question: 'What can I do with Monietar?',
       answer:
-        'Yes. We use read-only Open Banking tokens and industry-standard encryption. Monietar never moves your money; we only read transaction data to generate insights.',
+        'You can record your business income and expenses, import bank statements, manage physical cash with Cash Vault, view your profit and loss, track your products and sales, and manage money in different currencies. You can also receive AI-powered voice reports in Pidgin or English on the Borderless Pro plan.',
     },
     {
-      question: 'What happens if my store goes offline?',
+      question: 'Can I manage more than one currency?',
       answer:
-        'Events are cached securely on-device while offline and automatically sync once connectivity returns, with no data lost.',
+        'Yes. Monietar supports tracking Nigerian Naira (NGN) and CFA Franc (XOF). You can enter your own exchange rate when recording a currency exchange, while keeping a record of the rate and when it was entered.',
+    },
+    {
+      question: 'Can my team use Monietar too?',
+      answer:
+        'The Growing Merchant plan includes team access for shop assistants, helping you involve your team in daily business activities even when you are away.',
     },
     {
       question: 'How is my data protected?',
       answer:
-        'Your data is encrypted at rest and in transit, access-controlled, and never sold. You can remove your account and data anytime.',
+        'We take the security of your business information seriously. Monietar uses encryption and access controls to help protect your data. We do not sell your business information.',
     },
   ];
 
@@ -67,8 +78,8 @@ export default function FAQ() {
             </h2>
 
             <p className="max-w-xs text-sm leading-6 text-gray-500 md:text-right">
-              Everything you need to know about Monietar, your data, and
-              connected financial accounts.
+              Learn how Monietar helps you manage your business money, track
+              your finances, and keep your information safe.
             </p>
           </div>
         </motion.div>

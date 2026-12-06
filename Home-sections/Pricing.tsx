@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion } from 'framer-motion';
@@ -18,8 +19,6 @@ export default function Pricing() {
       yearlyPrice: { NGN: 0, XOF: 0 },
       originalPrice: null,
       features: [
-        '1 connected merchant bank account',
-        '30 free auto-logged transactions',
         'Unlimited Bank Statement (PDF/CSV) auto-parsing',
         'Unlimited manual bookkeeping entries',
         'Basic Profit & Loss (P&L) dashboard views',
@@ -37,13 +36,12 @@ export default function Pricing() {
       name: 'Growing Merchant',
       description:
         'For established merchants who need more automation, more connected accounts, and a clearer view of a growing business.',
-      price: { NGN: 7500, XOF: 2800 },
-      yearlyPrice: { NGN: 75000, XOF: 28000 },
-      originalPrice: { NGN: 15000, XOF: 5600 },
+      price: { NGN: 3500, XOF: 2800 },
+      yearlyPrice: { NGN: 35000, XOF: 28000 },
+      originalPrice: { NGN: 7000, XOF: 5600 },
       features: [
-        'Up to 2,500 automatically logged bank transactions monthly',
-        '3 connected merchant bank accounts',
-        'Multi-device alert syncing for shop assistants',
+        'Everything in Retail Starter, plus:',
+        'Team access for shop assistants to help manage daily business activity, even when you are away',
         'Live, instant Profit & Loss (P&L) dashboard views',
         'Automated inventory tracking & running-low stock alerts',
         'Deeper cash-flow visibility for daily operations',
@@ -59,10 +57,11 @@ export default function Pricing() {
       name: 'Borderless Pro',
       description:
         'For merchants operating across regions who need deeper financial visibility, multi-currency tracking, and intelligent reporting.',
-      price: { NGN: 22500, XOF: 8500 },
-      yearlyPrice: { NGN: 225000, XOF: 85000 },
-      originalPrice: { NGN: 45000, XOF: 17000 },
+      price: { NGN: 15000, XOF: 8500 },
+      yearlyPrice: { NGN: 150000, XOF: 85000 },
+      originalPrice: { NGN: 30000, XOF: 17000 },
       features: [
+        'Everything in Growing Merchant, plus:',
         'Unlimited monthly transactions across all channels',
         'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
         'Automated Parallel Market Rate Auto-Indexing',
@@ -353,9 +352,7 @@ export default function Pricing() {
               Experience Monietar
             </p>
 
-            <p className="mt-1 text-xs leading-5 text-gray-500">
-              Connect your first account and start building a clearer picture
-              of your business.
+            <p className="mt-1 text-xs leading-5 text-gray-500">Record your income and expenses, import bank statements, and get a clearer picture of where your business money goes.
             </p>
           </div>
 
@@ -365,12 +362,10 @@ export default function Pricing() {
             </span>
 
             <p className="mt-2 text-sm font-medium text-gray-900">
-              Automate more
+             Take better control of your business
             </p>
 
-            <p className="mt-1 text-xs leading-5 text-gray-500">
-              Connect more accounts, handle more activity, and get deeper
-              operational visibility.
+            <p className="mt-1 text-xs leading-5 text-gray-500">Bring your team into daily operations, keep track of stock, and get a clearer view of your profits and cash flow as your business grows.
             </p>
           </div>
 

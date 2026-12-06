@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion } from 'framer-motion';
@@ -105,7 +106,7 @@ export default function FinalCTA() {
                         01
                       </span>
                       <span className="mt-1 block text-xs font-medium text-gray-600">
-                        Sales
+                        Income
                       </span>
                     </div>
 
@@ -114,7 +115,7 @@ export default function FinalCTA() {
                         02
                       </span>
                       <span className="mt-1 block text-xs font-medium text-gray-600">
-                        Profit
+                        Expenses
                       </span>
                     </div>
 
@@ -123,7 +124,7 @@ export default function FinalCTA() {
                         03
                       </span>
                       <span className="mt-1 block text-xs font-medium text-gray-600">
-                        Cash Flow
+                        Profit
                       </span>
                     </div>
                   </div>
@@ -140,17 +141,19 @@ export default function FinalCTA() {
             >
               <div className="max-w-3xl">
                 <h2 className="text-[clamp(2.5rem,5.5vw,5.5rem)] font-bold leading-[0.94] tracking-[-0.055em] text-gray-900">
-                  Put your business
+                  Bring your business
                   <br />
                   <span className="text-emerald-900">
-                    on one ledger.
+                    money together.
                   </span>
                 </h2>
 
                 <p className="mt-6 max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                  Safely link your shop’s bank transfers, physical
-                  cash box, and cross-border currency pools into one
-                  hands-free ledger. No manual math, no missing flow.
+                  Record your income and expenses, import bank
+                  statements, and manage your physical cash and
+                  different currencies in one place. Understand
+                  where your money goes and see how your business
+                  is doing.
                 </p>
 
                 {/* Waitlist form */}
