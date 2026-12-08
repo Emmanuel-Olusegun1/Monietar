@@ -1,3 +1,4 @@
+
 'use client';
 
 import Header from '@/components/Header';
@@ -8,7 +9,19 @@ import {
   Globe2,
   Users,
   Check,
-  ArrowUpRight,
+  ShoppingBag,
+  Utensils,
+  Shirt,
+  Monitor,
+  BriefcaseBusiness,
+  Stethoscope,
+  Wheat,
+  Factory,
+  Truck,
+  GraduationCap,
+  Building2,
+  Package,
+  Plane,
 } from 'lucide-react';
 
 export default function UseCasesPage() {
@@ -17,36 +30,36 @@ export default function UseCasesPage() {
       id: 'retail-merchants',
       icon: Store,
       number: '01',
-      badge: 'Local Retail',
-      title: 'From daily transactions to a clearer picture of the business.',
+      badge: 'Retail & Commerce',
+      title: 'Know where your business money goes, every day.',
       description:
-        'For retail merchants who still rely on notebooks, screenshots, memory, or scattered records to keep track of daily sales and cash movement.',
+        'For shop owners and retail businesses managing daily sales, supplier payments, cash transactions, and business expenses across different payment channels.',
       painPoint:
-        'Manual records make it easy to miss transactions, lose track of cash, spend too much time reconciling at the end of the day, or fall for unverified payment claims.',
+        'When sales records, bank statements, cash transactions, and expenses are kept in different places, it becomes difficult to know how much the business actually makes or has available.',
       solution:
-        'Monietar brings transactions into one financial view, helping merchants track incoming payments, maintain an independent cash record, and understand what actually moved through the business.',
+        'Monietar brings your manually recorded transactions, imported bank statement information, and physical cash records into one financial view, helping you understand your income, expenses, and business cash position.',
       benefits: [
-        'Less manual bookkeeping',
-        'Faster payment verification',
+        'Organised financial records',
         'Clearer daily cash position',
+        'Better understanding of business profit',
       ],
     },
     {
-      id: 'growing-shops',
+      id: 'growing-businesses',
       icon: Users,
       number: '02',
-      badge: 'Multi-Attendant Outlets',
-      title: 'Keep the shop moving without putting the owner in the middle.',
+      badge: 'Growing Businesses',
+      title: 'Make better decisions as your business gets bigger.',
       description:
-        'For growing merchants whose shops, outlets, or warehouses are increasingly managed by assistants, attendants, or sales representatives.',
+        'For growing businesses managing more transactions, additional expenses, multiple business activities, and increasingly complex financial records.',
       painPoint:
-        'When payment confirmations stay on the owner’s phone, every transaction becomes another call, message, or interruption before an assistant can release an order.',
+        'As a business grows, keeping track of income, operating expenses, supplier payments, and cash movement becomes harder. Records can become scattered, making it difficult to understand overall performance.',
       solution:
-        'Monietar helps synchronize payment visibility across the people who need it while keeping sensitive banking information protected, giving owners better oversight without becoming the payment bottleneck.',
+        'Monietar helps organise business transactions and financial records in one place. With statement imports, manual entries, and financial summaries, owners can get a clearer view of how the business is performing.',
       benefits: [
-        'Faster customer checkout',
-        'Better visibility across attendants',
-        'Reduced payment and inventory leakage',
+        'More organised bookkeeping',
+        'Clearer income and expense tracking',
+        'Better visibility into business performance',
       ],
     },
     {
@@ -54,42 +67,35 @@ export default function UseCasesPage() {
       icon: Globe2,
       number: '03',
       badge: 'Cross-Border Trade',
-      title: 'Know what cross-border transactions are really costing you.',
+      title: 'Keep track of your money across different currencies.',
       description:
-        'For merchants sourcing inventory or selling across Nigeria and Francophone West Africa who need their financial records to reflect more than one currency.',
+        'For businesses buying from or selling across Nigeria and Francophone West Africa, where transactions and operating costs involve more than one currency.',
       painPoint:
-        'Currency movements, sourcing costs, and different exchange rates can make it difficult to know the real cost of inventory and the actual margin on a transaction.',
+        'When business money moves between Naira and CFA Franc, separate records and changing exchange rates can make it difficult to understand the actual cost of transactions and the business’s overall financial position.',
       solution:
-        'Monietar connects cross-border sourcing and currency movements back to your financial records, with dual-currency tracking and market-rate intelligence that helps merchants make better pricing and purchasing decisions.',
+        'Monietar helps you maintain financial records across supported currencies, record your own exchange rates, and keep track of currency movements alongside your other business transactions.',
       benefits: [
-        'Better FX-aware margin visibility',
-        'Unified multi-currency records',
-        'Smarter sourcing decisions',
+        'Organised multi-currency records',
+        'Clearer currency exchange history',
+        'Better visibility into cross-border costs',
       ],
     },
   ];
 
-  const operationalSectors = [
-    {
-      title: 'FMCG & Groceries',
-      detail:
-        'Track frequent daily transactions, cash movement, and fast-moving inventory without relying on scattered records.',
-    },
-    {
-      title: 'Fashion & Apparel',
-      detail:
-        'Keep supplier payments, sales activity, and inventory costs connected as your business grows across locations.',
-    },
-    {
-      title: 'Electronics & Gadgets',
-      detail:
-        'Maintain clearer payment records for higher-value transactions and reduce dependence on screenshots and verbal confirmation.',
-    },
-    {
-      title: 'Wholesale & Distribution',
-      detail:
-        'Bring large transaction volumes, inventory movement, and financial reporting into one clearer operating picture.',
-    },
+  const industries = [
+    { title: 'Retail & Commerce', icon: ShoppingBag },
+    { title: 'Food & Hospitality', icon: Utensils },
+    { title: 'Fashion & Beauty', icon: Shirt },
+    { title: 'Technology & Startups', icon: Monitor },
+    { title: 'Professional Services', icon: BriefcaseBusiness },
+    { title: 'Healthcare', icon: Stethoscope },
+    { title: 'Agriculture', icon: Wheat },
+    { title: 'Manufacturing', icon: Factory },
+    { title: 'Wholesale & Distribution', icon: Package },
+    { title: 'Transportation & Logistics', icon: Truck },
+    { title: 'Education', icon: GraduationCap },
+    { title: 'Construction & Real Estate', icon: Building2 },
+    { title: 'Import & Export', icon: Plane },
   ];
 
   return (
@@ -126,15 +132,16 @@ export default function UseCasesPage() {
                 </span>
 
                 <p className="mt-3 text-sm font-medium text-gray-900">
-                  Designed for growing SMEs
+                  Designed for growing businesses
                 </p>
               </div>
 
               <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                Monietar helps merchants make sense of the money already
-                moving through their businesses, from everyday retail
-                transactions to multi-attendant operations and cross-border
-                sourcing.
+                From everyday retail transactions to growing business
+                operations and cross-border trade, Monietar helps
+                businesses bring their financial records together,
+                understand their numbers, and make more informed
+                decisions.
               </p>
             </motion.div>
           </div>
@@ -181,9 +188,9 @@ export default function UseCasesPage() {
                         </span>
 
                         <p className="mt-4 max-w-xs text-xs leading-5 text-gray-400">
-                          A practical use case for merchants managing growing
-                          transaction volumes and increasingly complex
-                          operations.
+                          A practical use case for businesses that
+                          need better organised financial records
+                          and a clearer understanding of their money.
                         </p>
                       </div>
                     </div>
@@ -259,9 +266,9 @@ export default function UseCasesPage() {
           </div>
         </section>
 
-        {/* Operational Sectors */}
-        <section className="bg-[#f1f1f1] px-5 py-20 sm:px-8 lg:px-12 lg:py-28">
-          <div className="mx-auto max-w-[1440px]">
+        {/* Industries Marquee */}
+        <section className="overflow-hidden bg-[#f1f1f1] py-20 lg:py-28">
+          <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
             <motion.div
               className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_1.5fr]"
               initial={{ opacity: 0, y: 15 }}
@@ -275,58 +282,62 @@ export default function UseCasesPage() {
                 </span>
 
                 <h2 className="mt-5 max-w-xl text-3xl font-bold leading-[0.98] tracking-[-0.045em] text-gray-950 sm:text-5xl">
-                  Different businesses.
+                  Supporting businesses
                   <br />
                   <span className="text-emerald-900">
-                    Similar financial problems.
+                    across every industry.
                   </span>
                 </h2>
               </div>
 
               <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                Monietar is designed around the financial patterns that show
-                up across growing businesses — regardless of what they sell,
-                where they operate, or how their teams are structured.
+                Whether you sell products, provide services, manufacture
+                goods, or operate across borders, Monietar helps bring
+                your business finances into clearer view.
               </p>
             </motion.div>
+          </div>
 
-            <div className="mt-14 grid grid-cols-1 border-t border-gray-300 md:grid-cols-2">
-              {operationalSectors.map((sector, index) => (
-                <motion.div
-                  key={sector.title}
-                  className={`group border-b border-gray-300 py-8 md:px-8 ${
-                    index % 2 === 0
-                      ? 'md:border-r md:pl-0'
-                      : 'md:pr-0'
-                  }`}
-                  initial={{ opacity: 0, y: 15 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{
-                    duration: 0.45,
-                    delay: index * 0.06,
-                  }}
+          {/* Scrolling Industries */}
+          <div className="relative mt-14 border-y border-gray-300 py-8">
+            <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-[#f1f1f1] to-transparent sm:w-24" />
+
+            <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-[#f1f1f1] to-transparent sm:w-24" />
+
+            <motion.div
+              className="flex w-max"
+              animate={{ x: ['0%', '-50%'] }}
+              transition={{
+                duration: 45,
+                ease: 'linear',
+                repeat: Infinity,
+              }}
+            >
+              {[0, 1].map((group) => (
+                <div
+                  key={group}
+                  className="flex shrink-0 items-center gap-10 pr-10 sm:gap-14 sm:pr-14"
+                  aria-hidden={group === 1}
                 >
-                  <div className="flex items-start justify-between gap-6">
-                    <div>
-                      <span className="font-mono text-[10px] tracking-widest text-gray-400">
-                        0{index + 1}
-                      </span>
+                  {industries.map((industry) => {
+                    const Icon = industry.icon;
 
-                      <h3 className="mt-5 text-xl font-semibold tracking-[-0.025em] text-gray-950 transition-colors group-hover:text-emerald-900">
-                        {sector.title}
-                      </h3>
+                    return (
+                      <div
+                        key={`${group}-${industry.title}`}
+                        className="flex shrink-0 items-center gap-3 text-gray-700"
+                      >
+                        <Icon className="h-5 w-5 text-emerald-900" />
 
-                      <p className="mt-3 max-w-md text-sm leading-6 text-gray-500">
-                        {sector.detail}
-                      </p>
-                    </div>
-
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-gray-300 transition-all group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-emerald-900" />
-                  </div>
-                </motion.div>
+                        <span className="whitespace-nowrap text-sm font-medium tracking-tight sm:text-base">
+                          {industry.title}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               ))}
-            </div>
+            </motion.div>
           </div>
         </section>
 
@@ -354,10 +365,11 @@ export default function UseCasesPage() {
                 </h2>
 
                 <p className="max-w-md text-sm font-light leading-7 text-gray-500 lg:justify-self-end lg:text-right">
-                  From everyday transactions to inventory, cash flow, sourcing,
-                  and cross-border activity, the goal is simple: give business
-                  owners a clearer financial picture without adding more
-                  complexity to the way they work.
+                  From everyday transactions to cash flow, business
+                  expenses, and cross-border activity, the goal is
+                  simple: give business owners a clearer financial
+                  picture without adding unnecessary complexity
+                  to the way they work.
                 </p>
               </div>
             </motion.div>

@@ -77,7 +77,7 @@ export default function Footer() {
     {/* Full-width background wordmark */}
 <div
   aria-hidden="true"
-  className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex w-full justify-center overflow-hidden"
+  className="poin~ter-events-none absolute inset-x-0 bottom-0 z-0 flex w-full justify-center overflow-hidden"
 >
   <span
     className="block w-full select-none whitespace-nowrap text-center text-[22vw] font-black leading-[0.72] tracking-[-0.09em] text-emerald-950/[0.045]"

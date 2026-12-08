@@ -98,7 +98,7 @@ export default function Hero() {
                         <h1 className="text-[clamp(3rem,8vw,8rem)] font-bold leading-[0.92] tracking-[-0.055em]">
                            Your Business Sales, Profits, and Cash Flow.
                             <br />
-                            All in One <span className="text-emerald-900"> Place.
+                           <span className="text-emerald-900">All in One  Place.
                          </span>
                         </h1>
                     </motion.div>
