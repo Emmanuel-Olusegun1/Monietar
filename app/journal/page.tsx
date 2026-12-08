@@ -2,8 +2,8 @@
 
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import { ArrowRight, BookOpen, Lightbulb, Mail } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowRight, Mail, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 interface JournalPost {
   id: string;
@@ -17,16 +17,23 @@ interface JournalPost {
 
 function formatDate(value: string | null) {
   if (!value) return 'Recently published';
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return 'Recently published';
+
   return new Intl.DateTimeFormat('en-NG', {
     month: 'long',
     year: 'numeric',
-  }).format(new Date(value));
+  }).format(date);
 }
 
 export default function JournalPage() {
   const [posts, setPosts] = useState<JournalPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState('All');
 
   useEffect(() => {
     let mounted = true;
@@ -34,7 +41,11 @@ export default function JournalPage() {
     fetch('/api/journal')
       .then(async (response) => {
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Unable to load journal posts.');
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Unable to load journal posts.');
+        }
+
         return data.posts as JournalPost[];
       })
       .then((data) => {
@@ -57,6 +68,43 @@ export default function JournalPage() {
       mounted = false;
     };
   }, []);
+
+  const categories = useMemo(() => {
+    const uniqueCategories = Array.from(
+      new Set(
+        posts
+          .map((post) => post.category?.trim())
+          .filter((category): category is string => Boolean(category))
+      )
+    );
+
+    return ['All', ...uniqueCategories.sort((a, b) => a.localeCompare(b))];
+  }, [posts]);
+
+  const filteredPosts = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+
+    return posts.filter((post) => {
+      const matchesCategory =
+        activeCategory === 'All' || post.category === activeCategory;
+
+      const matchesSearch =
+        !query ||
+        [post.title, post.excerpt, post.category]
+          .filter(Boolean)
+          .some((value) => value.toLowerCase().includes(query));
+
+      return matchesCategory && matchesSearch;
+    });
+  }, [posts, searchQuery, activeCategory]);
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || activeCategory !== 'All';
+
+  function clearFilters() {
+    setSearchQuery('');
+    setActiveCategory('All');
+  }
 
   return (
     <div className="min-h-screen bg-[#f1f1f1] text-gray-900 antialiased selection:bg-emerald-500/10 selection:text-emerald-900">
@@ -120,13 +168,98 @@ export default function JournalPage() {
                 <h2 className="max-w-2xl text-3xl font-bold leading-[0.98] tracking-[-0.045em] text-gray-900 sm:text-5xl lg:text-6xl">
                   Less noise. More useful thinking.
                 </h2>
+
                 <p className="mt-6 max-w-sm text-sm font-light leading-7 text-gray-500">
                   Choose a journal to read. Every article is written to give you
                   something practical to take back to your business.
                 </p>
               </div>
 
-              <div className="border-t border-gray-200">
+              <div>
+                {/* SEARCH AND FILTERS */}
+                <div className="border-y border-gray-200 py-6">
+                  <label
+                    htmlFor="journal-search"
+                    className="mb-3 block text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500"
+                  >
+                    Search the journal
+                  </label>
+
+                  <div className="flex items-center gap-3 border-b border-gray-300 pb-3">
+                    <Search className="h-4 w-4 shrink-0 text-gray-400" />
+
+                    <input
+                      id="journal-search"
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="Search articles, topics, or keywords..."
+                      className="w-full bg-transparent text-sm text-gray-900 outline-none placeholder:text-gray-400"
+                    />
+
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="shrink-0 text-gray-400 transition-colors hover:text-gray-900"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-5">
+                    <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                      Browse by category
+                    </p>
+
+                    <div className="flex flex-wrap gap-2">
+                      {categories.map((category) => {
+                        const isActive = activeCategory === category;
+
+                        return (
+                          <button
+                            key={category}
+                            type="button"
+                            onClick={() => setActiveCategory(category)}
+                            aria-pressed={isActive}
+                            className={`border px-3 py-2 text-[10px] font-medium transition-colors ${
+                              isActive
+                                ? 'border-emerald-900 bg-emerald-900 text-white'
+                                : 'border-gray-200 bg-white text-gray-600 hover:border-gray-400 hover:text-gray-900'
+                            }`}
+                          >
+                            {category}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* RESULTS */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 py-4">
+                  <p className="text-xs text-gray-500" aria-live="polite">
+                    {loading
+                      ? 'Loading articles...'
+                      : `${filteredPosts.length} ${
+                          filteredPosts.length === 1 ? 'article' : 'articles'
+                        }`}
+                  </p>
+
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-900 transition-colors hover:text-gray-900"
+                    >
+                      Clear filters
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
                 {loading && (
                   <div className="py-12 text-sm text-gray-500">
                     Loading the latest journal posts...
@@ -151,9 +284,29 @@ export default function JournalPage() {
                   </div>
                 )}
 
+                {!loading && !error && posts.length > 0 && filteredPosts.length === 0 && (
+                  <div className="border-b border-gray-200 py-12">
+                    <p className="text-lg font-semibold text-gray-900">
+                      No articles found.
+                    </p>
+                    <p className="mt-3 max-w-lg text-sm leading-7 text-gray-500">
+                      Try another search term or choose a different category.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="mt-5 inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-900 hover:text-gray-900"
+                    >
+                      Clear search and filters
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {!loading &&
                   !error &&
-                  posts.map((post, index) => (
+                  filteredPosts.map((post, index) => (
                     <a
                       key={post.id}
                       href={`/journal/${post.slug}`}
@@ -162,6 +315,7 @@ export default function JournalPage() {
                       <span className="pt-1 text-[10px] font-semibold tracking-[0.15em] text-gray-400">
                         {String(index + 1).padStart(2, '0')}
                       </span>
+
                       <div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
                           <span>{post.category}</span>
@@ -169,14 +323,17 @@ export default function JournalPage() {
                             {formatDate(post.published_at || post.created_at)}
                           </span>
                         </div>
+
                         <h3 className="mt-3 max-w-2xl text-2xl font-semibold leading-tight tracking-[-0.03em] text-gray-900 sm:text-3xl">
                           {post.title}
                         </h3>
+
                         {post.excerpt && (
                           <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-500">
                             {post.excerpt}
                           </p>
                         )}
+
                         <span className="mt-5 inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-900">
                           Read journal
                           <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
@@ -197,6 +354,7 @@ export default function JournalPage() {
                 <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-900">
                   What to expect
                 </p>
+
                 <h2 className="mt-5 max-w-2xl text-3xl font-bold leading-[0.98] tracking-[-0.045em] text-gray-900 sm:text-5xl lg:text-6xl">
                   Useful ideas, not just more content.
                 </h2>
@@ -204,16 +362,42 @@ export default function JournalPage() {
 
               <div className="border-t border-gray-300">
                 {[
-                  ['01', 'Business finance', 'Practical perspectives on cash flow, financial visibility, profitability, and everyday decisions.'],
-                  ['02', 'Running better businesses', 'Ideas around operations, inventory, sourcing, and systems that help businesses work better.'],
-                  ['03', 'Building for African businesses', 'Thinking about the realities, constraints, opportunities, and possibilities shaping African markets.'],
-                  ['04', 'Product & technology', 'Lessons from building technology for businesses and the people behind them.'],
+                  [
+                    '01',
+                    'Business finance',
+                    'Practical perspectives on cash flow, financial visibility, profitability, and everyday decisions.',
+                  ],
+                  [
+                    '02',
+                    'Running better businesses',
+                    'Ideas around operations, inventory, sourcing, and systems that help businesses work better.',
+                  ],
+                  [
+                    '03',
+                    'Building for African businesses',
+                    'Thinking about the realities, constraints, opportunities, and possibilities shaping African markets.',
+                  ],
+                  [
+                    '04',
+                    'Product & technology',
+                    'Lessons from building technology for businesses and the people behind them.',
+                  ],
                 ].map(([number, title, description]) => (
-                  <div key={number} className="grid grid-cols-[60px_1fr] gap-5 border-b border-gray-300 py-8 sm:gap-8">
-                    <span className="text-[10px] font-semibold tracking-[0.15em] text-gray-400">{number}</span>
+                  <div
+                    key={number}
+                    className="grid grid-cols-[60px_1fr] gap-5 border-b border-gray-300 py-8 sm:gap-8"
+                  >
+                    <span className="text-[10px] font-semibold tracking-[0.15em] text-gray-400">
+                      {number}
+                    </span>
+
                     <div>
-                      <h3 className="text-base font-semibold text-gray-900 sm:text-lg">{title}</h3>
-                      <p className="mt-3 max-w-xl text-sm font-light leading-6 text-gray-500">{description}</p>
+                      <h3 className="text-base font-semibold text-gray-900 sm:text-lg">
+                        {title}
+                      </h3>
+                      <p className="mt-3 max-w-xl text-sm font-light leading-6 text-gray-500">
+                        {description}
+                      </p>
                     </div>
                   </div>
                 ))}
@@ -230,12 +414,14 @@ export default function JournalPage() {
                 Good ideas are better when they are shared.
               </h2>
             </div>
+
             <div className="flex items-end">
               <div className="max-w-md">
                 <p className="text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
                   Want to stay close to what we are building and thinking about?
                   Reach out to us.
                 </p>
+
                 <a
                   href="mailto:hello@monietar.com.ng"
                   className="group mt-8 inline-flex items-center gap-3 border border-gray-900 px-5 py-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-900 transition-colors duration-300 hover:bg-gray-900 hover:text-white"
