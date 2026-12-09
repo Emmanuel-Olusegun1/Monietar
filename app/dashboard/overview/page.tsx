@@ -1,3 +1,4 @@
+
 'use client';
 
 import {
@@ -111,6 +112,7 @@ function normalizePlan(value: unknown): Plan {
 */
 
 type PeriodKey =
+  | 'all'
   | 'today'
   | 'this-week'
   | 'this-month'
@@ -123,6 +125,10 @@ const PERIODS: Record<
     label: string;
   }
 > = {
+  all: {
+    label: 'All time',
+  },
+
   today: {
     label: 'Today',
   },
@@ -394,6 +400,15 @@ function getPeriodRange(
 ): PeriodRange {
   const today = getLagosCalendarDate();
 
+  if (period === 'all') {
+    return {
+      start: new Date(1970, 0, 1),
+      end: endOfDay(today),
+      previousStart: null,
+      previousEnd: null,
+    };
+  }
+
   if (period === 'today') {
     const start = startOfDay(today);
     const end = endOfDay(today);
@@ -431,6 +446,7 @@ function getPeriodRange(
       now.getMonth() - 1,
       1
     );
+
     const previousMonthDay = Math.min(
       now.getDate(),
       new Date(
@@ -483,6 +499,7 @@ function getPeriodRange(
     0,
     1
   );
+
   const previousYearMonthDay = Math.min(
     now.getDate(),
     new Date(
@@ -555,6 +572,7 @@ function calculateChange(
 
 function hasValidXofConversion(transaction: Transaction): boolean {
   const rate = toNumber(transaction.exchange_rate);
+
   const isLegacyInventorySale =
     transaction.source === 'manual' &&
     transaction.category === 'Sales' &&
@@ -808,6 +826,83 @@ function getChartDays(
 ): CashFlowDay[] {
   if (period === 'today') {
     return getTodayChartDays(transactions, now);
+  }
+
+  /*
+  |--------------------------------------------------------------------------
+  | All-time chart: group the complete history by month
+  |--------------------------------------------------------------------------
+  */
+
+  if (period === 'all') {
+    const dates = transactions
+      .map((transaction) => parseDateOnly(transaction.date))
+      .filter((date) => !Number.isNaN(date.getTime()));
+
+    if (dates.length === 0) return [];
+
+    const earliestDate = dates.reduce(
+      (earliest, date) =>
+        date < earliest ? date : earliest,
+      dates[0]
+    );
+
+    const currentDate = getLagosCalendarDate();
+
+    const firstMonth = new Date(
+      earliestDate.getFullYear(),
+      earliestDate.getMonth(),
+      1
+    );
+
+    const lastMonth = new Date(
+      currentDate.getFullYear(),
+      currentDate.getMonth(),
+      1
+    );
+
+    const months: CashFlowDay[] = [];
+
+    for (
+      let cursor = firstMonth;
+      cursor <= lastMonth;
+      cursor = new Date(
+        cursor.getFullYear(),
+        cursor.getMonth() + 1,
+        1
+      )
+    ) {
+      const monthStart = new Date(
+        cursor.getFullYear(),
+        cursor.getMonth(),
+        1
+      );
+
+      const monthEnd = endOfMonth(cursor);
+
+      const monthTransactions = transactions.filter(
+        (transaction) => {
+          const transactionDate = parseDateOnly(transaction.date);
+
+          return (
+            transactionDate >= monthStart &&
+            transactionDate <= monthEnd
+          );
+        }
+      );
+
+      months.push({
+        key: `all-${cursor.getFullYear()}-${cursor.getMonth()}`,
+        label: cursor.toLocaleDateString('en-NG', {
+          month: 'short',
+          year: '2-digit',
+        }),
+        income: getIncome(monthTransactions),
+        expenses: getExpenses(monthTransactions),
+      });
+    }
+
+    return months;
   }
 
   const { start, end } = getChartRange(
@@ -1114,9 +1209,13 @@ export default function OverviewPage() {
           .select(transactionSelect)
           .eq('user_id', user.id)
           .eq('status', 'completed')
-          .eq('is_deleted', false)
-          .gte('date', dateToISO(start))
-          .lte('date', dateToISO(end));
+          .eq('is_deleted', false);
+
+        if (selectedPeriod !== 'all') {
+          currentQuery = currentQuery
+            .gte('date', dateToISO(start))
+            .lte('date', dateToISO(end));
+        }
 
         currentQuery = currentQuery
           .order('date', {
@@ -1238,7 +1337,32 @@ export default function OverviewPage() {
           cashVaultsResult = cashVaultsResponse;
         }
 
-        // Products and sales belong to the signed-in user.
+        /*
+        |--------------------------------------------------------------------------
+        | Products and Period Sales
+        |--------------------------------------------------------------------------
+        */
+
+        const salesQuery = (() => {
+          let query = supabase
+            .from('sales')
+            .select(`
+              id, product_id, transaction_id, quantity,
+              unit_cost, unit_cost_currency, total_amount,
+              currency, status, sale_date, created_at
+            `)
+            .eq('user_id', user.id)
+            .eq('status', 'completed');
+
+          if (selectedPeriod !== 'all') {
+            query = query
+              .gte('sale_date', dateToISO(start))
+              .lte('sale_date', dateToISO(end));
+          }
+
+          return query;
+        })();
+
         [productsResult, salesResult] = await Promise.all([
           supabase
             .from('products')
@@ -1247,18 +1371,14 @@ export default function OverviewPage() {
             `)
             .eq('user_id', user.id),
 
-          supabase
-            .from('sales')
-            .select(`
-              id, product_id, transaction_id, quantity,
-              unit_cost, unit_cost_currency, total_amount,
-              currency, status, sale_date, created_at
-            `)
-            .eq('user_id', user.id)
-            .eq('status', 'completed')
-            .gte('sale_date', dateToISO(start))
-            .lte('sale_date', dateToISO(end)),
+          salesQuery,
         ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Previous Sales
+        |--------------------------------------------------------------------------
+        */
 
         if (previousStart && previousEnd) {
           previousSalesResult = await supabase
@@ -1273,6 +1393,12 @@ export default function OverviewPage() {
             .gte('sale_date', dateToISO(previousStart))
             .lte('sale_date', dateToISO(previousEnd));
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | All-time Sales
+        |--------------------------------------------------------------------------
+        */
 
         allTimeSalesResult = await supabase
           .from('sales')
@@ -1325,6 +1451,7 @@ export default function OverviewPage() {
         if (previousResult.error) throw previousResult.error;
         if (recentResult.error) throw recentResult.error;
         if (recentSalesResult.error) throw recentSalesResult.error;
+
         if (allTimeTransactionsResult.error) {
           throw allTimeTransactionsResult.error;
         }
@@ -1360,7 +1487,10 @@ export default function OverviewPage() {
         setRecentTransactions(
           (recentResult.data ?? []) as Transaction[]
         );
-        setRecentSales((recentSalesResult.data ?? []) as RecentSale[]);
+
+        setRecentSales(
+          (recentSalesResult.data ?? []) as RecentSale[]
+        );
 
         setCashVaults(cashVaultsResult?.data ?? []);
         setProducts(productsResult?.data ?? []);
@@ -1411,6 +1541,12 @@ export default function OverviewPage() {
     };
   }, [selectedPeriod, supabase]);
 
+  /*
+  |--------------------------------------------------------------------------
+  | Onboarding Preferences
+  |--------------------------------------------------------------------------
+  */
+
   useEffect(() => {
     if (!onboardingUserId) return;
 
@@ -1420,13 +1556,17 @@ export default function OverviewPage() {
           `monietar-overview-onboarding-dismissed:${onboardingUserId}`
         ) === 'true'
       );
+
       setOverviewReviewed(
         window.localStorage.getItem(
           `monietar-overview-reviewed:${onboardingUserId}`
         ) === 'true'
       );
     } catch (storageError) {
-      console.warn('Could not restore onboarding preferences:', storageError);
+      console.warn(
+        'Could not restore onboarding preferences:',
+        storageError
+      );
     }
   }, [onboardingUserId]);
 
@@ -1514,20 +1654,20 @@ export default function OverviewPage() {
   const totalExpenses = moneyOut + cogs;
   const previousTotalExpenses = previousMoneyOut + previousCogs;
 
-  const revenueChange = calculateChange(
-    revenue,
-    previousMoneyIn
-  );
+  const revenueChange =
+    selectedPeriod === 'all'
+      ? null
+      : calculateChange(revenue, previousMoneyIn);
 
-  const profitChange = calculateChange(
-    profit,
-    previousNetProfit
-  );
+  const profitChange =
+    selectedPeriod === 'all'
+      ? null
+      : calculateChange(profit, previousNetProfit);
 
-  const expensesChange = calculateChange(
-    totalExpenses,
-    previousTotalExpenses
-  );
+  const expensesChange =
+    selectedPeriod === 'all'
+      ? null
+      : calculateChange(totalExpenses, previousTotalExpenses);
 
   const unconvertedXofCount = allTimeTransactions.filter(
     (transaction) =>
@@ -1566,7 +1706,11 @@ export default function OverviewPage() {
     );
 
     return transactionMovement + unlinkedSales;
-  }, [allTimeTransactions, allTimeSales, allTimeTransactionsById]);
+  }, [
+    allTimeTransactions,
+    allTimeSales,
+    allTimeTransactionsById,
+  ]);
 
   const displayCurrency = '₦';
 
@@ -1684,6 +1828,7 @@ export default function OverviewPage() {
         const leftTime = new Date(
           left.created_at || left.date
         ).getTime();
+
         const rightTime = new Date(
           right.created_at || right.date
         ).getTime();
@@ -1709,6 +1854,30 @@ export default function OverviewPage() {
         expenses: 15 + ((index * 13) % 40),
       }))
     : cashFlow;
+
+  const chartMaximum = Math.max(
+    0,
+    ...areaChartData.flatMap((day) => [
+      day.income,
+      day.expenses,
+    ])
+  );
+
+  const yAxisMaximum = chartMaximum > 0 ? chartMaximum : 1;
+
+  const yAxisTicks = [
+    yAxisMaximum,
+    yAxisMaximum * 0.75,
+    yAxisMaximum * 0.5,
+    yAxisMaximum * 0.25,
+    0,
+  ];
+
+  const formatAxisValue = (value: number) =>
+    `₦${Intl.NumberFormat('en-NG', {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(value)}`;
 
   useEffect(() => {
     if (loading) return;
@@ -1773,6 +1942,7 @@ export default function OverviewPage() {
 
   const hasAnyMoneyRecord =
     allTimeTransactions.length > 0 || allTimeSales.length > 0;
+
   const hasImportedStatement = allTimeTransactions.some(
     (transaction) => transaction.source === 'statement_import'
   );
@@ -1781,7 +1951,8 @@ export default function OverviewPage() {
     {
       id: 'first-record',
       title: 'Add your first money record',
-      description: 'Record income or an expense to start building your business history.',
+      description:
+        'Record income or an expense to start building your business history.',
       href: '/dashboard/transactions?addTransaction=1',
       action: 'Add a record',
       complete: hasAnyMoneyRecord,
@@ -1789,7 +1960,8 @@ export default function OverviewPage() {
     {
       id: 'statement',
       title: 'Import a bank statement',
-      description: 'Bring an existing statement into Monietar to build a fuller picture.',
+      description:
+        'Bring an existing statement into Monietar to build a fuller picture.',
       href: '/dashboard/transactions',
       action: 'Go to transactions',
       complete: hasImportedStatement,
@@ -1797,7 +1969,8 @@ export default function OverviewPage() {
     {
       id: 'cash-vault',
       title: 'Set up your Cash Vault',
-      description: 'Record cash you keep aside for your business.',
+      description:
+        'Create a digital record of physical cash your business keeps aside, so you can track how much is held and where it is kept.',
       href: '/dashboard/cash-vault',
       action: 'Set up Cash Vault',
       complete: cashVaults.length > 0,
@@ -1805,7 +1978,8 @@ export default function OverviewPage() {
     {
       id: 'review',
       title: 'Review your financial overview',
-      description: 'Get familiar with income, expenses, net profit and cash position.',
+      description:
+        'Get familiar with income, expenses, net profit and cash position.',
       action: 'Mark as reviewed',
       complete: overviewReviewed,
     },
@@ -1814,6 +1988,7 @@ export default function OverviewPage() {
   const completedOnboardingTasks = onboardingTasks.filter(
     (task) => task.complete
   ).length;
+
   const showOnboarding =
     !loading &&
     !error &&
@@ -1822,27 +1997,37 @@ export default function OverviewPage() {
 
   function dismissOnboarding() {
     setOnboardingDismissed(true);
+
     if (!onboardingUserId) return;
+
     try {
       window.localStorage.setItem(
         `monietar-overview-onboarding-dismissed:${onboardingUserId}`,
         'true'
       );
     } catch (storageError) {
-      console.warn('Could not save onboarding preference:', storageError);
+      console.warn(
+        'Could not save onboarding preference:',
+        storageError
+      );
     }
   }
 
   function markOverviewReviewed() {
     setOverviewReviewed(true);
+
     if (!onboardingUserId) return;
+
     try {
       window.localStorage.setItem(
         `monietar-overview-reviewed:${onboardingUserId}`,
         'true'
       );
     } catch (storageError) {
-      console.warn('Could not save onboarding progress:', storageError);
+      console.warn(
+        'Could not save onboarding progress:',
+        storageError
+      );
     }
   }
 
@@ -1978,6 +2163,8 @@ export default function OverviewPage() {
           </section>
         )}
 
+        {/* Getting Started */}
+
         {showOnboarding && (
           <section className="mb-6 border border-gray-200 bg-white">
             <div className="flex flex-col gap-4 border-b border-gray-100 px-5 py-5 sm:flex-row sm:items-start sm:justify-between sm:px-6">
@@ -1985,13 +2172,16 @@ export default function OverviewPage() {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-800">
                   Getting started
                 </p>
+
                 <h3 className="mt-1 text-lg font-semibold text-gray-900">
                   Set up your Monietar workspace
                 </h3>
+
                 <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-500">
                   Complete these steps to build a useful financial picture of your business. Progress updates from your records.
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={dismissOnboarding}
@@ -2004,15 +2194,25 @@ export default function OverviewPage() {
 
             <div className="px-5 py-4 sm:px-6">
               <div className="mb-4 flex items-center justify-between">
-                <p className="text-xs font-medium text-gray-700">Your setup progress</p>
+                <p className="text-xs font-medium text-gray-700">
+                  Your setup progress
+                </p>
+
                 <p className="text-xs font-semibold text-emerald-900">
                   {completedOnboardingTasks} of {onboardingTasks.length} complete
                 </p>
               </div>
+
               <div className="mb-5 h-1.5 overflow-hidden bg-gray-100">
                 <div
                   className="h-full bg-emerald-800 transition-all"
-                  style={{ width: `${(completedOnboardingTasks / onboardingTasks.length) * 100}%` }}
+                  style={{
+                    width: `${
+                      (completedOnboardingTasks /
+                        onboardingTasks.length) *
+                      100
+                    }%`,
+                  }}
                 />
               </div>
 
@@ -2021,32 +2221,47 @@ export default function OverviewPage() {
                   <div
                     key={task.id}
                     className={`flex items-start gap-3 border p-4 ${
-                      task.complete ? 'border-emerald-100 bg-emerald-50/50' : 'border-gray-100'
+                      task.complete
+                        ? 'border-emerald-100 bg-emerald-50/50'
+                        : 'border-gray-100'
                     }`}
                   >
                     <div className="mt-0.5 shrink-0 text-emerald-800">
                       {task.complete ? (
-                        <CheckCircle2 size={17} strokeWidth={1.8} />
+                        <CheckCircle2
+                          size={17}
+                          strokeWidth={1.8}
+                        />
                       ) : (
                         <span className="flex h-[17px] w-[17px] items-center justify-center border border-gray-300 text-[9px] text-gray-500">
                           {index + 1}
                         </span>
                       )}
                     </div>
+
                     <div className="min-w-0 flex-1">
-                      <p className={`text-xs font-semibold ${task.complete ? 'text-emerald-900' : 'text-gray-900'}`}>
+                      <p
+                        className={`text-xs font-semibold ${
+                          task.complete
+                            ? 'text-emerald-900'
+                            : 'text-gray-900'
+                        }`}
+                      >
                         {task.title}
                       </p>
+
                       <p className="mt-1 text-[11px] leading-5 text-gray-500">
                         {task.description}
                       </p>
-                      {!task.complete && (
-                        task.href ? (
+
+                      {!task.complete &&
+                        (task.href ? (
                           <Link
                             href={task.href}
                             className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-900 hover:underline"
                           >
-                            {task.action} <ArrowRight size={11} />
+                            {task.action}
+                            <ArrowRight size={11} />
                           </Link>
                         ) : (
                           <button
@@ -2054,10 +2269,10 @@ export default function OverviewPage() {
                             onClick={markOverviewReviewed}
                             className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-900 hover:underline"
                           >
-                            {task.action} <ArrowRight size={11} />
+                            {task.action}
+                            <ArrowRight size={11} />
                           </button>
-                        )
-                      )}
+                        ))}
                     </div>
                   </div>
                 ))}
@@ -2142,10 +2357,10 @@ export default function OverviewPage() {
           <p className="mt-3 border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
             {missingCostSnapshotSalesCount}{' '}
             older sale
-            {missingCostSnapshotSalesCount === 1 ? ' has' : 's have'} no saved
-            product cost.{' '}
-            We leave those costs out of profit totals instead of guessing from
-            today&apos;s product price.
+            {missingCostSnapshotSalesCount === 1
+              ? ' has'
+              : 's have'}{' '}
+            no saved product cost. We leave those costs out of profit totals instead of guessing from today&apos;s product price.
           </p>
         )}
 
@@ -2264,212 +2479,249 @@ export default function OverviewPage() {
                 transactions.length > 0 ||
                 sales.length > 0) && (
                 <div
-                  ref={chartScrollRef}
-                  className="overflow-x-auto"
-                  role="region"
-                  aria-label="Money received and spent chart. Scroll right to see the latest dates."
-                  tabIndex={0}
+                  className="flex min-w-0"
+                  role="group"
+                  aria-label="Money received and spent chart"
                 >
+                  {/* Fixed Y-axis */}
+
                   <div
-                    className="h-[270px]"
-                    style={{
-                      width: `${Math.max(
-                        360,
-                        areaChartData.length * 52
-                      )}px`,
-                      minWidth: '100%',
-                    }}
+                    className="h-[270px] w-[58px] shrink-0"
+                    aria-hidden="true"
                   >
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={areaChartData}
-                        margin={{
-                          top: 8,
-                          right: 24,
-                          left: 0,
-                          bottom: 0,
-                        }}
-                      >
-                        <defs>
-                          <linearGradient
-                            id="overview-income-fill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="5%"
-                              stopColor="#16A34A"
-                              stopOpacity={0.25}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#16A34A"
-                              stopOpacity={0.02}
-                            />
-                          </linearGradient>
-                          <linearGradient
-                            id="overview-expenses-fill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="5%"
-                              stopColor="#DC2626"
-                              stopOpacity={0.2}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#DC2626"
-                              stopOpacity={0.02}
-                            />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid
-                          vertical={false}
-                          stroke="#E5E7EB"
-                          strokeDasharray="3 3"
-                        />
-                        <XAxis
-                          dataKey="label"
-                          hide={loading}
-                          interval={0}
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{
-                            fill: '#6B7280',
-                            fontSize: 10,
+                    <div className="flex h-full flex-col justify-between pb-[25px] pt-2">
+                      {yAxisTicks.map((tick, index) => (
+                        <span
+                          key={index}
+                          className="pr-2 text-right text-[9px] text-gray-400"
+                        >
+                          {loading ? '' : formatAxisValue(tick)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Horizontally scrollable chart only */}
+
+                  <div
+                    ref={chartScrollRef}
+                    className="min-w-0 flex-1 overflow-x-auto"
+                    role="region"
+                    aria-label="Chart data. Scroll horizontally to view other dates."
+                    tabIndex={0}
+                  >
+                    <div
+                      className="h-[270px]"
+                      style={{
+                        width: `${Math.max(
+                          360,
+                          areaChartData.length * 52
+                        )}px`,
+                      }}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={areaChartData}
+                          margin={{
+                            top: 8,
+                            right: 24,
+                            left: 0,
+                            bottom: 0,
                           }}
-                          tickMargin={8}
-                        />
-                        <YAxis
-                          hide={loading}
-                          width={48}
-                          domain={[0, 'auto']}
-                          axisLine={false}
-                          tickLine={false}
-                          tickCount={4}
-                          tick={{
-                            fill: '#9CA3AF',
-                            fontSize: 9,
-                          }}
-                          tickFormatter={(value) =>
-                            `₦${Intl.NumberFormat('en-NG', {
-                              notation: 'compact',
-                              maximumFractionDigits: 1,
-                            }).format(Number(value))}`
-                          }
-                        />
-                        <Tooltip
-                          cursor={{
-                            stroke: '#CBD5E1',
-                            strokeDasharray: '4 4',
-                          }}
-                          content={({ active, label }) => {
-                            if (!active || loading) return null;
+                        >
+                          <defs>
+                            <linearGradient
+                              id="overview-income-fill"
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="5%"
+                                stopColor="#16A34A"
+                                stopOpacity={0.25}
+                              />
+                              <stop
+                                offset="95%"
+                                stopColor="#16A34A"
+                                stopOpacity={0.02}
+                              />
+                            </linearGradient>
 
-                            const day = cashFlow.find(
-                              (item) => item.label === label
-                            );
+                            <linearGradient
+                              id="overview-expenses-fill"
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="5%"
+                                stopColor="#DC2626"
+                                stopOpacity={0.2}
+                              />
+                              <stop
+                                offset="95%"
+                                stopColor="#DC2626"
+                                stopOpacity={0.02}
+                              />
+                            </linearGradient>
+                          </defs>
 
-                            if (!day) return null;
+                          <CartesianGrid
+                            vertical={false}
+                            stroke="#E5E7EB"
+                            strokeDasharray="3 3"
+                          />
 
-                            const cashLeft = day.income - day.expenses;
+                          <XAxis
+                            dataKey="label"
+                            hide={loading}
+                            interval={0}
+                            axisLine={false}
+                            tickLine={false}
+                            tick={{
+                              fill: '#6B7280',
+                              fontSize: 10,
+                            }}
+                            tickMargin={8}
+                          />
 
-                            return (
-                              <div className="w-44 border border-gray-200 bg-white p-3 shadow-lg">
-                                <p className="mb-2 text-xs font-medium text-gray-700">
-                                  {day.label}
-                                </p>
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center justify-between gap-3">
-                                    <span className="text-[10px] text-gray-500">
-                                      Received
-                                    </span>
-                                    <span className="text-[10px] font-semibold text-gray-900">
-                                      {formatCurrency(
-                                        day.income,
-                                        displayCurrency
-                                      )}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center justify-between gap-3">
-                                    <span className="text-[10px] text-gray-500">
-                                      Spent
-                                    </span>
-                                    <span className="text-[10px] font-semibold text-gray-900">
-                                      {formatCurrency(
-                                        day.expenses,
-                                        displayCurrency
-                                      )}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center justify-between border-t border-gray-100 pt-2">
-                                    <span className="text-[10px] text-gray-400">
-                                      Cash left
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-semibold ${
-                                        cashLeft >= 0
-                                          ? 'text-emerald-900'
-                                          : 'text-red-600'
-                                      }`}
-                                    >
-                                      {cashLeft >= 0 ? '+' : '-'}
-                                      {formatCurrency(
-                                        Math.abs(cashLeft),
-                                        displayCurrency
-                                      )}
-                                    </span>
+                          {/* Y-axis scale is kept inside the chart, but its labels are rendered outside the scroll area. */}
+
+                          <YAxis
+                            hide
+                            width={0}
+                            domain={[0, yAxisMaximum]}
+                            ticks={yAxisTicks}
+                          />
+
+                          <Tooltip
+                            cursor={{
+                              stroke: '#CBD5E1',
+                              strokeDasharray: '4 4',
+                            }}
+                            content={({ active, label }) => {
+                              if (!active || loading) return null;
+
+                              const day = cashFlow.find(
+                                (item) => item.label === label
+                              );
+
+                              if (!day) return null;
+
+                              const cashLeft =
+                                day.income - day.expenses;
+
+                              return (
+                                <div className="w-44 border border-gray-200 bg-white p-3 shadow-lg">
+                                  <p className="mb-2 text-xs font-medium text-gray-700">
+                                    {day.label}
+                                  </p>
+
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between gap-3">
+                                      <span className="text-[10px] text-gray-500">
+                                        Received
+                                      </span>
+
+                                      <span className="text-[10px] font-semibold text-gray-900">
+                                        {formatCurrency(
+                                          day.income,
+                                          displayCurrency
+                                        )}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3">
+                                      <span className="text-[10px] text-gray-500">
+                                        Spent
+                                      </span>
+
+                                      <span className="text-[10px] font-semibold text-gray-900">
+                                        {formatCurrency(
+                                          day.expenses,
+                                          displayCurrency
+                                        )}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between border-t border-gray-100 pt-2">
+                                      <span className="text-[10px] text-gray-400">
+                                        Cash left
+                                      </span>
+
+                                      <span
+                                        className={`text-[10px] font-semibold ${
+                                          cashLeft >= 0
+                                            ? 'text-emerald-900'
+                                            : 'text-red-600'
+                                        }`}
+                                      >
+                                        {cashLeft >= 0 ? '+' : '-'}
+                                        {formatCurrency(
+                                          Math.abs(cashLeft),
+                                          displayCurrency
+                                        )}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            );
-                          }}
-                        />
-                        <Area
-                          type="linear"
-                          dataKey="income"
-                          name="Received"
-                          stroke={loading ? '#E5E7EB' : '#16A34A'}
-                          strokeWidth={2}
-                          fill={
-                            loading
-                              ? '#F3F4F6'
-                              : 'url(#overview-income-fill)'
-                          }
-                          dot={
-                            !loading && areaChartData.length <= 16
-                              ? { r: 2, fill: '#16A34A', strokeWidth: 0 }
-                              : false
-                          }
-                          activeDot={{ r: 4 }}
-                          isAnimationActive={!loading}
-                        />
-                        <Area
-                          type="linear"
-                          dataKey="expenses"
-                          name="Spent"
-                          stroke={loading ? '#E5E7EB' : '#DC2626'}
-                          strokeWidth={2}
-                          fill={
-                            loading
-                              ? '#F3F4F6'
-                              : 'url(#overview-expenses-fill)'
-                          }
-                          dot={
-                            !loading && areaChartData.length <= 16
-                              ? { r: 2, fill: '#DC2626', strokeWidth: 0 }
-                              : false
-                          }
-                          activeDot={{ r: 4 }}
-                          isAnimationActive={!loading}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                              );
+                            }}
+                          />
+
+                          <Area
+                            type="linear"
+                            dataKey="income"
+                            name="Received"
+                            stroke={loading ? '#E5E7EB' : '#16A34A'}
+                            strokeWidth={2}
+                            fill={
+                              loading
+                                ? '#F3F4F6'
+                                : 'url(#overview-income-fill)'
+                            }
+                            dot={
+                              !loading && areaChartData.length <= 16
+                                ? {
+                                    r: 2,
+                                    fill: '#16A34A',
+                                    strokeWidth: 0,
+                                  }
+                                : false
+                            }
+                            activeDot={{ r: 4 }}
+                            isAnimationActive={!loading}
+                          />
+
+                          <Area
+                            type="linear"
+                            dataKey="expenses"
+                            name="Spent"
+                            stroke={loading ? '#E5E7EB' : '#DC2626'}
+                            strokeWidth={2}
+                            fill={
+                              loading
+                                ? '#F3F4F6'
+                                : 'url(#overview-expenses-fill)'
+                            }
+                            dot={
+                              !loading && areaChartData.length <= 16
+                                ? {
+                                    r: 2,
+                                    fill: '#DC2626',
+                                    strokeWidth: 0,
+                                  }
+                                : false
+                            }
+                            activeDot={{ r: 4 }}
+                            isAnimationActive={!loading}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2596,6 +2848,7 @@ export default function OverviewPage() {
                   See sales
                   <ArrowRight size={13} strokeWidth={1.8} />
                 </Link>
+
                 <Link
                   href="/dashboard/transactions"
                   className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
@@ -2684,9 +2937,15 @@ export default function OverviewPage() {
                           }`}
                         >
                           {isIncome ? (
-                            <ArrowDownRight size={16} strokeWidth={1.7} />
+                            <ArrowDownRight
+                              size={16}
+                              strokeWidth={1.7}
+                            />
                           ) : (
-                            <ArrowUpRight size={16} strokeWidth={1.7} />
+                            <ArrowUpRight
+                              size={16}
+                              strokeWidth={1.7}
+                            />
                           )}
                         </div>
 
@@ -2707,7 +2966,9 @@ export default function OverviewPage() {
                             <span className="text-[10px] text-gray-400">
                               {transaction.currency || 'NGN'}
                             </span>
+
                             <span className="h-0.5 w-0.5 rounded-full bg-gray-300" />
+
                             <span className="text-[10px] text-gray-400">
                               {transaction.source === 'statement_import'
                                 ? 'Statement import'
@@ -2810,7 +3071,7 @@ export default function OverviewPage() {
 
               <SnapshotRow
                 icon={Wallet}
-                label="Cash Kept Aside"
+                label="Physical Cash At Hand"
                 value={
                   loading
                     ? 'Loading...'
@@ -2826,7 +3087,7 @@ export default function OverviewPage() {
                         cashVaultBalance,
                         displayCurrency
                       )
-                    : 'Add saved cash'
+                    : 'Track physical cash'
                 }
                 href="/dashboard/cash-vault"
               />
@@ -2843,7 +3104,6 @@ export default function OverviewPage() {
             </div>
           </section>
         </div>
-
       </div>
     </main>
   );
