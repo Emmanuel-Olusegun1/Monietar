@@ -2345,118 +2345,525 @@ export default function TransactionsPage() {
       || transaction.accountLabel;
   }
 
-  async function createReceiptPng(transaction: Transaction): Promise<Blob> {
-    const canvas = document.createElement('canvas');
-        canvas.width = 1080;
-    canvas.height = 1800;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Your browser could not create the receipt image.');
+ 
+async function createReceiptPng(transaction: Transaction): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  const width = 1080;
+  const left = 88;
+  const right = width - 88;
+  const isIncome = transaction.type === 'income';
 
-    const ctx = context;
-    const width = canvas.width;
-    const left = 88;
-    const right = width - 88;
-    const isIncome = transaction.type === 'income';
-    const primary = '#064e3b';
-    const accent = isIncome ? '#059669' : '#dc2626';
+  const primary = '#07543f';
+  const accent = isIncome ? '#087a55' : '#b94b45';
+  const background = '#f8f8f2';
+  const ink = '#102c2a';
+  const muted = '#747b80';
 
-    ctx.fillStyle = '#f1f5f3';
-    ctx.fillRect(0, 0, width, canvas.height);
-    ctx.fillStyle = primary;
-    ctx.fillRect(0, 0, width, 360);
+  const details: Array<[string, string]> = [
+    ['Description', transaction.description || '—'],
+    ['Category', transaction.category || '—'],
+    ['Account', getReceiptAccountLabel(transaction) || 'No account'],
+    ['Date', formatTransactionDate(transaction.date)],
+    ['Recorded on', formatEntryTimestamp(transaction.createdAt)],
+    ['Reference', transaction.reference || transaction.id || '—'],
+    [
+      'Source',
+      transaction.source === 'bank_sync'
+        ? 'Legacy synced record'
+        : transaction.source === 'statement_import'
+          ? 'Statement import'
+          : transaction.source === 'inventory_sale'
+            ? 'Inventory sale'
+            : 'Manual entry',
+    ],
+  ];
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 52px Arial, sans-serif';
-    ctx.fillText('monietar', left, 104);
-    ctx.fillStyle = '#c8e8dc';
-    ctx.font = '24px Arial, sans-serif';
-    ctx.fillText('BUSINESS FINANCE, CLEARLY.', left, 148);
+  if (transaction.currency === 'XOF') {
+    details.push([
+      'Agreed exchange rate',
+      transaction.hasValidConversion &&
+      transaction.exchangeRate !== null
+        ? `₦${transaction.exchangeRate.toLocaleString('en-NG')} per XOF`
+        : 'Not recorded',
+    ]);
 
-    ctx.fillStyle = '#d1fae5';
-    ctx.font = '600 22px Arial, sans-serif';
-    ctx.fillText('TRANSACTION RECEIPT', left, 238);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 34px Arial, sans-serif';
-    ctx.fillText(isIncome ? 'Money received' : 'Money spent', left, 292);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(48, 330, width - 96, 1340);
-
-    ctx.fillStyle = '#64748b';
-    ctx.font = '600 22px Arial, sans-serif';
-    ctx.fillText('AMOUNT', left, 414);
-    ctx.fillStyle = accent;
-    ctx.font = '700 66px Arial, sans-serif';
-    ctx.fillText(`${isIncome ? '+' : '-'}${formatCurrency(transaction.amount, transaction.currency)}`, left, 502);
-
-    ctx.fillStyle = isIncome ? '#ecfdf5' : '#fef2f2';
-    ctx.fillRect(left, 540, 300, 48);
-    ctx.fillStyle = isIncome ? '#047857' : '#b91c1c';
-    ctx.font = '700 19px Arial, sans-serif';
-    ctx.fillText(isIncome ? 'INCOME RECORDED' : 'EXPENSE RECORDED', left + 18, 571);
-
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(left, 630);
-    ctx.lineTo(right, 630);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const details: Array<[string, string]> = [
-      ['Description', transaction.description || '—'],
-      ['Category', transaction.category || '—'],
-      ['Transaction date', formatTransactionDate(transaction.date)],
-      ['Recorded on', formatEntryTimestamp(transaction.createdAt)],
-      ['Reference', transaction.reference || '—'],
-      ['Account', getReceiptAccountLabel(transaction)],
-      ['Currency', transaction.currency],
-      ['Source', transaction.source === 'bank_sync' ? 'Legacy synced record' : transaction.source === 'statement_import' ? 'Statement import' : transaction.source === 'inventory_sale' ? 'Inventory sale' : 'Manual entry'],
-    ];
-
-    if (transaction.currency === 'XOF') {
-      details.push(['Agreed exchange rate', transaction.hasValidConversion && transaction.exchangeRate !== null ? `₦${transaction.exchangeRate.toLocaleString('en-NG')} per XOF` : 'Not recorded']);
-      details.push(['NGN equivalent', transaction.hasValidConversion && transaction.amountBase !== null ? formatCurrency(transaction.amountBase, 'NGN') : 'Not available']);
-    }
-    if (transaction.notes) details.push(['Notes', transaction.notes]);
-
-    let y = 694;
-    for (const [label, value] of details) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 18px Arial, sans-serif';
-      ctx.fillText(label.toUpperCase(), left, y);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '500 24px Arial, sans-serif';
-      const maxWidth = right - left;
-      const words = String(value).split(/\s+/);
-      let line = '';
-      const lines: string[] = [];
-      for (const word of words) {
-        const candidate = line ? `${line} ${word}` : word;
-        if (ctx.measureText(candidate).width > maxWidth && line) {
-          lines.push(line);
-          line = word;
-        } else line = candidate;
-      }
-      if (line) lines.push(line);
-      lines.slice(0, 2).forEach((text, index) => ctx.fillText(text, left, y + 34 + index * 29));
-      y += 82 + Math.max(0, Math.min(lines.length, 2) - 1) * 25;
-    }
-
-    ctx.fillStyle = '#64748b';
-    ctx.font = '20px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Recorded with Monietar', width / 2, 1730);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '18px Arial, sans-serif';
-    ctx.fillText('monietar.com.ng  •  This receipt records an entry in Monietar.', width / 2, 1765);
-    ctx.textAlign = 'left';
-
-    return new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not render the receipt image.')), 'image/png');
-    });
+    details.push([
+      'NGN equivalent',
+      transaction.hasValidConversion &&
+      transaction.amountBase !== null
+        ? formatCurrency(transaction.amountBase, 'NGN')
+        : 'Not available',
+    ]);
   }
+
+  if (transaction.notes) {
+    details.push(['Notes', transaction.notes]);
+  }
+
+  // Load the actual Monietar logo from the public folder.
+  const logo = document.createElement('img');
+
+logo.crossOrigin = 'anonymous';
+logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboard_23_hn5kno.png';
+
+
+  try {
+    await new Promise<void>((resolve) => {
+      logo.onload = () => resolve();
+      logo.onerror = () => resolve();
+    });
+  } catch {
+    // Continue rendering even if the logo cannot be loaded.
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Your browser could not create the receipt image.');
+  }
+
+  // Helpers
+  const roundedRect = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number
+  ) => {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+  };
+
+  const drawText = (
+    text: string,
+    x: number,
+    y: number,
+    font: string,
+    color: string,
+    align: CanvasTextAlign = 'left'
+  ) => {
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(text, x, y);
+  };
+
+  const wrapText = (
+    text: string,
+    maxWidth: number,
+    font: string
+  ): string[] => {
+    ctx.font = font;
+
+    const words = String(text).split(/\s+/);
+    const lines: string[] = [];
+    let line = '';
+
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+
+      if (ctx.measureText(candidate).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+
+    if (line) lines.push(line);
+
+    return lines.length ? lines : ['—'];
+  };
+
+  const amountText =
+    `${isIncome ? '+' : '-'}${formatCurrency(
+      transaction.amount,
+      transaction.currency
+    )}`;
+
+  // Calculate height based on the actual receipt details.
+  const valueFont = '600 25px Arial, sans-serif';
+  const valueWidth = 520;
+
+  let calculatedRowsHeight = 0;
+
+  for (const [, value] of details) {
+    const lines = wrapText(value, valueWidth, valueFont);
+    calculatedRowsHeight += 72 + Math.max(0, lines.length - 1) * 30;
+  }
+
+  const detailsTop = 900;
+  const detailsBottom = detailsTop + 150 + calculatedRowsHeight + 100;
+  const footerTop = detailsBottom + 30;
+
+  canvas.width = width;
+  canvas.height = footerTop + 260;
+
+  // Background
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Main receipt card
+  ctx.save();
+  roundedRect(48, 48, width - 96, canvas.height - 96, 36);
+  ctx.fillStyle = '#fffef9';
+  ctx.shadowColor = 'rgba(13, 55, 39, 0.08)';
+  ctx.shadowBlur = 35;
+  ctx.shadowOffsetY = 12;
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundedRect(48, 48, width - 96, canvas.height - 96, 36);
+  ctx.clip();
+
+  // Deep green header
+  ctx.fillStyle = primary;
+  ctx.fillRect(48, 48, width - 96, 300);
+
+  // Decorative green shapes
+  ctx.fillStyle = 'rgba(20, 116, 90, 0.48)';
+  ctx.beginPath();
+  ctx.ellipse(760, 20, 340, 250, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(10, 101, 75, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(180, 100, 240, 220, 0.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Logo tile
+  ctx.fillStyle = '#ffffff';
+  roundedRect(105, 105, 90, 90, 20);
+  ctx.fill();
+
+  if (logo.complete && logo.naturalWidth > 0) {
+    const maxLogoSize = 66;
+    const ratio = Math.min(
+      maxLogoSize / logo.naturalWidth,
+      maxLogoSize / logo.naturalHeight
+    );
+
+    const logoWidth = logo.naturalWidth * ratio;
+    const logoHeight = logo.naturalHeight * ratio;
+
+    ctx.drawImage(
+      logo,
+      150 - logoWidth / 2,
+      150 - logoHeight / 2,
+      logoWidth,
+      logoHeight
+    );
+  }
+
+  // Transaction date
+  drawText(
+    'TRANSACTION DATE',
+    right - 5,
+    125,
+    '500 20px Arial, sans-serif',
+    '#c8e8dc',
+    'right'
+  );
+
+  drawText(
+    formatTransactionDate(transaction.date),
+    right - 5,
+    165,
+    '700 30px Arial, sans-serif',
+    '#ffffff',
+    'right'
+  );
+
+  // Curved header edge
+  ctx.fillStyle = '#fffef9';
+  ctx.beginPath();
+  ctx.moveTo(48, 310);
+  ctx.bezierCurveTo(240, 215, 390, 350, 580, 325);
+  ctx.bezierCurveTo(760, 300, 890, 385, 1032, 290);
+  ctx.lineTo(1032, 380);
+  ctx.lineTo(48, 380);
+  ctx.closePath();
+  ctx.fill();
+
+  // Transaction direction icon
+  const iconY = 445;
+
+  ctx.fillStyle = isIncome ? '#e2f7df' : '#fcebea';
+  ctx.beginPath();
+  ctx.arc(width / 2, iconY, 65, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+
+  if (isIncome) {
+    // Incoming arrow
+    ctx.moveTo(515, iconY - 22);
+    ctx.lineTo(565, iconY + 28);
+    ctx.lineTo(565, iconY - 5);
+    ctx.moveTo(565, iconY + 28);
+    ctx.lineTo(532, iconY + 28);
+  } else {
+    // Outgoing arrow
+    ctx.moveTo(565, iconY - 22);
+    ctx.lineTo(515, iconY + 28);
+    ctx.lineTo(548, iconY + 28);
+    ctx.moveTo(515, iconY + 28);
+    ctx.lineTo(515, iconY - 5);
+  }
+
+  ctx.stroke();
+
+  // Heading and supporting text
+  drawText(
+    isIncome ? 'Money received.' : 'Money spent.',
+    width / 2,
+    570,
+    '700 43px Arial, sans-serif',
+    ink,
+    'center'
+  );
+
+  drawText(
+    isIncome
+      ? 'Your income has been successfully recorded'
+      : 'Your expense has been successfully recorded',
+    width / 2,
+    620,
+    '26px Arial, sans-serif',
+    muted,
+    'center'
+  );
+
+  drawText(
+    'in your account.',
+    width / 2,
+    655,
+    '26px Arial, sans-serif',
+    muted,
+    'center'
+  );
+
+  // Amount
+  let amountFontSize = 68;
+  ctx.font = `800 ${amountFontSize}px Arial, sans-serif`;
+
+  while (
+    ctx.measureText(amountText).width > width - 180 &&
+    amountFontSize > 38
+  ) {
+    amountFontSize -= 2;
+    ctx.font = `800 ${amountFontSize}px Arial, sans-serif`;
+  }
+
+  drawText(
+    amountText,
+    width / 2,
+    750,
+    `800 ${amountFontSize}px Arial, sans-serif`,
+    accent,
+    'center'
+  );
+
+  // Recorded status pill
+  const statusText = isIncome ? 'INCOME RECORDED' : 'EXPENSE RECORDED';
+
+  ctx.font = '700 22px Arial, sans-serif';
+  const statusWidth = ctx.measureText(statusText).width + 90;
+
+  ctx.fillStyle = isIncome ? '#e1f8df' : '#fcebea';
+  roundedRect(
+    width / 2 - statusWidth / 2,
+    790,
+    statusWidth,
+    54,
+    27
+  );
+  ctx.fill();
+
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(width / 2 - statusWidth / 2 + 29, 817, 13, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(width / 2 - statusWidth / 2 + 23, 817);
+  ctx.lineTo(width / 2 - statusWidth / 2 + 28, 822);
+  ctx.lineTo(width / 2 - statusWidth / 2 + 36, 812);
+  ctx.stroke();
+
+  drawText(
+    statusText,
+    width / 2 + 15,
+    825,
+    '700 22px Arial, sans-serif',
+    isIncome ? '#087449' : '#a83d38',
+    'center'
+  );
+
+  // Transaction breakdown panel
+  const panelX = 85;
+  const panelWidth = width - 170;
+  const panelY = detailsTop;
+  const panelHeight = detailsBottom - detailsTop;
+
+  ctx.save();
+  roundedRect(panelX, panelY, panelWidth, panelHeight, 28);
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#edf0eb';
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  drawText(
+    'Transaction Breakdown',
+    panelX + 38,
+    panelY + 58,
+    '700 30px Arial, sans-serif',
+    '#17213b'
+  );
+
+  // Currency badge
+  ctx.fillStyle = '#f0f3f3';
+  roundedRect(panelX + panelWidth - 125, panelY + 25, 90, 44, 22);
+  ctx.fill();
+
+  drawText(
+    transaction.currency,
+    panelX + panelWidth - 80,
+    panelY + 54,
+    '700 20px Arial, sans-serif',
+    '#294044',
+    'center'
+  );
+
+  ctx.strokeStyle = '#e8ece8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(panelX + 38, panelY + 90);
+  ctx.lineTo(panelX + panelWidth - 38, panelY + 90);
+  ctx.stroke();
+
+  // Detail rows
+  let y = panelY + 140;
+
+  for (const [label, value] of details) {
+    const lines = wrapText(value, valueWidth, valueFont);
+
+    drawText(
+      label,
+      panelX + 38,
+      y,
+      '24px Arial, sans-serif',
+      muted
+    );
+
+    ctx.font = valueFont;
+    ctx.fillStyle = '#111a35';
+    ctx.textAlign = 'right';
+
+    lines.slice(0, 3).forEach((line, index) => {
+      ctx.fillText(
+        line,
+        panelX + panelWidth - 38,
+        y + index * 30
+      );
+    });
+
+    y += 72 + Math.max(0, Math.min(lines.length, 3) - 1) * 30;
+  }
+
+  // Record status row
+  ctx.strokeStyle = '#e8ece8';
+  ctx.beginPath();
+  ctx.moveTo(panelX + 38, y + 8);
+  ctx.lineTo(panelX + panelWidth - 38, y + 8);
+  ctx.stroke();
+
+  drawText(
+    'Record status',
+    panelX + 38,
+    y + 55,
+    '24px Arial, sans-serif',
+    muted
+  );
+
+  drawText(
+    '✓  Successfully recorded',
+    panelX + panelWidth - 38,
+    y + 55,
+    '700 23px Arial, sans-serif',
+    '#087449',
+    'right'
+  );
+
+  // Disclaimer
+  const disclaimerY = detailsBottom + 85;
+
+  drawText(
+    'ⓘ',
+    120,
+    disclaimerY,
+    '32px Arial, sans-serif',
+    muted
+  );
+
+  drawText(
+    'This receipt documents a transaction recorded in Monietar.',
+    165,
+    disclaimerY,
+    '21px Arial, sans-serif',
+    muted
+  );
+
+  drawText(
+    'It is not independent confirmation of a bank transfer or payment.',
+    165,
+    disclaimerY + 34,
+    '21px Arial, sans-serif',
+    muted
+  );
+
+  // Footer divider
+  ctx.strokeStyle = '#e0e5df';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(105, footerTop + 30);
+  ctx.lineTo(width - 105, footerTop + 30);
+  ctx.stroke();
+
+  // Footer brand
+  drawText(
+    'monietar.com.ng',
+    width / 2,
+    footerTop + 90,
+    '700 24px Arial, sans-serif',
+    primary,
+    'center'
+  );
+
+  ctx.restore();
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Could not render the receipt image.'));
+        }
+      },
+      'image/png'
+    );
+  });
+}
 
   function downloadReceiptBlob(blob: Blob, transaction: Transaction) {
     const url = URL.createObjectURL(blob);
@@ -2466,7 +2873,9 @@ export default function TransactionsPage() {
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+  URL.revokeObjectURL(url);
+}, 1000);
   }
 
   async function handleShareReceipt() {
