@@ -1,3 +1,4 @@
+
 'use client';
 
 import {
@@ -156,16 +157,19 @@ export default function Header() {
     const loadHeaderData = async () => {
       try {
         const supabase = createClient();
+
         const {
           data: { session },
           error: userError,
         } = await supabase.auth.getSession();
+
         const user = session?.user ?? null;
 
         if (userError || !user) return;
         if (!mounted) return;
 
         setEmail(user.email ?? null);
+
         setCurrentPlan(
           normalizePlan(
             user.user_metadata?.subscription_plan ??
@@ -255,6 +259,16 @@ export default function Header() {
     }
   };
 
+  const handleAddRecord = () => {
+    if (pathname === '/dashboard/transactions') {
+      window.dispatchEvent(
+        new Event('monietar:open-add-transaction')
+      );
+      return;
+    }
+
+    router.push('/dashboard/transactions?addTransaction=1');
+  };
 
   return (
     <header
@@ -310,7 +324,7 @@ export default function Header() {
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
-            onClick={() => router.push('/dashboard/transactions')}
+            onClick={handleAddRecord}
             className="
               inline-flex h-10 items-center justify-center gap-2
               bg-emerald-900 px-3 sm:px-4
@@ -412,8 +426,7 @@ export default function Header() {
                       </p>
 
                       <p className="truncate text-[11px] text-gray-400">
-                        {email ??
-                          'No email available'}
+                        {email ?? 'No email available'}
                       </p>
                     </div>
                   </div>
@@ -424,9 +437,7 @@ export default function Header() {
                     type="button"
                     role="menuitem"
                     onClick={() =>
-                      router.push(
-                        '/dashboard/settings'
-                      )
+                      router.push('/dashboard/settings')
                     }
                     className="
                       flex w-full items-center gap-3
@@ -450,9 +461,7 @@ export default function Header() {
                     type="button"
                     role="menuitem"
                     onClick={() =>
-                      router.push(
-                        '/dashboard/settings'
-                      )
+                      router.push('/dashboard/settings')
                     }
                     className="
                       flex w-full items-center gap-3
@@ -476,9 +485,7 @@ export default function Header() {
                     type="button"
                     role="menuitem"
                     onClick={() =>
-                      router.push(
-                        '/dashboard/help'
-                      )
+                      router.push('/dashboard/help')
                     }
                     className="
                       flex w-full items-center gap-3
@@ -511,7 +518,6 @@ export default function Header() {
                         {plan.name}
                       </p>
                     </div>
-
                   </div>
                 </div>
 

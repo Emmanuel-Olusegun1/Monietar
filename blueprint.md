@@ -103,3 +103,10 @@ reports, and plan-based feature access.
 4. Added the all-time Business Cash Position and kept Money You Have focused on
    profit after product costs and other spending for the selected period.
 5. Validated with TypeScript and repository diff checks.
+
+## Completed transaction-entry modal checklist
+
+1. Connected dashboard add-record actions to the Transactions page's income and
+   expense modal, including add actions on Overview and the shared dashboard header.
+2. Kept the shared header add action working when already on the Transactions page.
+3. Reviewed the related code paths and checked diff formatting.

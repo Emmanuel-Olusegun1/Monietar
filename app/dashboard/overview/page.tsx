@@ -1782,7 +1782,7 @@ export default function OverviewPage() {
       id: 'first-record',
       title: 'Add your first money record',
       description: 'Record income or an expense to start building your business history.',
-      href: '/dashboard/transactions',
+      href: '/dashboard/transactions?addTransaction=1',
       action: 'Add a record',
       complete: hasAnyMoneyRecord,
     },
@@ -2249,7 +2249,7 @@ export default function OverviewPage() {
                     </p>
 
                     <Link
-                      href="/dashboard/transactions"
+                      href="/dashboard/transactions?addTransaction=1"
                       className="mt-4 inline-flex items-center gap-2 bg-emerald-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-emerald-800"
                     >
                       <Plus size={13} strokeWidth={1.8} />
@@ -2644,7 +2644,7 @@ export default function OverviewPage() {
                 </p>
 
                 <Link
-                  href="/dashboard/transactions"
+                  href="/dashboard/transactions?addTransaction=1"
                   className="mt-4 inline-flex items-center gap-2 border border-gray-200 px-4 py-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
                 >
                   <Plus size={13} strokeWidth={1.8} />
@@ -2834,7 +2834,7 @@ export default function OverviewPage() {
 
             <div className="border-t border-gray-200 p-4">
               <Link
-                href="/dashboard/transactions"
+                href="/dashboard/transactions?addTransaction=1"
                 className="flex w-full items-center justify-center gap-2 border border-gray-200 bg-white px-4 py-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
               >
                 <Plus size={14} strokeWidth={1.8} />

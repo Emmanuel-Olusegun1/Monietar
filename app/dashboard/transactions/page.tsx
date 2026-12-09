@@ -1917,50 +1917,94 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  function openAddTransaction() {
-    setTransactionError(
-      null
-    );
+  const openAddTransaction = useCallback(
+    (type: TransactionType = 'income') => {
+      setTransactionError(
+        null
+      );
 
-    setTransactionType(
-      'income'
-    );
+      setTransactionType(
+        type
+      );
 
-    setAmount('');
-    setExchangeRate('');
-    setCategory('');
-    setDescription('');
-    setDate(
-      getTodayInputValue()
-    );
-    setReference('');
-    setNotes('');
+      setAmount('');
+      setExchangeRate('');
+      setCategory('');
+      setDescription('');
+      setDate(
+        getTodayInputValue()
+      );
+      setReference('');
+      setNotes('');
 
-    const defaultAccount =
-      accounts.find(
-        (account) =>
-          account.currency ===
+      const defaultAccount =
+        accounts.find(
+          (account) =>
+            account.currency ===
+            selectedCurrency
+        );
+
+      if (defaultAccount) {
+        setAccountId(
+          defaultAccount.id
+        );
+        setCurrency(
+          defaultAccount.currency
+        );
+      } else {
+        setAccountId('');
+        setCurrency(
           selectedCurrency
-      );
+        );
+      }
 
-    if (defaultAccount) {
-      setAccountId(
-        defaultAccount.id
+      setAddTransactionOpen(
+        true
       );
-      setCurrency(
-        defaultAccount.currency
-      );
-    } else {
-      setAccountId('');
-      setCurrency(
-        selectedCurrency
-      );
+    },
+    [accounts, selectedCurrency]
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get('addTransaction') !== '1' || loading) {
+      return;
     }
 
-    setAddTransactionOpen(
-      true
+    const transactionType =
+      params.get('transactionType') === 'expense'
+        ? 'expense'
+        : 'income';
+
+    params.delete('addTransaction');
+    params.delete('transactionType');
+
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
     );
-  }
+
+    openAddTransaction(transactionType);
+  }, [loading, openAddTransaction]);
+
+  useEffect(() => {
+    const handleOpenAddTransaction = () => openAddTransaction();
+
+    window.addEventListener(
+      'monietar:open-add-transaction',
+      handleOpenAddTransaction
+    );
+
+    return () => {
+      window.removeEventListener(
+        'monietar:open-add-transaction',
+        handleOpenAddTransaction
+      );
+    };
+  }, [openAddTransaction]);
 
   function closeAddTransaction() {
     if (
@@ -2624,9 +2668,7 @@ export default function TransactionsPage() {
 
             <button
               type="button"
-              onClick={
-                openAddTransaction
-              }
+              onClick={() => openAddTransaction()}
               className="flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
             >
               <Plus
@@ -3862,9 +3904,7 @@ export default function TransactionsPage() {
 
                 <button
                   type="button"
-                  onClick={
-                    openAddTransaction
-                  }
+                  onClick={() => openAddTransaction()}
                   className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50"
                 >
                   <div className="flex items-center gap-3">
