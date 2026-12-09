@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Download,
   Search,
+  Check,
   SlidersHorizontal,
   Receipt,
   TrendingUp,
@@ -21,6 +22,7 @@ import {
   FileText,
   Upload,
 } from 'lucide-react';
+import Image from "next/image"
 import {
   useCallback,
   useEffect,
@@ -535,6 +537,7 @@ function normalizeTransaction(
       : transaction.exchange_rate == null
         ? null
         : toNumber(transaction.exchange_rate);
+
   const hasValidConversion =
     currency === 'NGN' ||
     (exchangeRate !== null &&
@@ -930,9 +933,7 @@ export default function TransactionsPage() {
   const [
     accounts,
     setAccounts,
-  ] = useState<AccountOption[]>(
-    []
-  );
+  ] = useState<AccountOption[]>([]);
 
   const [
     loading,
@@ -1017,7 +1018,6 @@ export default function TransactionsPage() {
     canExport,
     setCanExport,
   ] = useState(false);
-
 
   /*
   |--------------------------------------------------------------------------
@@ -1348,7 +1348,7 @@ export default function TransactionsPage() {
           (data ?? [])
             .map(
               (transaction) =>
-                normalizeTransaction(
+                              normalizeTransaction(
                   transaction as TransactionRow
                 )
             )
@@ -1412,7 +1412,6 @@ export default function TransactionsPage() {
       if (!user) {
         return;
       }
-
     }
 
     loadPlan();
@@ -2348,7 +2347,7 @@ export default function TransactionsPage() {
 
   async function createReceiptPng(transaction: Transaction): Promise<Blob> {
     const canvas = document.createElement('canvas');
-    canvas.width = 1080;
+        canvas.width = 1080;
     canvas.height = 1800;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Your browser could not create the receipt image.');
@@ -3348,7 +3347,7 @@ export default function TransactionsPage() {
                           >
                             <td className="px-5 py-4">
                               <input
-                                type="checkbox"
+                                                              type="checkbox"
                                 onClick={(event) => event.stopPropagation()}
                                 checked={selectedTransactions.includes(
                                   transaction.id
@@ -3985,73 +3984,319 @@ export default function TransactionsPage() {
       </div>
 
       {/* ================================================================== */}
-      {/* Branded transaction receipt */}
+
       {/* ================================================================== */}
 
-      {selectedReceipt && (
-        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedReceipt(null); }}>
-          <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto bg-[#f1f5f3] shadow-2xl">
-            <div className="flex items-center justify-between bg-[#064e3b] px-5 py-4 text-white">
-              <div>
-                <p className="text-lg font-bold tracking-tight">monietar</p>
-                <p className="mt-0.5 text-[9px] font-medium tracking-[0.16em] text-emerald-100">BUSINESS FINANCE, CLEARLY.</p>
+{/* ================================================================== */}
+{/* Premium Monietar Transaction Receipt */}
+{/* ================================================================== */}
+
+{selectedReceipt && (
+  <div
+    className="fixed inset-0 z-[60] flex items-end justify-center bg-[#07130f]/65 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+    onMouseDown={(event) => {
+      if (event.target === event.currentTarget) {
+        setSelectedReceipt(null);
+      }
+    }}
+  >
+    <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-t-[28px] bg-[#f8f8f2] sm:rounded-[28px]">
+
+      {/* Modal toolbar */}
+      <div className="sticky top-0 z-20 flex items-center justify-between border-b border-gray-100 bg-white/95 px-5 py-4 backdrop-blur">
+        <div>
+          <p className="text-sm font-semibold text-gray-900">
+            Transaction receipt
+          </p>
+          <p className="mt-0.5 text-[11px] text-gray-400">
+            Your Monietar transaction record
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSelectedReceipt(null)}
+          aria-label="Close receipt"
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-500 transition hover:bg-gray-200"
+        >
+          <X size={17} />
+        </button>
+      </div>
+
+      <div className="px-4 py-5 sm:px-6">
+
+        {/* Receipt card */}
+        <div className="overflow-hidden rounded-[24px] border border-[#e5e9e3] bg-[#fffef9]">
+
+          {/* Green curved brand header */}
+          <div className="relative h-[154px] overflow-hidden bg-[#07543f] px-6 pt-6 text-white">
+            <div className="absolute -right-12 -top-24 h-64 w-64 rounded-full bg-[#14745a]/50" />
+            <div className="absolute -left-20 top-16 h-48 w-48 rounded-full bg-[#0a654b]/50" />
+
+            <div className="relative z-10 flex items-start justify-between gap-4">
+              <div className="flex ">
+                <Image
+              src="https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboard_23_hn5kno.png"
+              alt="Monietar"
+              width={122}
+              height={42}
+              priority
+              className="shrink-0"
+            />
               </div>
-              <button type="button" onClick={() => setSelectedReceipt(null)} aria-label="Close receipt" className="flex h-9 w-9 items-center justify-center text-emerald-100 hover:bg-white/10"><X size={18} /></button>
+
+              <div className="pt-1 text-right">
+                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-emerald-100/80">
+                  Transaction date
+                </p>
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {formatTransactionDate(selectedReceipt.date)}
+                </p>
+              </div>
             </div>
 
-            <div className="px-4 py-5 sm:px-7">
-              <div className="bg-white px-5 py-7 shadow-sm sm:px-7">
-                <div className="text-center">
-                  <div className={`mx-auto flex h-12 w-12 items-center justify-center rounded-full ${selectedReceipt.type === 'income' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
-                    {selectedReceipt.type === 'income' ? <ArrowDownRight size={23} /> : <ArrowUpRight size={23} />}
-                  </div>
-                  <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-400">{selectedReceipt.type === 'income' ? 'Money received' : 'Money spent'}</p>
-                  <p className={`mt-2 break-words text-3xl font-bold tracking-tight ${selectedReceipt.type === 'income' ? 'text-emerald-800' : 'text-red-600'}`}>
-                    {selectedReceipt.type === 'income' ? '+' : '-'}{formatCurrency(selectedReceipt.amount, selectedReceipt.currency)}
-                  </p>
-                  <span className={`mt-3 inline-flex px-3 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] ${selectedReceipt.type === 'income' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>{selectedReceipt.type === 'income' ? 'Income recorded' : 'Expense recorded'}</span>
-                </div>
+            {/* Curved lower edge */}
+            <svg
+              className="absolute bottom-[-1px] left-0 h-[48px] w-full"
+              viewBox="0 0 600 60"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M0 25 C115 -20 210 48 330 30 C445 12 510 65 600 12 L600 60 L0 60 Z"
+                fill="#fffef9"
+              />
+            </svg>
+          </div>
 
-                <div className="my-6 border-t border-dashed border-gray-200" />
-                <div className="space-y-4">
-                  {[
-                    ['Description', selectedReceipt.description],
-                    ['Category', selectedReceipt.category],
-                    ['Transaction date', formatTransactionDate(selectedReceipt.date)],
-                    ['Recorded on', formatEntryTimestamp(selectedReceipt.createdAt)],
-                    ['Reference', selectedReceipt.reference || '—'],
-                    ['Account', getReceiptAccountLabel(selectedReceipt)],
-                    ['Source', selectedReceipt.source === 'bank_sync' ? 'Legacy synced record' : selectedReceipt.source === 'statement_import' ? 'Statement import' : selectedReceipt.source === 'inventory_sale' ? 'Inventory sale' : 'Manual entry'],
-                    ...(selectedReceipt.currency === 'XOF' ? [
-                      ['Agreed exchange rate', selectedReceipt.hasValidConversion && selectedReceipt.exchangeRate !== null ? `₦${selectedReceipt.exchangeRate.toLocaleString('en-NG')} per XOF` : 'Not recorded'],
-                      ['NGN equivalent', selectedReceipt.hasValidConversion && selectedReceipt.amountBase !== null ? formatCurrency(selectedReceipt.amountBase, 'NGN') : 'Not available'],
-                    ] : []),
-                    ...(selectedReceipt.notes ? [['Notes', selectedReceipt.notes]] : []),
-                  ].map(([label, value]) => (
-                    <div key={label} className="flex items-start justify-between gap-5">
-                      <span className="shrink-0 text-[10px] font-medium uppercase tracking-[0.08em] text-gray-400">{label}</span>
-                      <span className="max-w-[65%] break-words text-right text-xs font-medium leading-5 text-gray-800">{value}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="my-6 border-t border-dashed border-gray-200" />
-                <p className="text-center text-[10px] leading-5 text-gray-400">This receipt confirms that the transaction was recorded in Monietar. It is not independent confirmation from a bank or payment provider.</p>
-                <div className="mt-5 text-center">
-                  <p className="text-sm font-bold tracking-tight text-emerald-900">monietar</p>
-                  <p className="mt-1 text-[9px] text-gray-400">monietar.com.ng</p>
-                </div>
-              </div>
+          {/* Amount and transaction status */}
+          <div className="px-5 pb-7 pt-2 text-center sm:px-8">
+            <div
+              className={`mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full ${
+                selectedReceipt.type === 'income'
+                  ? 'bg-[#e2f7df] text-[#087a55]'
+                  : 'bg-[#fcebea] text-[#c2413b]'
+              }`}
+            >
+              {selectedReceipt.type === 'income' ? (
+                <ArrowDownRight size={34} strokeWidth={2.2} />
+              ) : (
+                <ArrowUpRight size={34} strokeWidth={2.2} />
+              )}
+            </div>
 
-              {receiptMessage && <p className="mt-3 text-center text-xs text-gray-600">{receiptMessage}</p>}
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <button type="button" onClick={handleShareReceipt} disabled={receiptBusy} className="flex h-11 items-center justify-center gap-2 bg-[#064e3b] px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"><Upload size={15} />{receiptBusy ? 'Preparing…' : 'Share receipt'}</button>
-                <button type="button" onClick={handleDownloadReceipt} disabled={receiptBusy} className="flex h-11 items-center justify-center gap-2 border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60"><Download size={15} />Download PNG</button>
-                <button type="button" onClick={handlePrintReceipt} disabled={receiptBusy} className="col-span-2 flex h-10 items-center justify-center gap-2 border border-gray-200 bg-white text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"><FileText size={14} />Print / Save as PDF</button>
-              </div>
+            <h2 className="mt-5 text-[25px] font-bold tracking-tight text-[#102c2a] sm:text-[28px]">
+              {selectedReceipt.type === 'income'
+                ? 'Money received.'
+                : 'Money spent.'}
+            </h2>
+
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-gray-500">
+              {selectedReceipt.type === 'income'
+                ? 'Your income has been successfully recorded in your account.'
+                : 'Your expense has been successfully recorded in your account.'}
+            </p>
+
+            <p
+              className={`mt-5 break-words text-[clamp(28px,7vw,43px)] font-extrabold leading-tight tracking-[-0.04em] ${
+                selectedReceipt.type === 'income'
+                  ? 'text-[#087a55]'
+                  : 'text-[#172b2a]'
+              }`}
+            >
+              {selectedReceipt.type === 'income' ? '+' : '-'}
+              {formatCurrency(
+                selectedReceipt.amount,
+                selectedReceipt.currency
+              )}
+            </p>
+
+            <div className="mt-5 flex justify-center">
+              <span
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[11px] font-bold ${
+                  selectedReceipt.type === 'income'
+                    ? 'bg-[#e1f8df] text-[#087449]'
+                    : 'bg-gray-100 text-gray-700'
+                }`}
+              >
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full ${
+                    selectedReceipt.type === 'income'
+                      ? 'bg-[#07865a] text-white'
+                      : 'bg-gray-500 text-white'
+                  }`}
+                >
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                {selectedReceipt.type === 'income'
+                  ? 'INCOME RECORDED'
+                  : 'EXPENSE RECORDED'}
+              </span>
             </div>
           </div>
+
+          {/* Transaction breakdown */}
+          <div className="mx-4 mb-4 rounded-[22px] border border-[#edf0eb] bg-white px-5 py-5 sm:mx-5 sm:px-6">
+
+            <div className="flex items-center justify-between gap-3 border-b border-gray-100 pb-4">
+              <h3 className="text-[17px] font-bold tracking-tight text-[#17213b]">
+                Transaction Breakdown
+              </h3>
+
+              <span className="rounded-full bg-[#f0f3f3] px-3 py-1.5 text-[10px] font-bold text-[#294044]">
+                {selectedReceipt.currency}
+              </span>
+            </div>
+
+            <div className="space-y-3.5 py-5">
+              {[
+                ['Description', selectedReceipt.description || '—'],
+                ['Category', selectedReceipt.category || '—'],
+                [
+                  'Account',
+                  getReceiptAccountLabel(selectedReceipt) || 'No account',
+                ],
+                [
+                  'Date',
+                  formatTransactionDate(selectedReceipt.date),
+                ],
+                [
+                  'Recorded on',
+                  formatEntryTimestamp(selectedReceipt.createdAt),
+                ],
+                [
+                  'Reference',
+                  selectedReceipt.reference || selectedReceipt.id || '—',
+                ],
+                [
+                  'Source',
+                  selectedReceipt.source === 'bank_sync'
+                    ? 'Legacy synced record'
+                    : selectedReceipt.source === 'statement_import'
+                      ? 'Statement import'
+                      : selectedReceipt.source === 'inventory_sale'
+                        ? 'Inventory sale'
+                        : 'Manual entry',
+                ],
+                ...(selectedReceipt.currency === 'XOF'
+                  ? [
+                      [
+                        'Agreed exchange rate',
+                        selectedReceipt.hasValidConversion &&
+                        selectedReceipt.exchangeRate !== null
+                          ? `₦${selectedReceipt.exchangeRate.toLocaleString('en-NG')} per XOF`
+                          : 'Not recorded',
+                      ],
+                      [
+                        'NGN equivalent',
+                        selectedReceipt.hasValidConversion &&
+                        selectedReceipt.amountBase !== null
+                          ? formatCurrency(selectedReceipt.amountBase, 'NGN')
+                          : 'Not available',
+                      ],
+                    ]
+                  : []),
+                ...(selectedReceipt.notes
+                  ? [['Notes', selectedReceipt.notes]]
+                  : []),
+              ].map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex items-start justify-between gap-4"
+                >
+                  <span className="shrink-0 text-xs text-[#747b80]">
+                    {label}
+                  </span>
+
+                  <span className="max-w-[62%] break-words text-right text-xs font-semibold leading-5 text-[#111a35]">
+                    {value}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-start justify-between gap-3 border-t border-gray-100 pt-4">
+              <span className="text-xs text-[#747b80]">
+                Record status
+              </span>
+
+              <span className="inline-flex items-center gap-2 text-right text-xs font-semibold text-[#087449]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#07865a] text-white">
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                Successfully recorded
+              </span>
+            </div>
+          </div>
+
+          {/* Receipt disclaimer */}
+          <div className="px-6 pb-5 pt-1">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-gray-400 text-gray-500">
+                <span className="text-sm font-semibold">i</span>
+              </div>
+
+              <p className="text-[11px] leading-[1.65] text-gray-500">
+                This receipt documents a transaction recorded in Monietar.
+                It is not independent confirmation of a bank transfer or
+                payment.
+              </p>
+            </div>
+          </div>
+
+          {/* Receipt bottom brand line */}
+          <div className="mx-5 border-t border-gray-200" />
+
+          <div className="px-6 py-5 text-center">
+            <p className="text-[11px] font-semibold tracking-wide text-[#07543f]">
+              monietar.com.ng
+            </p>
+          </div>
         </div>
-      )}
+
+        {/* Receipt actions */}
+        {receiptMessage && (
+          <p className="mt-3 text-center text-xs text-gray-500">
+            {receiptMessage}
+          </p>
+        )}
+
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleShareReceipt}
+            disabled={receiptBusy}
+            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#07543f] text-xs font-semibold text-white transition hover:bg-[#064331] disabled:opacity-60"
+          >
+            <Upload size={15} />
+            Share receipt
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadReceipt}
+            disabled={receiptBusy}
+            className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+          >
+            <Download size={15} />
+            Download PNG
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintReceipt}
+            disabled={receiptBusy}
+            className="col-span-2 flex h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white text-xs font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-60"
+          >
+            <FileText size={15} />
+            Print / Save as PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
+
 
       {/* ================================================================== */}
       {/* Add Transaction Modal */}
@@ -4348,7 +4593,7 @@ export default function TransactionsPage() {
 
                           if (
                             matchingAccount
-                          ) {
+                                                      ) {
                             setAccountId(
                               matchingAccount.id
                             );
