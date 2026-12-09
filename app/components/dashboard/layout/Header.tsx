@@ -1,17 +1,13 @@
 'use client';
 
 import {
-  Bell,
   ChevronDown,
   Menu,
   Settings,
   HelpCircle,
   LogOut,
   User,
-  ArrowRightLeft,
-  Activity,
-  Lock,
-  Loader2,
+  Plus,
 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -34,18 +30,9 @@ type Profile = {
 };
 
 const PLAN_CONFIG = {
-  RETAIL_STARTER: {
-    name: 'Retail Starter',
-    transactionLimit: 30,
-  },
-  GROWING_MERCHANT: {
-    name: 'Growing Merchant',
-    transactionLimit: 2500,
-  },
-  BORDERLESS_PRO: {
-    name: 'Borderless Pro',
-    transactionLimit: Infinity,
-  },
+  RETAIL_STARTER: { name: 'Retail Starter' },
+  GROWING_MERCHANT: { name: 'Growing Merchant' },
+  BORDERLESS_PRO: { name: 'Borderless Pro' },
 };
 
 const titles: Record<string, string> = {
@@ -62,8 +49,6 @@ const titles: Record<string, string> = {
   '/dashboard/settings': 'Settings',
   '/dashboard/help': 'Help',
 };
-
-const BUSINESS_TIME_ZONE = 'Africa/Lagos';
 
 function normalizePlan(value: unknown): Plan {
   if (typeof value !== 'string') {
@@ -92,44 +77,6 @@ function normalizePlan(value: unknown): Plan {
     default:
       return 'RETAIL_STARTER';
   }
-}
-
-function getLagosDateParts(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-NG', {
-    timeZone: BUSINESS_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
-
-  return {
-    year: Number(
-      parts.find((part) => part.type === 'year')?.value
-    ),
-    month: Number(
-      parts.find((part) => part.type === 'month')?.value
-    ),
-    day: Number(
-      parts.find((part) => part.type === 'day')?.value
-    ),
-  };
-}
-
-function getLagosMonthRange() {
-  const { year, month } = getLagosDateParts();
-
-  const start = `${year}-${String(month).padStart(2, '0')}-01`;
-
-  const lastDay = new Date(year, month, 0).getDate();
-
-  const end = `${year}-${String(month).padStart(2, '0')}-${String(
-    lastDay
-  ).padStart(2, '0')}`;
-
-  return {
-    start,
-    end,
-  };
 }
 
 function getDisplayName(
@@ -192,9 +139,6 @@ export default function Header() {
   const [currentPlan, setCurrentPlan] =
     useState<Plan>('RETAIL_STARTER');
 
-  const [monthlyTransactions, setMonthlyTransactions] =
-    useState(0);
-
   const [loadingHeaderData, setLoadingHeaderData] =
     useState(true);
 
@@ -210,105 +154,40 @@ export default function Header() {
     let mounted = true;
 
     const loadHeaderData = async () => {
-      setLoadingHeaderData(true);
-
       try {
         const supabase = createClient();
-
         const {
           data: { session },
           error: userError,
         } = await supabase.auth.getSession();
         const user = session?.user ?? null;
 
-        if (userError || !user) {
-          if (mounted) {
-            setLoadingHeaderData(false);
-          }
-
-          return;
-        }
-
+        if (userError || !user) return;
         if (!mounted) return;
 
         setEmail(user.email ?? null);
-
-        const metadataPlan = normalizePlan(
-          user.user_metadata?.subscription_plan ??
-            user.user_metadata?.plan
+        setCurrentPlan(
+          normalizePlan(
+            user.user_metadata?.subscription_plan ??
+              user.user_metadata?.plan
+          )
         );
 
-        setCurrentPlan(metadataPlan);
-
-        const [
-          profileResult,
-          transactionResult,
-        ] = await Promise.all([
-          supabase
-            .from('profiles')
-            .select(
-              'first_name, last_name, display_name, email, avatar_url'
-            )
-            .eq('id', user.id)
-            .maybeSingle(),
-
-          (() => {
-            const { start, end } =
-              getLagosMonthRange();
-
-            /*
-             * Only automatically logged bank transactions
-             * count toward the monthly transaction allowance.
-             *
-             * manual:
-             *   Does not count.
-             *
-             * statement_import:
-             *   Does not count.
-             *
-             * bank_sync:
-             *   Counts toward the plan allowance.
-             */
-            return supabase
-              .from('transactions')
-              .select('id', {
-                count: 'exact',
-                head: true,
-              })
-              .eq('user_id', user.id)
-              .eq('is_deleted', false)
-              .eq('status', 'completed')
-              .eq('source', 'bank_sync')
-              .gte('date', start)
-              .lte('date', end);
-          })(),
-        ]);
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(
+            'first_name, last_name, display_name, email, avatar_url'
+          )
+          .eq('id', user.id)
+          .maybeSingle();
 
         if (!mounted) return;
 
-        if (
-          !profileResult.error &&
-          profileResult.data
-        ) {
-          setProfile(profileResult.data);
-        }
-
-        if (!transactionResult.error) {
-          setMonthlyTransactions(
-            transactionResult.count ?? 0
-          );
-        } else {
-          setMonthlyTransactions(0);
+        if (!error && data) {
+          setProfile(data);
         }
       } catch (error) {
-        console.error(
-          'Failed to load header data:',
-          error
-        );
-
-        if (mounted) {
-          setMonthlyTransactions(0);
-        }
+        console.error('Failed to load header data:', error);
       } finally {
         if (mounted) {
           setLoadingHeaderData(false);
@@ -376,13 +255,6 @@ export default function Header() {
     }
   };
 
-  const hasTransactionLimit =
-    plan.transactionLimit !== Infinity;
-
-  const transactionLimitReached =
-    hasTransactionLimit &&
-    monthlyTransactions >=
-      plan.transactionLimit;
 
   return (
     <header
@@ -429,135 +301,26 @@ export default function Header() {
             </h1>
 
             <p className="hidden text-xs text-gray-400 sm:block">
-              Your business at a glance.
+              A clearer view of your business finances.
             </p>
           </div>
         </div>
 
         {/* Right */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          {/* Plan-aware Indicator */}
-          {currentPlan === 'BORDERLESS_PRO' ? (
-            <button
-              type="button"
-              onClick={() =>
-                router.push(
-                  '/dashboard/dual-currency'
-                )
-              }
-              className="
-                hidden h-10 items-center gap-2
-                border border-gray-200
-                bg-white
-                px-3
-                transition-colors
-                hover:bg-gray-50
-                md:flex
-              "
-              title="Open Dual Currency"
-            >
-              <ArrowRightLeft
-                size={16}
-                strokeWidth={1.7}
-                className="text-emerald-900"
-              />
-
-              <div className="text-left leading-none">
-                <p className="text-[9px] uppercase tracking-[0.12em] text-gray-400">
-                  FX Rate
-                </p>
-
-                <p className="mt-1 text-[11px] font-medium text-gray-900">
-                  —
-                </p>
-              </div>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() =>
-                router.push(
-                  '/dashboard/transactions'
-                )
-              }
-              className={`
-                hidden h-10 items-center gap-2
-                border border-gray-200
-                bg-white
-                px-3
-                transition-colors
-                hover:bg-gray-50
-                md:flex
-                ${
-                  transactionLimitReached
-                    ? 'border-amber-200'
-                    : ''
-                }
-              `}
-              title="View monthly automatic transaction activity"
-            >
-              <Activity
-                size={16}
-                strokeWidth={1.7}
-                className={
-                  transactionLimitReached
-                    ? 'text-amber-700'
-                    : 'text-emerald-900'
-                }
-              />
-
-              <div className="text-left leading-none">
-                <p className="text-[9px] uppercase tracking-[0.12em] text-gray-400">
-                  Monthly Activity
-                </p>
-
-                <p className="mt-1 text-[11px] font-medium text-gray-900">
-                  {loadingHeaderData ? (
-                    <Loader2
-                      size={12}
-                      className="animate-spin"
-                    />
-                  ) : (
-                    <>
-                      {monthlyTransactions}
-                      {hasTransactionLimit
-                        ? ` / ${plan.transactionLimit}`
-                        : ' transactions'}
-                    </>
-                  )}
-                </p>
-              </div>
-            </button>
-          )}
-
-          {/* Notifications */}
           <button
             type="button"
-            aria-label="Notifications"
+            onClick={() => router.push('/dashboard/transactions')}
             className="
-              relative flex h-10 w-10 shrink-0
-              items-center justify-center
-              border border-gray-200
-              bg-white
-              text-gray-600
-              transition-colors
-              hover:bg-gray-50
-              hover:text-gray-900
+              inline-flex h-10 items-center justify-center gap-2
+              bg-emerald-900 px-3 sm:px-4
+              text-xs font-medium text-white
+              transition-colors hover:bg-emerald-800
             "
+            title="Add a money record"
           >
-            <Bell
-              size={18}
-              strokeWidth={1.7}
-            />
-
-            <span
-              className="
-                absolute right-2 top-2
-                h-1.5 w-1.5
-                rounded-full
-                bg-red-500
-              "
-            />
+            <Plus size={15} strokeWidth={1.9} />
+            <span className="hidden sm:inline">Add record</span>
           </button>
 
           {/* Profile */}
@@ -749,56 +512,7 @@ export default function Header() {
                       </p>
                     </div>
 
-                    {currentPlan !==
-                      'BORDERLESS_PRO' && (
-                      <Lock
-                        size={13}
-                        strokeWidth={1.7}
-                        className="text-gray-400"
-                      />
-                    )}
                   </div>
-
-                  {/* Monthly Usage */}
-                  {currentPlan !==
-                    'BORDERLESS_PRO' && (
-                    <div className="mt-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-gray-400">
-                          Automatic transactions
-                        </span>
-
-                        <span className="text-[10px] font-medium text-gray-600">
-                          {loadingHeaderData
-                            ? '...'
-                            : `${monthlyTransactions} / ${plan.transactionLimit}`}
-                        </span>
-                      </div>
-
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden bg-gray-100">
-                        <div
-                          className={`h-full transition-all ${
-                            transactionLimitReached
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-900'
-                          }`}
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              (monthlyTransactions /
-                                plan.transactionLimit) *
-                                100
-                            )}%`,
-                          }}
-                        />
-                      </div>
-
-                      <p className="mt-2 text-[10px] leading-4 text-gray-400">
-                        Bank statement imports and manual
-                        entries do not use this allowance.
-                      </p>
-                    </div>
-                  )}
                 </div>
 
                 {/* Sign Out */}
