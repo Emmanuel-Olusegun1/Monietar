@@ -55,7 +55,7 @@ export async function POST(request: Request) {
     const resend = new Resend(resendApiKey);
 
     const { error } = await resend.emails.send({
-      from: 'Monietar <welcome@monietar.com.ng>',
+      from: 'Emmanuel from Monietar <emmanuel@monietar.com.ng>',
       to: email,
       subject: 'Welcome to Monietar',
       html: `

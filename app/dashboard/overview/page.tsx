@@ -8,6 +8,8 @@ import {
   CalendarDays,
   ChevronDown,
   CircleAlert,
+  CheckCircle2,
+  X,
   Package,
   Plus,
   Receipt,
@@ -53,37 +55,29 @@ const PLAN_CONFIG: Record<
   Plan,
   {
     name: string;
-    transactionLimit: number;
-    connectedBankLimit: number;
     cashVaultLimit: number;
     description: string;
   }
 > = {
   'retail-starter': {
     name: 'Retail Starter',
-    transactionLimit: 30,
-    connectedBankLimit: 1,
     cashVaultLimit: 1,
     description:
-      'The basic Monietar plan for business owners who want to stop relying on notebooks and keep a clear record of their money.',
+      'A practical workspace for recording business money, importing statements and understanding performance.',
   },
 
   'growing-merchant': {
     name: 'Growing Merchant',
-    transactionLimit: 2500,
-    connectedBankLimit: 3,
     cashVaultLimit: Infinity,
     description:
-      'For business owners who need to connect more bank accounts and keep track of more sales and spending.',
+      'For growing businesses that need a clearer view of sales, spending and cash movement.',
   },
 
   'borderless-pro': {
     name: 'Borderless Pro',
-    transactionLimit: Infinity,
-    connectedBankLimit: Infinity,
     cashVaultLimit: Infinity,
     description:
-      'For business owners who work across different places and use different currencies to run their businesses.',
+      'For businesses that operate across different places and track more than one currency.',
   },
 };
 
@@ -952,12 +946,10 @@ export default function OverviewPage() {
     useState<Transaction[]>([]);
   const [allTimeSales, setAllTimeSales] = useState<Sale[]>([]);
 
-  const [
-    automaticTransactionCount,
-    setAutomaticTransactionCount,
-  ] = useState(0);
-
   const [userName, setUserName] = useState('there');
+  const [onboardingUserId, setOnboardingUserId] = useState<string | null>(null);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [overviewReviewed, setOverviewReviewed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -1013,6 +1005,7 @@ export default function OverviewPage() {
         if (mounted) {
           setCurrentPlan(userPlan);
           setUserName(displayName);
+          setOnboardingUserId(user.id);
         }
 
         /*
@@ -1027,14 +1020,6 @@ export default function OverviewPage() {
           previousStart,
           previousEnd,
         } = getPeriodRange(selectedPeriod);
-
-        const currentMonthStart = startOfMonth(
-          getLagosCalendarDate()
-        );
-
-        const currentMonthEnd = endOfDay(
-          getLagosCalendarDate()
-        );
 
         /*
         |--------------------------------------------------------------------------
@@ -1197,31 +1182,6 @@ export default function OverviewPage() {
 
         /*
         |--------------------------------------------------------------------------
-        | Automatically Added Bank Records — Current Month
-        |--------------------------------------------------------------------------
-        */
-
-        let automaticQuery = supabase
-          .from('transactions')
-          .select(
-            `
-              id,
-              source
-            `,
-            {
-              count: 'exact',
-              head: true,
-            }
-          )
-          .eq('user_id', user.id)
-          .eq('status', 'completed')
-          .eq('is_deleted', false)
-          .eq('source', 'bank_sync')
-          .gte('date', dateToISO(currentMonthStart))
-          .lte('date', dateToISO(currentMonthEnd));
-
-        /*
-        |--------------------------------------------------------------------------
         | Business Data
         |--------------------------------------------------------------------------
         */
@@ -1335,7 +1295,6 @@ export default function OverviewPage() {
           previousResult,
           recentResult,
           recentSalesResult,
-          automaticResult,
           allTimeTransactionsResult,
         ] = await Promise.all([
           currentQuery,
@@ -1354,7 +1313,6 @@ export default function OverviewPage() {
               ascending: false,
             })
             .limit(4),
-          automaticQuery,
           supabase
             .from('transactions')
             .select(transactionSelect)
@@ -1367,7 +1325,6 @@ export default function OverviewPage() {
         if (previousResult.error) throw previousResult.error;
         if (recentResult.error) throw recentResult.error;
         if (recentSalesResult.error) throw recentSalesResult.error;
-        if (automaticResult.error) throw automaticResult.error;
         if (allTimeTransactionsResult.error) {
           throw allTimeTransactionsResult.error;
         }
@@ -1405,10 +1362,6 @@ export default function OverviewPage() {
         );
         setRecentSales((recentSalesResult.data ?? []) as RecentSale[]);
 
-        setAutomaticTransactionCount(
-          automaticResult.count ?? 0
-        );
-
         setCashVaults(cashVaultsResult?.data ?? []);
         setProducts(productsResult?.data ?? []);
         setSales(salesResult?.data ?? []);
@@ -1444,7 +1397,6 @@ export default function OverviewPage() {
         setPreviousSales([]);
         setAllTimeTransactions([]);
         setAllTimeSales([]);
-        setAutomaticTransactionCount(0);
       } finally {
         if (mounted) {
           setLoading(false);
@@ -1458,6 +1410,25 @@ export default function OverviewPage() {
       mounted = false;
     };
   }, [selectedPeriod, supabase]);
+
+  useEffect(() => {
+    if (!onboardingUserId) return;
+
+    try {
+      setOnboardingDismissed(
+        window.localStorage.getItem(
+          `monietar-overview-onboarding-dismissed:${onboardingUserId}`
+        ) === 'true'
+      );
+      setOverviewReviewed(
+        window.localStorage.getItem(
+          `monietar-overview-reviewed:${onboardingUserId}`
+        ) === 'true'
+      );
+    } catch (storageError) {
+      console.warn('Could not restore onboarding preferences:', storageError);
+    }
+  }, [onboardingUserId]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1540,6 +1511,8 @@ export default function OverviewPage() {
 
   const revenue = moneyIn;
   const profit = netProfit;
+  const totalExpenses = moneyOut + cogs;
+  const previousTotalExpenses = previousMoneyOut + previousCogs;
 
   const revenueChange = calculateChange(
     revenue,
@@ -1549,6 +1522,11 @@ export default function OverviewPage() {
   const profitChange = calculateChange(
     profit,
     previousNetProfit
+  );
+
+  const expensesChange = calculateChange(
+    totalExpenses,
+    previousTotalExpenses
   );
 
   const unconvertedXofCount = allTimeTransactions.filter(
@@ -1607,8 +1585,6 @@ export default function OverviewPage() {
     plan.cashVaultLimit === Infinity
       ? cashVaults.length
       : Math.min(cashVaults.length, plan.cashVaultLimit);
-
-  const automaticTransactions = automaticTransactionCount;
 
   /*
   |--------------------------------------------------------------------------
@@ -1795,6 +1771,81 @@ export default function OverviewPage() {
     }
   }
 
+  const hasAnyMoneyRecord =
+    allTimeTransactions.length > 0 || allTimeSales.length > 0;
+  const hasImportedStatement = allTimeTransactions.some(
+    (transaction) => transaction.source === 'statement_import'
+  );
+
+  const onboardingTasks = [
+    {
+      id: 'first-record',
+      title: 'Add your first money record',
+      description: 'Record income or an expense to start building your business history.',
+      href: '/dashboard/transactions',
+      action: 'Add a record',
+      complete: hasAnyMoneyRecord,
+    },
+    {
+      id: 'statement',
+      title: 'Import a bank statement',
+      description: 'Bring an existing statement into Monietar to build a fuller picture.',
+      href: '/dashboard/transactions',
+      action: 'Go to transactions',
+      complete: hasImportedStatement,
+    },
+    {
+      id: 'cash-vault',
+      title: 'Set up your Cash Vault',
+      description: 'Record cash you keep aside for your business.',
+      href: '/dashboard/cash-vault',
+      action: 'Set up Cash Vault',
+      complete: cashVaults.length > 0,
+    },
+    {
+      id: 'review',
+      title: 'Review your financial overview',
+      description: 'Get familiar with income, expenses, net profit and cash position.',
+      action: 'Mark as reviewed',
+      complete: overviewReviewed,
+    },
+  ];
+
+  const completedOnboardingTasks = onboardingTasks.filter(
+    (task) => task.complete
+  ).length;
+  const showOnboarding =
+    !loading &&
+    !error &&
+    !onboardingDismissed &&
+    completedOnboardingTasks < onboardingTasks.length;
+
+  function dismissOnboarding() {
+    setOnboardingDismissed(true);
+    if (!onboardingUserId) return;
+    try {
+      window.localStorage.setItem(
+        `monietar-overview-onboarding-dismissed:${onboardingUserId}`,
+        'true'
+      );
+    } catch (storageError) {
+      console.warn('Could not save onboarding preference:', storageError);
+    }
+  }
+
+  function markOverviewReviewed() {
+    setOverviewReviewed(true);
+    if (!onboardingUserId) return;
+    try {
+      window.localStorage.setItem(
+        `monietar-overview-reviewed:${onboardingUserId}`,
+        'true'
+      );
+    } catch (storageError) {
+      console.warn('Could not save onboarding progress:', storageError);
+    }
+  }
+
   /*
   |--------------------------------------------------------------------------
   | Render
@@ -1927,30 +1978,130 @@ export default function OverviewPage() {
           </section>
         )}
 
+        {showOnboarding && (
+          <section className="mb-6 border border-gray-200 bg-white">
+            <div className="flex flex-col gap-4 border-b border-gray-100 px-5 py-5 sm:flex-row sm:items-start sm:justify-between sm:px-6">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-800">
+                  Getting started
+                </p>
+                <h3 className="mt-1 text-lg font-semibold text-gray-900">
+                  Set up your Monietar workspace
+                </h3>
+                <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-500">
+                  Complete these steps to build a useful financial picture of your business. Progress updates from your records.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={dismissOnboarding}
+                className="inline-flex shrink-0 items-center gap-1.5 self-start text-xs text-gray-400 transition-colors hover:text-gray-700"
+                aria-label="Dismiss getting started checklist"
+              >
+                Dismiss <X size={14} />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 sm:px-6">
+              <div className="mb-4 flex items-center justify-between">
+                <p className="text-xs font-medium text-gray-700">Your setup progress</p>
+                <p className="text-xs font-semibold text-emerald-900">
+                  {completedOnboardingTasks} of {onboardingTasks.length} complete
+                </p>
+              </div>
+              <div className="mb-5 h-1.5 overflow-hidden bg-gray-100">
+                <div
+                  className="h-full bg-emerald-800 transition-all"
+                  style={{ width: `${(completedOnboardingTasks / onboardingTasks.length) * 100}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {onboardingTasks.map((task, index) => (
+                  <div
+                    key={task.id}
+                    className={`flex items-start gap-3 border p-4 ${
+                      task.complete ? 'border-emerald-100 bg-emerald-50/50' : 'border-gray-100'
+                    }`}
+                  >
+                    <div className="mt-0.5 shrink-0 text-emerald-800">
+                      {task.complete ? (
+                        <CheckCircle2 size={17} strokeWidth={1.8} />
+                      ) : (
+                        <span className="flex h-[17px] w-[17px] items-center justify-center border border-gray-300 text-[9px] text-gray-500">
+                          {index + 1}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-xs font-semibold ${task.complete ? 'text-emerald-900' : 'text-gray-900'}`}>
+                        {task.title}
+                      </p>
+                      <p className="mt-1 text-[11px] leading-5 text-gray-500">
+                        {task.description}
+                      </p>
+                      {!task.complete && (
+                        task.href ? (
+                          <Link
+                            href={task.href}
+                            className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-900 hover:underline"
+                          >
+                            {task.action} <ArrowRight size={11} />
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={markOverviewReviewed}
+                            className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-900 hover:underline"
+                          >
+                            {task.action} <ArrowRight size={11} />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Money Summary */}
 
-        <section className="grid grid-cols-1 gap-px overflow-hidden border border-gray-200 bg-gray-200 sm:grid-cols-2 xl:grid-cols-3">
+        <section className="grid grid-cols-1 gap-px overflow-hidden border border-gray-200 bg-gray-200 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
-            label="Money Received"
+            label="Total Income"
             value={
               loading
                 ? '—'
                 : formatCurrency(revenue, displayCurrency)
             }
             change={revenueChange}
-            description="Money you received during this period"
+            description="Recorded business income during this period"
             icon={ArrowDownRight}
           />
 
           <MetricCard
-            label="Money You Have"
+            label="Total Expenses"
+            value={
+              loading
+                ? '—'
+                : formatCurrency(totalExpenses, displayCurrency)
+            }
+            change={expensesChange}
+            description="Operating expenses and recorded product costs"
+            icon={ArrowUpRight}
+          />
+
+          <MetricCard
+            label="Net Profit"
             value={
               loading
                 ? '—'
                 : formatCurrency(netProfit, displayCurrency)
             }
             change={profitChange}
-            description="Sales minus product costs and other bills this period"
+            description="Income after product costs and other expenses"
             icon={Wallet}
           />
 
@@ -2556,6 +2707,16 @@ export default function OverviewPage() {
                             <span className="text-[10px] text-gray-400">
                               {transaction.currency || 'NGN'}
                             </span>
+                            <span className="h-0.5 w-0.5 rounded-full bg-gray-300" />
+                            <span className="text-[10px] text-gray-400">
+                              {transaction.source === 'statement_import'
+                                ? 'Statement import'
+                                : transaction.source === 'manual'
+                                  ? 'Manual'
+                                  : transaction.source === 'sales'
+                                    ? 'Sales'
+                                    : 'Recorded'}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -2683,50 +2844,6 @@ export default function OverviewPage() {
           </section>
         </div>
 
-        {/* Retail Starter Plan */}
-
-        {currentPlan === 'retail-starter' && (
-          <section className="mt-6 border border-gray-200 bg-white">
-            <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-start gap-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-emerald-50 text-emerald-900">
-                  <Zap size={17} strokeWidth={1.7} />
-                </div>
-
-                <div>
-                  <p className="text-sm font-semibold text-gray-900">
-                    Retail Starter
-                  </p>
-
-                  <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-400">
-                    Your free Monietar plan lets you connect one bank account,
-                    add up to 30 bank transactions automatically each month,
-                    add records yourself without a limit, upload bank
-                    statements, keep one Cash Vault and keep track of your
-                    products and sales.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-5">
-                <div className="text-right">
-                  <p className="text-lg font-semibold text-gray-900">
-                    {loading ? '—' : automaticTransactions}
-
-                    <span className="text-sm font-normal text-gray-400">
-                      {' '}
-                      / 30
-                    </span>
-                  </p>
-
-                  <p className="text-[10px] text-gray-400">
-                    Bank records added automatically this month
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
       </div>
     </main>
   );
