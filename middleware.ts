@@ -1,3 +1,4 @@
+
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 
@@ -11,34 +12,36 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
+        getAll() {
+          return request.cookies.getAll();
         },
 
-        set(name: string, value: string, options) {
-          response.cookies.set({
-            name,
-            value,
-            ...options,
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => {
+            request.cookies.set(name, value);
           });
-        },
 
-        remove(name: string, options) {
-          response.cookies.set({
-            name,
-            value: '',
-            ...options,
+          response = NextResponse.next({
+            request,
+          });
+
+          cookiesToSet.forEach(({ name, value, options }) => {
+            response.cookies.set(name, value, options);
           });
         },
       },
     }
   );
 
-  // Read the session from the request cookie without making another auth API
-  // request during navigation.
+  // Validate the user and refresh the session when necessary.
   const {
-    data: { session },
-  } = await supabase.auth.getSession();
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error) {
+    console.error('Middleware auth error:', error.message);
+  }
 
   const pathname = request.nextUrl.pathname;
 
@@ -53,11 +56,16 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/dashboard/settings') ||
     pathname.startsWith('/dashboard/help');
 
-  // Protect dashboard routes
-  if (isDashboardRoute && !session) {
-    return NextResponse.redirect(
+  if (isDashboardRoute && !user) {
+    const redirectResponse = NextResponse.redirect(
       new URL('/auth/signin', request.url)
     );
+
+    response.cookies.getAll().forEach(({ name, value }) => {
+      redirectResponse.cookies.set(name, value);
+    });
+
+    return redirectResponse;
   }
 
   return response;
