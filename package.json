@@ -47,7 +47,7 @@
     "react-multi-carousel": "^2.8.6",
     "react-slick": "^0.31.0",
     "react-to-print": "^3.2.0",
-    "recharts": "^3.2.1",
+    "recharts": "^3.11.3",
     "remark-gfm": "^4.0.1",
     "resend": "^6.12.4",
     "serwist": "^9.2.3",

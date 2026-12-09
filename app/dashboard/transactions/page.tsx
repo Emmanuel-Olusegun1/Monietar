@@ -1,4 +1,3 @@
-
 'use client';
 
 import {
@@ -10,7 +9,6 @@ import {
   Download,
   Search,
   SlidersHorizontal,
-  Wallet,
   Receipt,
   TrendingUp,
   TrendingDown,
@@ -23,7 +21,13 @@ import {
   FileText,
   Upload,
 } from 'lucide-react';
-
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import type { LucideIcon } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -33,15 +37,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-
-import type { LucideIcon } from 'lucide-react';
 
 import { createClient } from '@/lib/supabase/client';
 
@@ -108,9 +103,9 @@ type Transaction = {
   accountId: string | null;
   accountLabel: string;
   reference: string;
+  notes: string;
   currency: Currency;
   source: TransactionSource;
-  notes: string;
 };
 
 type AccountOption = {
@@ -143,11 +138,26 @@ const periods: {
   key: PeriodKey;
   label: string;
 }[] = [
-  { key: 'today', label: 'Today' },
-  { key: 'this-week', label: 'This week' },
-  { key: 'this-month', label: 'This month' },
-  { key: 'last-month', label: 'Last month' },
-  { key: 'this-year', label: 'This year' },
+  {
+    key: 'today',
+    label: 'Today',
+  },
+  {
+    key: 'this-week',
+    label: 'This week',
+  },
+  {
+    key: 'this-month',
+    label: 'This month',
+  },
+  {
+    key: 'last-month',
+    label: 'Last month',
+  },
+  {
+    key: 'this-year',
+    label: 'This year',
+  },
 ];
 
 const DEFAULT_CATEGORIES = [
@@ -194,7 +204,11 @@ function getLagosDateParts(date = new Date()) {
     parts.find((part) => part.type === 'day')?.value
   );
 
-  return { year, month, day };
+  return {
+    year,
+    month,
+    day,
+  };
 }
 
 function getLagosHour(date = new Date()) {
@@ -202,7 +216,7 @@ function getLagosHour(date = new Date()) {
     new Intl.DateTimeFormat('en-US', {
       timeZone: BUSINESS_TIME_ZONE,
       hour: 'numeric',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(date)
   );
 }
@@ -210,15 +224,24 @@ function getLagosHour(date = new Date()) {
 function getLagosDateString(date = new Date()) {
   const { year, month, day } = getLagosDateParts(date);
 
-  return `${year}-${String(month).padStart(2, '0')}-${String(
-    day
-  ).padStart(2, '0')}`;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(
+    2,
+    '0'
+  )}`;
 }
 
 function parseDateOnly(value: string) {
-  const [year, month, day] = value.split('-').map(Number);
+  const [year, month, day] = value
+    .split('-')
+    .map(Number);
 
-  return new Date(Date.UTC(year, month - 1, day));
+  return new Date(
+    Date.UTC(
+      year,
+      month - 1,
+      day
+    )
+  );
 }
 
 function formatDateOnly(date: Date) {
@@ -227,7 +250,11 @@ function formatDateOnly(date: Date) {
 
 function addDays(date: Date, days: number) {
   const next = new Date(date);
-  next.setUTCDate(next.getUTCDate() + days);
+
+  next.setUTCDate(
+    next.getUTCDate() + days
+  );
+
   return next;
 }
 
@@ -236,7 +263,10 @@ function getTodayInputValue() {
 }
 
 function getPeriodRange(period: PeriodKey) {
-  const today = parseDateOnly(getLagosDateString());
+  const today = parseDateOnly(
+    getLagosDateString()
+  );
+
   const dayOfWeek = today.getUTCDay();
 
   switch (period) {
@@ -248,9 +278,14 @@ function getPeriodRange(period: PeriodKey) {
 
     case 'this-week': {
       const mondayOffset =
-        dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        dayOfWeek === 0
+          ? -6
+          : 1 - dayOfWeek;
 
-      const start = addDays(today, mondayOffset);
+      const start = addDays(
+        today,
+        mondayOffset
+      );
 
       return {
         start: formatDateOnly(start),
@@ -298,7 +333,11 @@ function getPeriodRange(period: PeriodKey) {
 
     case 'this-year': {
       const start = new Date(
-        Date.UTC(today.getUTCFullYear(), 0, 1)
+        Date.UTC(
+          today.getUTCFullYear(),
+          0,
+          1
+        )
       );
 
       return {
@@ -315,25 +354,27 @@ function getPeriodRange(period: PeriodKey) {
   }
 }
 
-function formatTransactionDate(value: string) {
+function formatTransactionDate(
+  value: string
+) {
   const date = parseDateOnly(value);
 
-  return new Intl.DateTimeFormat('en-NG', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
+  return new Intl.DateTimeFormat(
+    'en-NG',
+    {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }
+  ).format(date);
 }
 
 function formatEntryTimestamp(value: string | null) {
   if (!value) return 'Entry time unavailable';
 
   const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return 'Entry time unavailable';
-  }
+  if (Number.isNaN(date.getTime())) return 'Entry time unavailable';
 
   return new Intl.DateTimeFormat('en-NG', {
     timeZone: BUSINESS_TIME_ZONE,
@@ -346,14 +387,19 @@ function formatEntryTimestamp(value: string | null) {
   }).format(date);
 }
 
-function formatShortDate(value: string) {
+function formatShortDate(
+  value: string
+) {
   const date = parseDateOnly(value);
 
-  return new Intl.DateTimeFormat('en-NG', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  }).format(date);
+  return new Intl.DateTimeFormat(
+    'en-NG',
+    {
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC',
+    }
+  ).format(date);
 }
 
 /*
@@ -362,7 +408,9 @@ function formatShortDate(value: string) {
 |--------------------------------------------------------------------------
 */
 
-function normalizePlan(value: unknown): Plan {
+function normalizePlan(
+  value: unknown
+): Plan {
   if (
     value === 'growing-merchant' ||
     value === 'borderless-pro' ||
@@ -374,7 +422,9 @@ function normalizePlan(value: unknown): Plan {
   return 'retail-starter';
 }
 
-function getPlanName(plan: Plan) {
+function getPlanName(
+  plan: Plan
+) {
   switch (plan) {
     case 'growing-merchant':
       return 'Growing Merchant';
@@ -392,56 +442,88 @@ function formatCurrency(
   currency: Currency = 'NGN'
 ) {
   if (currency === 'XOF') {
-    return `CFA ${amount.toLocaleString('fr-FR', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    })}`;
+    return `CFA ${amount.toLocaleString(
+      'fr-FR',
+      {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+      }
+    )}`;
   }
 
-  return `₦${amount.toLocaleString('en-NG', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `₦${amount.toLocaleString(
+    'en-NG',
+    {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }
+  )}`;
 }
 
-function toNumber(value: unknown) {
+function toNumber(
+  value: unknown
+) {
   const number = Number(value);
 
-  return Number.isFinite(number) ? number : 0;
+  return Number.isFinite(number)
+    ? number
+    : 0;
 }
 
-function normalizeCurrency(value: unknown): Currency | null {
-  const currency = String(value ?? '').toUpperCase();
+function normalizeCurrency(
+  value: unknown
+): Currency | null {
+  const currency = String(
+    value ?? ''
+  ).toUpperCase();
 
-  if (currency === 'NGN' || currency === 'XOF') {
+  if (
+    currency === 'NGN' ||
+    currency === 'XOF'
+  ) {
     return currency;
   }
 
   return null;
 }
 
-function getTransactionAmount(transaction: TransactionRow) {
-  return toNumber(transaction.amount);
+function getTransactionAmount(
+  transaction: TransactionRow
+) {
+  return toNumber(
+    transaction.amount
+  );
 }
 
-function getAccountLabel(accountId: string | null) {
+function getAccountLabel(
+  accountId: string | null
+) {
   if (!accountId) {
     return 'No account';
   }
 
-  return `Account ${accountId.slice(0, 8)}`;
+  return `Account ${accountId.slice(
+    0,
+    8
+  )}`;
 }
 
-function getTransactionReference(transaction: TransactionRow) {
+function getTransactionReference(
+  transaction: TransactionRow
+) {
   return (
     transaction.reference ||
     transaction.id.slice(0, 8)
   );
 }
+
 function normalizeTransaction(
   transaction: TransactionRow
 ): Transaction | null {
-  const currency = normalizeCurrency(transaction.currency);
+  const currency =
+    normalizeCurrency(
+      transaction.currency
+    );
 
   if (!currency) {
     return null;
@@ -453,15 +535,11 @@ function normalizeTransaction(
       : transaction.exchange_rate == null
         ? null
         : toNumber(transaction.exchange_rate);
-
   const hasValidConversion =
     currency === 'NGN' ||
     (exchangeRate !== null &&
       exchangeRate > 0 &&
-      !(
-        transaction.source === 'statement_import' &&
-        exchangeRate === 1
-      ) &&
+      !(transaction.source === 'statement_import' && exchangeRate === 1) &&
       !(
         transaction.source === 'manual' &&
         transaction.category === 'Sales' &&
@@ -475,8 +553,13 @@ function normalizeTransaction(
       transaction.description?.trim() ||
       transaction.category ||
       'Transaction',
-    category: transaction.category || 'Other',
-    amount: getTransactionAmount(transaction),
+    category:
+      transaction.category ||
+      'Other',
+    amount:
+      getTransactionAmount(
+        transaction
+      ),
     amountBase: hasValidConversion
       ? transaction.amount_base == null
         ? currency === 'NGN'
@@ -491,19 +574,27 @@ function normalizeTransaction(
         ? 'expense'
         : 'income',
     date: transaction.date,
-    createdAt: transaction.created_at,
-    accountId: transaction.account_id,
-    accountLabel: getAccountLabel(transaction.account_id),
-    reference: getTransactionReference(transaction),
-    currency,
-    source: transaction.source || 'manual',
+    createdAt:
+      transaction.created_at,
+    accountId:
+      transaction.account_id,
+    accountLabel:
+      getAccountLabel(
+        transaction.account_id
+      ),
+    reference:
+      getTransactionReference(
+        transaction
+      ),
     notes: transaction.notes?.trim() || '',
+    currency,
+    source:
+      transaction.source ||
+      'manual',
   };
 }
 
-function formatTransactionExchangeRate(
-  transaction: Transaction
-) {
+function formatTransactionExchangeRate(transaction: Transaction) {
   if (transaction.currency === 'NGN') {
     return 'Rate: 1 NGN / NGN';
   }
@@ -515,12 +606,12 @@ function formatTransactionExchangeRate(
     return 'Conversion not recorded';
   }
 
-  return `Rate: ₦${transaction.exchangeRate.toLocaleString(
-    'en-NG'
-  )} / XOF`;
+  return `Rate: ₦${transaction.exchangeRate.toLocaleString('en-NG')} / XOF`;
 }
 
-function getDateValue(transaction: Transaction) {
+function getDateValue(
+  transaction: Transaction
+) {
   return transaction.date;
 }
 
@@ -528,64 +619,88 @@ function getPeriodChartPoints(
   period: PeriodKey,
   transactions: Transaction[]
 ): ChartPoint[] {
-  const range = getPeriodRange(period);
-  const start = parseDateOnly(range.start);
-  const end = parseDateOnly(range.end);
+  const range =
+    getPeriodRange(period);
+
+  const start =
+    parseDateOnly(range.start);
+
+  const end =
+    parseDateOnly(range.end);
 
   const points: ChartPoint[] = [];
 
   if (period === 'today') {
-    for (let hour = 0; hour < 24; hour += 4) {
+    for (
+      let hour = 0;
+      hour <= Math.floor(getLagosHour() / 4) * 4;
+      hour += 4
+    ) {
       const key = `${hour}`;
 
       points.push({
         key,
-        label: `${
-          hour === 0
-            ? '12'
-            : hour > 12
-              ? hour - 12
-              : hour
-        }${hour < 12 ? 'am' : 'pm'}`,
+        label: `${hour === 0 ? '12' : hour > 12 ? hour - 12 : hour}${hour < 12 ? 'am' : 'pm'}`,
         moneyIn: 0,
         moneyOut: 0,
       });
     }
 
-    transactions.forEach((transaction) => {
-      const createdDate = transaction.createdAt
-        ? new Date(transaction.createdAt)
-        : parseDateOnly(transaction.date);
+    transactions.forEach(
+      (transaction) => {
+        const createdDate =
+          transaction.createdAt
+            ? new Date(
+                transaction.createdAt
+              )
+            : parseDateOnly(
+                transaction.date
+              );
 
-      const hour = getLagosHour(createdDate);
+        const hour =
+          getLagosHour(
+            createdDate
+          );
 
-      const bucket = Math.min(
-        20,
-        Math.floor(hour / 4) * 4
-      );
+        const bucket =
+          Math.min(
+            20,
+            Math.floor(hour / 4) * 4
+          );
 
-      const point = points.find(
-        (item) => item.key === String(bucket)
-      );
+        const point =
+          points.find(
+            (item) =>
+              item.key ===
+              String(bucket)
+          );
 
-      if (!point) return;
+        if (!point) {
+          return;
+        }
 
-      if (transaction.type === 'income') {
-        point.moneyIn += transaction.amount;
-      } else {
-        point.moneyOut += transaction.amount;
+        if (
+          transaction.type ===
+          'income'
+        ) {
+          point.moneyIn +=
+            transaction.amount;
+        } else {
+          point.moneyOut +=
+            transaction.amount;
+        }
       }
-    });
+    );
 
     return points;
   }
 
-  if (period === 'this-year') {
-    const currentMonth = getLagosDateParts().month;
-
+  if (
+    period === 'this-year'
+  ) {
     for (
       let month = 0;
-      month < currentMonth;
+      month <= getLagosDateParts().month - 1;
       month += 1
     ) {
       const date = new Date(
@@ -598,71 +713,113 @@ function getPeriodChartPoints(
 
       points.push({
         key: `${date.getUTCFullYear()}-${month}`,
-        label: new Intl.DateTimeFormat('en-NG', {
-          month: 'short',
-          timeZone: 'UTC',
-        }).format(date),
+        label:
+          new Intl.DateTimeFormat(
+            'en-NG',
+            {
+              month: 'short',
+              timeZone: 'UTC',
+            }
+          ).format(date),
         moneyIn: 0,
         moneyOut: 0,
       });
     }
 
-    transactions.forEach((transaction) => {
-      const date = parseDateOnly(transaction.date);
+    transactions.forEach(
+      (transaction) => {
+        const date =
+          parseDateOnly(
+            transaction.date
+          );
 
-      const key = `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+        const key = `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
 
-      const point = points.find(
-        (item) => item.key === key
-      );
+        const point =
+          points.find(
+            (item) =>
+              item.key === key
+          );
 
-      if (!point) return;
+        if (!point) {
+          return;
+        }
 
-      if (transaction.type === 'income') {
-        point.moneyIn += transaction.amount;
-      } else {
-        point.moneyOut += transaction.amount;
+        if (
+          transaction.type ===
+          'income'
+        ) {
+          point.moneyIn +=
+            transaction.amount;
+        } else {
+          point.moneyOut +=
+            transaction.amount;
+        }
       }
-    });
+    );
 
     return points;
   }
 
   const totalDays =
     Math.floor(
-      (end.getTime() - start.getTime()) / 86400000
+      (end.getTime() -
+        start.getTime()) /
+        86400000
     ) + 1;
 
-  for (let index = 0; index < totalDays; index += 1) {
-    const date = addDays(start, index);
-    const value = formatDateOnly(date);
+  for (
+    let index = 0;
+    index < totalDays;
+    index += 1
+  ) {
+    const date =
+      addDays(start, index);
+
+    const value =
+      formatDateOnly(date);
 
     points.push({
       key: value,
-      label: formatShortDate(value),
+      label:
+        formatShortDate(value),
       moneyIn: 0,
       moneyOut: 0,
     });
   }
 
-  transactions.forEach((transaction) => {
-    const point = points.find(
-      (item) => item.key === transaction.date
-    );
+  transactions.forEach(
+    (transaction) => {
+      const point =
+        points.find(
+          (item) =>
+            item.key ===
+            transaction.date
+        );
 
-    if (!point) return;
+      if (!point) {
+        return;
+      }
 
-    if (transaction.type === 'income') {
-      point.moneyIn += transaction.amount;
-    } else {
-      point.moneyOut += transaction.amount;
+      if (
+        transaction.type ===
+        'income'
+      ) {
+        point.moneyIn +=
+          transaction.amount;
+      } else {
+        point.moneyOut +=
+          transaction.amount;
+      }
     }
-  });
+  );
 
   return points;
 }
 
-function downloadCsv(transactions: Transaction[]) {
+function downloadCsv(
+  transactions: Transaction[]
+) {
   const headers = [
     'Transaction ID',
     'Description',
@@ -678,58 +835,69 @@ function downloadCsv(transactions: Transaction[]) {
     'Account',
     'Reference',
     'Source',
-    'Notes',
   ];
 
-  const rows = transactions.map((transaction) => [
-    transaction.id,
-    transaction.description,
-    transaction.category,
-    transaction.type,
-    transaction.amount,
-    transaction.currency,
-    transaction.exchangeRate ?? '',
-    transaction.hasValidConversion &&
-    transaction.amountBase !== null
-      ? transaction.amountBase
-      : '',
-    transaction.hasValidConversion
-      ? 'Converted'
-      : 'Conversion not recorded',
-    transaction.date,
-    transaction.createdAt
-      ? formatEntryTimestamp(transaction.createdAt)
-      : '',
-    transaction.accountLabel,
-    transaction.reference,
-    transaction.source,
-    transaction.notes,
-  ]);
+  const rows =
+    transactions.map(
+      (transaction) => [
+        transaction.id,
+        transaction.description,
+        transaction.category,
+        transaction.type,
+        transaction.amount,
+        transaction.currency,
+        transaction.exchangeRate ?? '',
+        transaction.hasValidConversion && transaction.amountBase !== null ? transaction.amountBase : '',
+        transaction.hasValidConversion ? 'Converted' : 'Conversion not recorded',
+        transaction.date,
+        transaction.createdAt ? formatEntryTimestamp(transaction.createdAt) : '',
+        transaction.accountLabel,
+        transaction.reference,
+        transaction.source,
+      ]
+    );
 
-  const csv = [headers, ...rows]
+  const csv = [
+    headers,
+    ...rows,
+  ]
     .map((row) =>
       row
-        .map(
-          (value) =>
-            `"${String(value ?? '').replace(/"/g, '""')}"`
+        .map((value) =>
+          `"${String(
+            value ?? ''
+          ).replace(
+            /"/g,
+            '""'
+          )}"`
         )
         .join(',')
     )
     .join('\n');
 
-  const blob = new Blob([csv], {
-    type: 'text/csv;charset=utf-8;',
-  });
+  const blob =
+    new Blob([csv], {
+      type: 'text/csv;charset=utf-8;',
+    });
 
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
+  const url =
+    URL.createObjectURL(blob);
+
+  const anchor =
+    document.createElement('a');
 
   anchor.href = url;
   anchor.download = `monietar-transactions-${getLagosDateString()}.csv`;
 
-  document.body.appendChild(anchor);
+  document.body.appendChild(
+    anchor
+  );
+
   anchor.click();
-  document.body.removeChild(anchor);
+
+  document.body.removeChild(
+    anchor
+  );
 
   URL.revokeObjectURL(url);
 }
@@ -752,40 +920,85 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [accounts, setAccounts] = useState<AccountOption[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [
+    transactions,
+    setTransactions,
+  ] = useState<Transaction[]>(
+    []
+  );
 
-  const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] =
-    useState('All categories');
-  const [selectedAccount, setSelectedAccount] =
-    useState('All accounts');
+  const [
+    accounts,
+    setAccounts,
+  ] = useState<AccountOption[]>(
+    []
+  );
 
-  const [selectedPeriod, setSelectedPeriod] =
-    useState<PeriodKey>('this-month');
+  const [
+    loading,
+    setLoading,
+  ] = useState(true);
 
-  const [selectedCurrency, setSelectedCurrency] =
-    useState<Currency>('NGN');
+  const [
+    error,
+    setError,
+  ] = useState<string | null>(
+    null
+  );
 
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [periodOpen, setPeriodOpen] = useState(false);
+  const [
+    search,
+    setSearch,
+  ] = useState('');
 
-  const [selectedTransactions, setSelectedTransactions] =
-    useState<string[]>([]);
+  const [
+    selectedCategory,
+    setSelectedCategory,
+  ] = useState(
+    'All categories'
+  );
 
-  /*
-  |--------------------------------------------------------------------------
-  | Receipt
-  |--------------------------------------------------------------------------
-  */
+  const [
+    selectedAccount,
+    setSelectedAccount,
+  ] = useState(
+    'All accounts'
+  );
 
-  const [selectedReceipt, setSelectedReceipt] =
-    useState<Transaction | null>(null);
+  const [
+    selectedPeriod,
+    setSelectedPeriod,
+  ] = useState<PeriodKey>(
+    'this-month'
+  );
 
-  const [receiptNotice, setReceiptNotice] =
-    useState<string | null>(null);
+  const [
+    selectedCurrency,
+    setSelectedCurrency,
+  ] = useState<Currency>(
+    'NGN'
+  );
+
+  const [
+    filterOpen,
+    setFilterOpen,
+  ] = useState(false);
+
+  const [
+    periodOpen,
+    setPeriodOpen,
+  ] = useState(false);
+
+  const [
+    selectedTransactions,
+    setSelectedTransactions,
+  ] = useState<string[]>(
+    []
+  );
+
+  const [selectedReceipt, setSelectedReceipt] = useState<Transaction | null>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptMessage, setReceiptMessage] = useState('');
 
   /*
   |--------------------------------------------------------------------------
@@ -793,8 +1006,18 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const [plan, setPlan] = useState<Plan>('retail-starter');
-  const [canExport, setCanExport] = useState(false);
+  const [
+    plan,
+    setPlan,
+  ] = useState<Plan>(
+    'retail-starter'
+  );
+
+  const [
+    canExport,
+    setCanExport,
+  ] = useState(false);
+
 
   /*
   |--------------------------------------------------------------------------
@@ -802,27 +1025,75 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const [addTransactionOpen, setAddTransactionOpen] =
-    useState(false);
+  const [
+    addTransactionOpen,
+    setAddTransactionOpen,
+  ] = useState(false);
 
-  const [savingTransaction, setSavingTransaction] =
-    useState(false);
+  const [
+    savingTransaction,
+    setSavingTransaction,
+  ] = useState(false);
 
-  const [transactionError, setTransactionError] =
-    useState<string | null>(null);
+  const [
+    transactionError,
+    setTransactionError,
+  ] = useState<string | null>(
+    null
+  );
 
-  const [transactionType, setTransactionType] =
-    useState<TransactionType>('income');
+  const [
+    transactionType,
+    setTransactionType,
+  ] = useState<TransactionType>(
+    'income'
+  );
 
-  const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState('');
-  const [description, setDescription] = useState('');
-  const [date, setDate] = useState(getTodayInputValue());
-  const [currency, setCurrency] = useState<Currency>('NGN');
+  const [
+    amount,
+    setAmount,
+  ] = useState('');
+
+  const [
+    category,
+    setCategory,
+  ] = useState('');
+
+  const [
+    description,
+    setDescription,
+  ] = useState('');
+
+  const [
+    date,
+    setDate,
+  ] = useState(
+    getTodayInputValue()
+  );
+
+  const [
+    currency,
+    setCurrency,
+  ] = useState<Currency>(
+    'NGN'
+  );
+
   const [exchangeRate, setExchangeRate] = useState('');
-  const [accountId, setAccountId] = useState('');
-  const [reference, setReference] = useState('');
-  const [notes, setNotes] = useState('');
+
+  const [
+    accountId,
+    setAccountId,
+  ] = useState('');
+
+  const [
+    reference,
+    setReference,
+  ] = useState('');
+
+  const [
+    notes,
+    setNotes,
+  ] = useState('');
 
   /*
   |--------------------------------------------------------------------------
@@ -830,31 +1101,54 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const [statementModalOpen, setStatementModalOpen] =
-    useState(false);
+  const [
+    statementModalOpen,
+    setStatementModalOpen,
+  ] = useState(false);
 
-  const [statementFile, setStatementFile] =
-    useState<File | null>(null);
+  const [
+    statementFile,
+    setStatementFile,
+  ] = useState<File | null>(
+    null
+  );
 
-  const [statementCurrency, setStatementCurrency] =
-    useState<Currency>('NGN');
+  const [
+    statementCurrency,
+    setStatementCurrency,
+  ] = useState<Currency>(
+    'NGN'
+  );
 
-  const [statementAccountId, setStatementAccountId] =
-    useState('');
+  const [
+    statementAccountId,
+    setStatementAccountId,
+  ] = useState('');
 
-  const [statementError, setStatementError] =
-    useState<string | null>(null);
+  const [
+    statementError,
+    setStatementError,
+  ] = useState<string | null>(
+    null
+  );
 
-  const [statementPassword, setStatementPassword] =
-    useState('');
+  const [
+    statementPassword,
+    setStatementPassword,
+  ] = useState('');
 
-  const [statementPasswordRequired, setStatementPasswordRequired] =
-    useState(false);
+  const [
+    statementPasswordRequired,
+    setStatementPasswordRequired,
+  ] = useState(false);
 
-  const [uploadingStatement, setUploadingStatement] =
-    useState(false);
+  const [
+    uploadingStatement,
+    setUploadingStatement,
+  ] = useState(false);
 
-  const canSubmitStatement = Boolean(statementFile);
+  const canSubmitStatement =
+    Boolean(statementFile);
 
   /*
   |--------------------------------------------------------------------------
@@ -862,59 +1156,91 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const loadAccounts = useCallback(
-    async (userId: string) => {
-      const {
-        data,
-        error: accountError,
-      } = await supabase
-        .from('accounts')
-        .select(`
-          id,
-          name,
-          currency
-        `)
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .in('currency', SUPPORTED_CURRENCIES)
-        .order('is_default', {
-          ascending: false,
-        })
-        .order('name', {
-          ascending: true,
-        });
+  const loadAccounts =
+    useCallback(
+      async (userId: string) => {
+        const {
+          data,
+          error: accountError,
+        } = await supabase
+          .from('accounts')
+          .select(
+            `
+              id,
+              name,
+              currency
+            `
+          )
+          .eq(
+            'user_id',
+            userId
+          )
+          .eq(
+            'is_active',
+            true
+          )
+          .in(
+            'currency',
+            SUPPORTED_CURRENCIES
+          )
+          .order(
+            'is_default',
+            {
+              ascending: false,
+            }
+          )
+          .order(
+            'name',
+            {
+              ascending: true,
+            }
+          );
 
-      if (accountError) {
-        console.error(
-          'Failed to load accounts:',
-          accountError
+        if (accountError) {
+          console.error(
+            'Failed to load accounts:',
+            accountError
+          );
+
+          return;
+        }
+
+        const normalized =
+          (data ?? [])
+            .map(
+              (account) => {
+                const accountCurrency =
+                  normalizeCurrency(
+                    account.currency
+                  );
+
+                if (
+                  !accountCurrency
+                ) {
+                  return null;
+                }
+
+                return {
+                  id: account.id,
+                  name: account.name,
+                  currency:
+                    accountCurrency,
+                };
+              }
+            )
+            .filter(
+              (
+                account
+              ): account is AccountOption =>
+                account !== null
+            );
+
+        setAccounts(
+          normalized
         );
-
-        return;
-      }
-
-      const normalized = (data ?? [])
-        .map((account) => {
-          const accountCurrency =
-            normalizeCurrency(account.currency);
-
-          if (!accountCurrency) return null;
-
-          return {
-            id: account.id,
-            name: account.name,
-            currency: accountCurrency,
-          };
-        })
-        .filter(
-          (account): account is AccountOption =>
-            account !== null
-        );
-
-      setAccounts(normalized);
-    },
-    [supabase]
-  );
+      },
+      [supabase]
+    );
 
   /*
   |--------------------------------------------------------------------------
@@ -922,101 +1248,133 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const loadTransactions = useCallback(
-    async () => {
-      setLoading(true);
-      setError(null);
+  const loadTransactions =
+    useCallback(
+      async () => {
+        setLoading(true);
+        setError(null);
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        const {
+          data: {
+            user,
+          },
+        } =
+          await supabase.auth.getUser();
 
-      if (!user) {
-        setError(
-          'Your session has expired. Please sign in again.'
+        if (!user) {
+          setError(
+            'Your session has expired. Please sign in again.'
+          );
+          setLoading(false);
+          return;
+        }
+
+        await loadAccounts(
+          user.id
         );
 
-        setLoading(false);
-        return;
-      }
-
-      await loadAccounts(user.id);
-
-      const {
-        data,
-        error: transactionError,
-      } = await supabase
-        .from('transactions')
-        .select(`
-          id,
-          user_id,
-          type,
-          amount,
-          amount_base,
-          exchange_rate,
-          currency,
-          category,
-          description,
-          date,
-          created_at,
-          status,
-          is_deleted,
-          account_id,
-          reference,
-          notes,
-          source
-        `)
-        .eq('user_id', user.id)
-        .eq('is_deleted', false)
-        .eq('status', 'completed')
-        .order('date', {
-          ascending: false,
-        })
-        .order('created_at', {
-          ascending: false,
-        });
-
-      if (transactionError) {
-        console.error(
-          'Failed to load transactions:',
-          transactionError
-        );
-
-        setError(
-          transactionError.message ||
-          'Unable to load transactions.'
-        );
-
-        setTransactions([]);
-        setLoading(false);
-        return;
-      }
-
-      const normalized = (data ?? [])
-        .map((transaction) =>
-          normalizeTransaction(
-            transaction as TransactionRow
+        const {
+          data,
+          error: transactionError,
+        } = await supabase
+          .from('transactions')
+          .select(
+            `
+              id,
+              user_id,
+              type,
+              amount,
+              amount_base,
+              exchange_rate,
+              currency,
+              category,
+              description,
+              date,
+              created_at,
+              status,
+              is_deleted,
+              account_id,
+              reference,
+              notes,
+              source
+            `
           )
-        )
-        .filter(
-          (transaction): transaction is Transaction =>
-            transaction !== null
+          .eq(
+            'user_id',
+            user.id
+          )
+          .eq(
+            'is_deleted',
+            false
+          )
+          .eq(
+            'status',
+            'completed'
+          )
+          .order(
+            'date',
+            {
+              ascending: false,
+            }
+          )
+          .order(
+            'created_at',
+            {
+              ascending: false,
+            }
+          );
+
+        if (
+          transactionError
+        ) {
+          console.error(
+            'Failed to load transactions:',
+            transactionError
+          );
+
+          setError(
+            transactionError.message ||
+              'Unable to load transactions.'
+          );
+
+          setTransactions(
+            []
+          );
+          setLoading(false);
+          return;
+        }
+
+        const normalized =
+          (data ?? [])
+            .map(
+              (transaction) =>
+                normalizeTransaction(
+                  transaction as TransactionRow
+                )
+            )
+            .filter(
+              (
+                transaction
+              ): transaction is Transaction =>
+                transaction !== null
+            );
+
+        setTransactions(
+          normalized
         );
 
-      setTransactions(normalized);
-      setLoading(false);
-    },
-    [loadAccounts, supabase]
-  );
+        setLoading(false);
+      },
+      [
+        loadAccounts,
+        supabase,
+      ]
+    );
 
   /*
   |--------------------------------------------------------------------------
-  | Load Plan
+  | Load Plan + Automatic Usage
   |--------------------------------------------------------------------------
-  |
-  | Automatic bank-sync usage tracking has been removed.
-  | Historical bank_sync transactions remain untouched.
-  |
   */
 
   useEffect(() => {
@@ -1024,18 +1382,37 @@ export default function TransactionsPage() {
 
     async function loadPlan() {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: {
+          user,
+        },
+      } =
+        await supabase.auth.getUser();
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
 
-      const nextPlan = normalizePlan(
-        user?.user_metadata?.subscription_plan ??
-        user?.user_metadata?.plan
+      const nextPlan =
+        normalizePlan(
+          user?.user_metadata
+            ?.subscription_plan ??
+            user?.user_metadata
+              ?.plan
+        );
+
+      setPlan(
+        nextPlan
       );
 
-      setPlan(nextPlan);
-      setCanExport(nextPlan === 'borderless-pro');
+      setCanExport(
+        nextPlan ===
+          'borderless-pro'
+      );
+
+      if (!user) {
+        return;
+      }
+
     }
 
     loadPlan();
@@ -1061,15 +1438,20 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const period =
-    periods.find(
-      (item) => item.key === selectedPeriod
-    ) ?? periods[2];
+  const period = periods.find(
+    (item) =>
+      item.key ===
+      selectedPeriod
+  ) ?? periods[2];
 
-  const periodRange = useMemo(
-    () => getPeriodRange(selectedPeriod),
-    [selectedPeriod]
-  );
+  const periodRange =
+    useMemo(
+      () =>
+        getPeriodRange(
+          selectedPeriod
+        ),
+      [selectedPeriod]
+    );
 
   /*
   |--------------------------------------------------------------------------
@@ -1077,20 +1459,31 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const categoryOptions = useMemo(() => {
-    const values = transactions
-      .filter(
-        (transaction) =>
-          transaction.currency === selectedCurrency
-      )
-      .map((transaction) => transaction.category)
-      .filter(Boolean);
+  const categoryOptions =
+    useMemo(() => {
+      const values =
+        transactions
+          .filter(
+            (transaction) =>
+              transaction.currency ===
+              selectedCurrency
+          )
+          .map(
+            (transaction) =>
+              transaction.category
+          )
+          .filter(Boolean);
 
-    return [
-      'All categories',
-      ...Array.from(new Set(values)).sort(),
-    ];
-  }, [selectedCurrency, transactions]);
+      return [
+        'All categories',
+        ...Array.from(
+          new Set(values)
+        ).sort(),
+      ];
+    }, [
+      selectedCurrency,
+      transactions,
+    ]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1098,17 +1491,25 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const accountOptions = useMemo(() => {
-    return [
-      'All accounts',
-      ...accounts
-        .filter(
-          (account) =>
-            account.currency === selectedCurrency
-        )
-        .map((account) => account.name),
-    ];
-  }, [accounts, selectedCurrency]);
+  const accountOptions =
+    useMemo(() => {
+      return [
+        'All accounts',
+        ...accounts
+          .filter(
+            (account) =>
+              account.currency ===
+              selectedCurrency
+          )
+          .map(
+            (account) =>
+              account.name
+          ),
+      ];
+    }, [
+      accounts,
+      selectedCurrency,
+    ]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1116,63 +1517,85 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const filteredTransactions = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-
-    return transactions.filter((transaction) => {
-      if (transaction.currency !== selectedCurrency) {
-        return false;
-      }
-
-      if (
-        transaction.date < periodRange.start ||
-        transaction.date > periodRange.end
-      ) {
-        return false;
-      }
-
-      if (
-        selectedCategory !== 'All categories' &&
-        transaction.category !== selectedCategory
-      ) {
-        return false;
-      }
-
-      if (
-        selectedAccount !== 'All accounts' &&
-        transaction.accountLabel !== selectedAccount
-      ) {
-        return false;
-      }
-
-      if (normalizedSearch) {
-        const searchable = [
-          transaction.description,
-          transaction.category,
-          transaction.reference,
-          transaction.accountLabel,
-          transaction.id,
-          transaction.source,
-        ]
-          .join(' ')
+  const filteredTransactions =
+    useMemo(() => {
+      const normalizedSearch =
+        search
+          .trim()
           .toLowerCase();
 
-        if (!searchable.includes(normalizedSearch)) {
-          return false;
-        }
-      }
+      return transactions.filter(
+        (transaction) => {
+          if (
+            transaction.currency !==
+            selectedCurrency
+          ) {
+            return false;
+          }
 
-      return true;
-    });
-  }, [
-    periodRange.end,
-    periodRange.start,
-    search,
-    selectedAccount,
-    selectedCategory,
-    selectedCurrency,
-    transactions,
-  ]);
+          if (
+            transaction.date <
+              periodRange.start ||
+            transaction.date >
+              periodRange.end
+          ) {
+            return false;
+          }
+
+          if (
+            selectedCategory !==
+              'All categories' &&
+            transaction.category !==
+              selectedCategory
+          ) {
+            return false;
+          }
+
+          if (
+            selectedAccount !==
+              'All accounts' &&
+            transaction.accountLabel !==
+              selectedAccount
+          ) {
+            return false;
+          }
+
+          if (
+            normalizedSearch
+          ) {
+            const searchable =
+              [
+                transaction.description,
+                transaction.category,
+                transaction.reference,
+                transaction.accountLabel,
+                transaction.id,
+                transaction.source,
+              ]
+                .join(' ')
+                .toLowerCase();
+
+            if (
+              !searchable.includes(
+                normalizedSearch
+              )
+            ) {
+              return false;
+            }
+          }
+
+          return true;
+        }
+      );
+    }, [
+      periodRange.end,
+      periodRange.start,
+      search,
+      selectedAccount,
+      selectedCategory,
+      selectedCurrency,
+      transactions,
+    ]);
 
   /*
   |--------------------------------------------------------------------------
@@ -1180,37 +1603,51 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const totalMoneyIn = useMemo(
-    () =>
-      filteredTransactions
-        .filter(
-          (transaction) =>
-            transaction.type === 'income'
-        )
-        .reduce(
-          (total, transaction) =>
-            total + transaction.amount,
-          0
-        ),
-    [filteredTransactions]
-  );
+  const totalMoneyIn =
+    useMemo(
+      () =>
+        filteredTransactions
+          .filter(
+            (transaction) =>
+              transaction.type ===
+              'income'
+          )
+          .reduce(
+            (
+              total,
+              transaction
+            ) =>
+              total +
+              transaction.amount,
+            0
+          ),
+      [filteredTransactions]
+    );
 
-  const totalMoneyOut = useMemo(
-    () =>
-      filteredTransactions
-        .filter(
-          (transaction) =>
-            transaction.type === 'expense'
-        )
-        .reduce(
-          (total, transaction) =>
-            total + transaction.amount,
-          0
-        ),
-    [filteredTransactions]
-  );
+  const totalMoneyOut =
+    useMemo(
+      () =>
+        filteredTransactions
+          .filter(
+            (transaction) =>
+              transaction.type ===
+              'expense'
+          )
+          .reduce(
+            (
+              total,
+              transaction
+            ) =>
+              total +
+              transaction.amount,
+            0
+          ),
+      [filteredTransactions]
+    );
 
-  const netMovement = totalMoneyIn - totalMoneyOut;
+  const netMovement =
+    totalMoneyIn -
+    totalMoneyOut;
 
   /*
   |--------------------------------------------------------------------------
@@ -1218,14 +1655,29 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const chartPoints = useMemo(
-    () =>
-      getPeriodChartPoints(
+  const chartPoints =
+    useMemo(
+      () =>
+        getPeriodChartPoints(
+          selectedPeriod,
+          filteredTransactions
+        ),
+      [
+        filteredTransactions,
         selectedPeriod,
-        filteredTransactions
-      ),
-    [filteredTransactions, selectedPeriod]
-  );
+      ]
+    );
+
+  const chartMax =
+    Math.max(
+      1,
+      ...chartPoints.flatMap(
+        (point) => [
+          point.moneyIn,
+          point.moneyOut,
+        ]
+      )
+    );
 
   /*
   |--------------------------------------------------------------------------
@@ -1233,51 +1685,81 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const largestExpenseCategory = useMemo(() => {
-    const totals = new Map<string, number>();
+  const largestExpenseCategory =
+    useMemo(() => {
+      const totals =
+        new Map<
+          string,
+          number
+        >();
 
-    filteredTransactions
-      .filter(
-        (transaction) =>
-          transaction.type === 'expense'
-      )
-      .forEach((transaction) => {
-        totals.set(
-          transaction.category,
-          (totals.get(transaction.category) ?? 0) +
-          transaction.amount
+      filteredTransactions
+        .filter(
+          (transaction) =>
+            transaction.type ===
+            'expense'
+        )
+        .forEach(
+          (transaction) => {
+            totals.set(
+              transaction.category,
+              (totals.get(
+                transaction.category
+              ) ?? 0) +
+                transaction.amount
+            );
+          }
         );
-      });
 
-    return (
-      Array.from(totals.entries()).sort(
-        (a, b) => b[1] - a[1]
-      )[0] ?? null
-    );
-  }, [filteredTransactions]);
+      return (
+        Array.from(
+          totals.entries()
+        ).sort(
+          (a, b) =>
+            b[1] - a[1]
+        )[0] ?? null
+      );
+    }, [
+      filteredTransactions,
+    ]);
 
-  const largestIncomeCategory = useMemo(() => {
-    const totals = new Map<string, number>();
+  const largestIncomeCategory =
+    useMemo(() => {
+      const totals =
+        new Map<
+          string,
+          number
+        >();
 
-    filteredTransactions
-      .filter(
-        (transaction) =>
-          transaction.type === 'income'
-      )
-      .forEach((transaction) => {
-        totals.set(
-          transaction.category,
-          (totals.get(transaction.category) ?? 0) +
-          transaction.amount
+      filteredTransactions
+        .filter(
+          (transaction) =>
+            transaction.type ===
+            'income'
+        )
+        .forEach(
+          (transaction) => {
+            totals.set(
+              transaction.category,
+              (totals.get(
+                transaction.category
+              ) ?? 0) +
+                transaction.amount
+            );
+          }
         );
-      });
 
-    return (
-      Array.from(totals.entries()).sort(
-        (a, b) => b[1] - a[1]
-      )[0] ?? null
-    );
-  }, [filteredTransactions]);
+      return (
+        Array.from(
+          totals.entries()
+        ).sort(
+          (a, b) =>
+            b[1] - a[1]
+        )[0] ?? null
+      );
+    }, [
+      filteredTransactions,
+    ]);
 
   let insightHeadline =
     'Start recording your business activity to see useful money insights.';
@@ -1287,15 +1769,20 @@ export default function TransactionsPage() {
 
   if (
     !loading &&
-    filteredTransactions.length > 0
+    filteredTransactions.length >
+      0
   ) {
-    if (netMovement > 0) {
+    if (
+      netMovement > 0
+    ) {
       insightHeadline =
         'More money came in than went out this period.';
 
       insightDescription =
         'You received more money than you spent during this period. Keep an eye on your spending as the period continues.';
-    } else if (netMovement < 0) {
+    } else if (
+      netMovement < 0
+    ) {
       insightHeadline =
         'More money went out than came in this period.';
 
@@ -1309,7 +1796,8 @@ export default function TransactionsPage() {
         'Keep recording your business activity so Monietar can give you a clearer picture of your money.';
     }
   }
-    /*
+
+  /*
   |--------------------------------------------------------------------------
   | Manual Transaction
   |--------------------------------------------------------------------------
@@ -1317,31 +1805,48 @@ export default function TransactionsPage() {
 
   const openAddTransaction = useCallback(
     (type: TransactionType = 'income') => {
-      setTransactionError(null);
-      setTransactionType(type);
+      setTransactionError(
+        null
+      );
+
+      setTransactionType(
+        type
+      );
 
       setAmount('');
       setExchangeRate('');
       setCategory('');
       setDescription('');
-      setDate(getTodayInputValue());
+      setDate(
+        getTodayInputValue()
+      );
       setReference('');
       setNotes('');
 
-      const defaultAccount = accounts.find(
-        (account) =>
-          account.currency === selectedCurrency
-      );
+      const defaultAccount =
+        accounts.find(
+          (account) =>
+            account.currency ===
+            selectedCurrency
+        );
 
       if (defaultAccount) {
-        setAccountId(defaultAccount.id);
-        setCurrency(defaultAccount.currency);
+        setAccountId(
+          defaultAccount.id
+        );
+        setCurrency(
+          defaultAccount.currency
+        );
       } else {
         setAccountId('');
-        setCurrency(selectedCurrency);
+        setCurrency(
+          selectedCurrency
+        );
       }
 
-      setAddTransactionOpen(true);
+      setAddTransactionOpen(
+        true
+      );
     },
     [accounts, selectedCurrency]
   );
@@ -1349,14 +1854,11 @@ export default function TransactionsPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
 
-    if (
-      params.get('addTransaction') !== '1' ||
-      loading
-    ) {
+    if (params.get('addTransaction') !== '1' || loading) {
       return;
     }
 
-    const nextTransactionType =
+    const transactionType =
       params.get('transactionType') === 'expense'
         ? 'expense'
         : 'income';
@@ -1365,21 +1867,17 @@ export default function TransactionsPage() {
     params.delete('transactionType');
 
     const query = params.toString();
-
     window.history.replaceState(
       window.history.state,
       '',
-      `${window.location.pathname}${
-        query ? `?${query}` : ''
-      }${window.location.hash}`
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
     );
 
-    openAddTransaction(nextTransactionType);
+    openAddTransaction(transactionType);
   }, [loading, openAddTransaction]);
 
   useEffect(() => {
-    const handleOpenAddTransaction = () =>
-      openAddTransaction();
+    const handleOpenAddTransaction = () => openAddTransaction();
 
     window.addEventListener(
       'monietar:open-add-transaction',
@@ -1395,32 +1893,44 @@ export default function TransactionsPage() {
   }, [openAddTransaction]);
 
   function closeAddTransaction() {
-    if (savingTransaction) {
+    if (
+      savingTransaction
+    ) {
       return;
     }
 
-    setAddTransactionOpen(false);
-    setTransactionError(null);
+    setAddTransactionOpen(
+      false
+    );
+
+    setTransactionError(
+      null
+    );
   }
 
   async function handleAddTransaction(
     event: React.FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
-    setTransactionError(null);
 
-    const parsedAmount = Number(amount);
+    setTransactionError(
+      null
+    );
 
-    const parsedExchangeRate =
-      currency === 'NGN'
-        ? 1
-        : Number(exchangeRate);
+    const parsedAmount =
+      Number(amount);
+    const parsedExchangeRate = currency === 'NGN' ? 1 : Number(exchangeRate);
 
-    const trimmedCategory = category.trim();
-    const trimmedDescription = description.trim();
+    const trimmedCategory =
+      category.trim();
+
+    const trimmedDescription =
+      description.trim();
 
     if (
-      !Number.isFinite(parsedAmount) ||
+      !Number.isFinite(
+        parsedAmount
+      ) ||
       parsedAmount <= 0
     ) {
       setTransactionError(
@@ -1429,54 +1939,66 @@ export default function TransactionsPage() {
       return;
     }
 
-    if (!trimmedCategory) {
+    if (
+      !trimmedCategory
+    ) {
       setTransactionError(
         'Please select or enter a category.'
       );
       return;
     }
 
-    if (!trimmedDescription) {
+    /*
+    |--------------------------------------------------------------------------
+    | Description is mandatory
+    |--------------------------------------------------------------------------
+    */
+
+    if (
+      !trimmedDescription
+    ) {
       setTransactionError(
         'Please enter a description for this transaction.'
       );
       return;
     }
 
-    if (!date) {
+    if (
+      !date
+    ) {
       setTransactionError(
         'Please select a transaction date.'
       );
       return;
     }
 
+    if (currency === 'XOF' && (!Number.isFinite(parsedExchangeRate) || parsedExchangeRate <= 0)) {
+      setTransactionError('Enter a valid agreed exchange rate greater than zero (NGN per 1 XOF).');
+      return;
+    }
+
     if (
-      currency === 'XOF' &&
-      (
-        !Number.isFinite(parsedExchangeRate) ||
-        parsedExchangeRate <= 0
+      !SUPPORTED_CURRENCIES.includes(
+        currency
       )
     ) {
       setTransactionError(
-        'Enter a valid agreed exchange rate greater than zero (NGN per 1 XOF).'
+        'Only NGN and XOF transactions are supported on Retail Starter.'
       );
       return;
     }
 
-    if (!SUPPORTED_CURRENCIES.includes(currency)) {
-      setTransactionError(
-        'Only NGN and XOF transactions are supported.'
+    const selectedAccount =
+      accounts.find(
+        (account) =>
+          account.id ===
+          accountId
       );
-      return;
-    }
-
-    const selectedAccount = accounts.find(
-      (account) => account.id === accountId
-    );
 
     if (
       selectedAccount &&
-      selectedAccount.currency !== currency
+      selectedAccount.currency !==
+        currency
     ) {
       setTransactionError(
         `The selected account uses ${selectedAccount.currency}. Please use the same currency for this transaction.`
@@ -1484,14 +2006,21 @@ export default function TransactionsPage() {
       return;
     }
 
-    setSavingTransaction(true);
+    setSavingTransaction(
+      true
+    );
 
     const {
-      data: { user },
-    } = await supabase.auth.getUser();
+      data: {
+        user,
+      },
+    } =
+      await supabase.auth.getUser();
 
     if (!user) {
-      setSavingTransaction(false);
+      setSavingTransaction(
+        false
+      );
 
       setTransactionError(
         'Your session has expired. Please sign in again.'
@@ -1500,46 +2029,80 @@ export default function TransactionsPage() {
       return;
     }
 
-    const { error: insertError } = await supabase
-      .from('transactions')
-      .insert({
-        user_id: user.id,
-        type: transactionType,
-        amount: parsedAmount,
-        amount_base: Number(
-          (parsedAmount * parsedExchangeRate).toFixed(2)
-        ),
-        currency,
-        exchange_rate: parsedExchangeRate,
-        category: trimmedCategory,
-        description: trimmedDescription,
-        date,
-        account_id: accountId || null,
-        status: 'completed',
-        reference: reference.trim() || null,
-        notes: notes.trim() || null,
-        is_deleted: false,
-        source: 'manual',
-      });
+    const {
+      error: insertError,
+    } =
+      await supabase
+        .from('transactions')
+        .insert({
+          user_id:
+            user.id,
+          type:
+            transactionType,
+          amount:
+            parsedAmount,
+          amount_base:
+            Number((parsedAmount * parsedExchangeRate).toFixed(2)),
+          currency:
+            currency,
+          exchange_rate:
+            parsedExchangeRate,
+          category:
+            trimmedCategory,
+          description:
+            trimmedDescription,
+          date,
+          account_id:
+            accountId ||
+            null,
+          status:
+            'completed',
+          reference:
+            reference.trim() ||
+            null,
+          notes:
+            notes.trim() ||
+            null,
+          is_deleted:
+            false,
 
-    if (insertError) {
+          /*
+          |--------------------------------------------------------------------------
+          | Manual entries are unlimited on Retail Starter.
+          |--------------------------------------------------------------------------
+          */
+
+          source:
+            'manual',
+        });
+
+    if (
+      insertError
+    ) {
       console.error(
         'Failed to add transaction:',
         insertError
       );
 
-      setSavingTransaction(false);
+      setSavingTransaction(
+        false
+      );
 
       setTransactionError(
         insertError.message ||
-        'Unable to add this transaction.'
+          'Unable to add this transaction.'
       );
 
       return;
     }
 
-    setSavingTransaction(false);
-    setAddTransactionOpen(false);
+    setSavingTransaction(
+      false
+    );
+
+    setAddTransactionOpen(
+      false
+    );
 
     await loadTransactions();
   }
@@ -1551,33 +2114,53 @@ export default function TransactionsPage() {
   */
 
   function openStatementModal() {
-    setStatementError(null);
-    setStatementFile(null);
+    setStatementError(
+      null
+    );
+    setStatementFile(
+      null
+    );
 
     setStatementPassword('');
     setStatementPasswordRequired(false);
 
     setStatementCurrency('NGN');
-    setStatementAccountId('');
+    setStatementAccountId(
+      ''
+    );
 
-    setStatementModalOpen(true);
+    setStatementModalOpen(
+      true
+    );
   }
 
   function closeStatementModal() {
-    if (uploadingStatement) {
+    if (
+      uploadingStatement
+    ) {
       return;
     }
 
-    setStatementModalOpen(false);
-    setStatementFile(null);
-    setStatementError(null);
+    setStatementModalOpen(
+      false
+    );
+
+    setStatementFile(
+      null
+    );
+
+    setStatementError(
+      null
+    );
 
     setStatementPassword('');
     setStatementPasswordRequired(false);
   }
 
   async function handleStatementUpload() {
-    setStatementError(null);
+    setStatementError(
+      null
+    );
 
     if (statementCurrency !== 'NGN') {
       setStatementError(
@@ -1593,19 +2176,27 @@ export default function TransactionsPage() {
       return;
     }
 
-    const fileName = statementFile.name.toLowerCase();
-
     const isPdf =
-      statementFile.type === 'application/pdf' ||
-      fileName.endsWith('.pdf');
+      statementFile.type ===
+        'application/pdf' ||
+      statementFile.name
+        .toLowerCase()
+        .endsWith('.pdf');
 
     const isCsv =
-      statementFile.type === 'text/csv' ||
-      fileName.endsWith('.csv');
+      statementFile.type ===
+        'text/csv' ||
+      statementFile.name
+        .toLowerCase()
+        .endsWith('.csv');
 
     const isSpreadsheet =
-      fileName.endsWith('.xls') ||
-      fileName.endsWith('.xlsx') ||
+      statementFile.name
+        .toLowerCase()
+        .endsWith('.xls') ||
+      statementFile.name
+        .toLowerCase()
+        .endsWith('.xlsx') ||
       statementFile.type.includes('spreadsheet') ||
       statementFile.type.includes('excel');
 
@@ -1616,12 +2207,17 @@ export default function TransactionsPage() {
       return;
     }
 
-    setUploadingStatement(true);
+    setUploadingStatement(
+      true
+    );
 
     try {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: {
+          user,
+        },
+      } =
+        await supabase.auth.getUser();
 
       if (!user) {
         throw new Error(
@@ -1629,56 +2225,92 @@ export default function TransactionsPage() {
         );
       }
 
-      const formData = new FormData();
+      const formData =
+        new FormData();
 
-      formData.append('file', statementFile);
-      formData.append('account_id', statementAccountId);
-      formData.append('currency', statementCurrency);
-      formData.append('user_id', user.id);
-      formData.append('password', statementPassword);
-      formData.append('source', 'statement_import');
-
-      const response = await fetch(
-        STATEMENT_IMPORT_ENDPOINT,
-        {
-          method: 'POST',
-          body: formData,
-        }
+      formData.append(
+        'file',
+        statementFile
       );
 
-      const result = await response
-        .json()
-        .catch(() => null);
+      formData.append(
+        'account_id',
+        statementAccountId
+      );
 
-      if (!response.ok) {
-        if (result?.code === 'PDF_PASSWORD_REQUIRED') {
-          setStatementPasswordRequired(true);
+      formData.append(
+        'currency',
+        statementCurrency
+      );
 
-          setStatementError(
-            'This PDF is password protected. Enter its password to continue.'
+      formData.append(
+        'user_id',
+        user.id
+      );
+
+      formData.append(
+        'password',
+        statementPassword
+      );
+
+      /*
+      |--------------------------------------------------------------------------
+      | Statement imports must be stored as:
+      | source = statement_import
+      |
+      | They should NOT consume the Starter automatic bank-sync allowance.
+      |--------------------------------------------------------------------------
+      */
+
+      formData.append(
+        'source',
+        'statement_import'
+      );
+
+      const response =
+        await fetch(
+          STATEMENT_IMPORT_ENDPOINT,
+          {
+            method: 'POST',
+            body: formData,
+          }
+        );
+
+      const result =
+        await response
+          .json()
+          .catch(
+            () => null
           );
 
+      if (
+        !response.ok
+      ) {
+        if (result?.code === 'PDF_PASSWORD_REQUIRED') {
+          setStatementPasswordRequired(true);
+          setStatementError('This PDF is password protected. Enter its password to continue.');
           return;
         }
 
         if (result?.code === 'PDF_PASSWORD_INCORRECT') {
           setStatementPasswordRequired(true);
-
-          setStatementError(
-            'That PDF password is incorrect.'
-          );
-
+          setStatementError('That PDF password is incorrect.');
           return;
         }
 
         throw new Error(
           result?.error ||
-          'Unable to import this bank statement.'
+            'Unable to import this bank statement.'
         );
       }
 
-      setStatementModalOpen(false);
-      setStatementFile(null);
+      setStatementModalOpen(
+        false
+      );
+
+      setStatementFile(
+        null
+      );
 
       setStatementPassword('');
       setStatementPasswordRequired(false);
@@ -1691,12 +2323,213 @@ export default function TransactionsPage() {
       );
 
       setStatementError(
-        uploadError instanceof Error
+        uploadError instanceof
+          Error
           ? uploadError.message
           : 'Unable to import this bank statement.'
       );
     } finally {
-      setUploadingStatement(false);
+      setUploadingStatement(
+        false
+      );
+    }
+  }
+
+  /*
+  |--------------------------------------------------------------------------
+  | Branded receipt export
+  |--------------------------------------------------------------------------
+  */
+
+  function getReceiptAccountLabel(transaction: Transaction) {
+    return accounts.find((account) => account.id === transaction.accountId)?.name
+      || transaction.accountLabel;
+  }
+
+  async function createReceiptPng(transaction: Transaction): Promise<Blob> {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1800;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Your browser could not create the receipt image.');
+
+    const ctx = context;
+    const width = canvas.width;
+    const left = 88;
+    const right = width - 88;
+    const isIncome = transaction.type === 'income';
+    const primary = '#064e3b';
+    const accent = isIncome ? '#059669' : '#dc2626';
+
+    ctx.fillStyle = '#f1f5f3';
+    ctx.fillRect(0, 0, width, canvas.height);
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, width, 360);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 52px Arial, sans-serif';
+    ctx.fillText('monietar', left, 104);
+    ctx.fillStyle = '#c8e8dc';
+    ctx.font = '24px Arial, sans-serif';
+    ctx.fillText('BUSINESS FINANCE, CLEARLY.', left, 148);
+
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '600 22px Arial, sans-serif';
+    ctx.fillText('TRANSACTION RECEIPT', left, 238);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 34px Arial, sans-serif';
+    ctx.fillText(isIncome ? 'Money received' : 'Money spent', left, 292);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(48, 330, width - 96, 1340);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 22px Arial, sans-serif';
+    ctx.fillText('AMOUNT', left, 414);
+    ctx.fillStyle = accent;
+    ctx.font = '700 66px Arial, sans-serif';
+    ctx.fillText(`${isIncome ? '+' : '-'}${formatCurrency(transaction.amount, transaction.currency)}`, left, 502);
+
+    ctx.fillStyle = isIncome ? '#ecfdf5' : '#fef2f2';
+    ctx.fillRect(left, 540, 300, 48);
+    ctx.fillStyle = isIncome ? '#047857' : '#b91c1c';
+    ctx.font = '700 19px Arial, sans-serif';
+    ctx.fillText(isIncome ? 'INCOME RECORDED' : 'EXPENSE RECORDED', left + 18, 571);
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(left, 630);
+    ctx.lineTo(right, 630);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const details: Array<[string, string]> = [
+      ['Description', transaction.description || '—'],
+      ['Category', transaction.category || '—'],
+      ['Transaction date', formatTransactionDate(transaction.date)],
+      ['Recorded on', formatEntryTimestamp(transaction.createdAt)],
+      ['Reference', transaction.reference || '—'],
+      ['Account', getReceiptAccountLabel(transaction)],
+      ['Currency', transaction.currency],
+      ['Source', transaction.source === 'bank_sync' ? 'Legacy synced record' : transaction.source === 'statement_import' ? 'Statement import' : transaction.source === 'inventory_sale' ? 'Inventory sale' : 'Manual entry'],
+    ];
+
+    if (transaction.currency === 'XOF') {
+      details.push(['Agreed exchange rate', transaction.hasValidConversion && transaction.exchangeRate !== null ? `₦${transaction.exchangeRate.toLocaleString('en-NG')} per XOF` : 'Not recorded']);
+      details.push(['NGN equivalent', transaction.hasValidConversion && transaction.amountBase !== null ? formatCurrency(transaction.amountBase, 'NGN') : 'Not available']);
+    }
+    if (transaction.notes) details.push(['Notes', transaction.notes]);
+
+    let y = 694;
+    for (const [label, value] of details) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 18px Arial, sans-serif';
+      ctx.fillText(label.toUpperCase(), left, y);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '500 24px Arial, sans-serif';
+      const maxWidth = right - left;
+      const words = String(value).split(/\s+/);
+      let line = '';
+      const lines: string[] = [];
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (ctx.measureText(candidate).width > maxWidth && line) {
+          lines.push(line);
+          line = word;
+        } else line = candidate;
+      }
+      if (line) lines.push(line);
+      lines.slice(0, 2).forEach((text, index) => ctx.fillText(text, left, y + 34 + index * 29));
+      y += 82 + Math.max(0, Math.min(lines.length, 2) - 1) * 25;
+    }
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '20px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Recorded with Monietar', width / 2, 1730);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '18px Arial, sans-serif';
+    ctx.fillText('monietar.com.ng  •  This receipt records an entry in Monietar.', width / 2, 1765);
+    ctx.textAlign = 'left';
+
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not render the receipt image.')), 'image/png');
+    });
+  }
+
+  function downloadReceiptBlob(blob: Blob, transaction: Transaction) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `monietar-receipt-${transaction.reference || transaction.id.slice(0, 8)}.png`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleShareReceipt() {
+    if (!selectedReceipt) return;
+    setReceiptBusy(true);
+    setReceiptMessage('');
+    try {
+      const blob = await createReceiptPng(selectedReceipt);
+      const file = new File([blob], `monietar-receipt-${selectedReceipt.id.slice(0, 8)}.png`, { type: 'image/png' });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Monietar transaction receipt', text: 'Transaction recorded with Monietar.' });
+        setReceiptMessage('Receipt shared.');
+      } else {
+        downloadReceiptBlob(blob, selectedReceipt);
+        setReceiptMessage('Image downloaded. You can now share it on WhatsApp or another app.');
+      }
+    } catch (shareError) {
+      if (shareError instanceof Error && shareError.name === 'AbortError') return;
+      setReceiptMessage(shareError instanceof Error ? shareError.message : 'Unable to share this receipt.');
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  async function handleDownloadReceipt() {
+    if (!selectedReceipt) return;
+    setReceiptBusy(true);
+    setReceiptMessage('');
+    try {
+      const blob = await createReceiptPng(selectedReceipt);
+      downloadReceiptBlob(blob, selectedReceipt);
+      setReceiptMessage('Receipt image downloaded.');
+    } catch (downloadError) {
+      setReceiptMessage(downloadError instanceof Error ? downloadError.message : 'Unable to download this receipt.');
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  async function handlePrintReceipt() {
+    if (!selectedReceipt) return;
+    const printWindow = window.open('', '_blank', 'width=700,height=900');
+    if (!printWindow) {
+      setReceiptMessage('Allow pop-ups to print or save this receipt as PDF.');
+      return;
+    }
+    setReceiptBusy(true);
+    try {
+      const blob = await createReceiptPng(selectedReceipt);
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Could not prepare the receipt for printing.'));
+        reader.readAsDataURL(blob);
+      });
+      printWindow.document.write(`<!doctype html><html><head><title>Monietar receipt</title><style>body{margin:0;padding:24px;background:#f1f5f3;text-align:center}img{display:block;width:min(100%,540px);height:auto;margin:0 auto}@media print{body{padding:0;background:#fff}img{width:100%;max-width:none}}</style></head><body><img src="${dataUrl}" alt="Monietar transaction receipt" /><script>window.onload=()=>window.print();</script></body></html>`);
+      printWindow.document.close();
+    } catch (printError) {
+      printWindow.close();
+      setReceiptMessage(printError instanceof Error ? printError.message : 'Unable to print this receipt.');
+    } finally {
+      setReceiptBusy(false);
     }
   }
 
@@ -1709,10 +2542,21 @@ export default function TransactionsPage() {
   function handleCurrencyChange(
     nextCurrency: Currency
   ) {
-    setSelectedCurrency(nextCurrency);
-    setSelectedAccount('All accounts');
-    setSelectedCategory('All categories');
-    setSelectedTransactions([]);
+    setSelectedCurrency(
+      nextCurrency
+    );
+
+    setSelectedAccount(
+      'All accounts'
+    );
+
+    setSelectedCategory(
+      'All categories'
+    );
+
+    setSelectedTransactions(
+      []
+    );
   }
 
   /*
@@ -1721,34 +2565,55 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  function toggleTransaction(id: string) {
-    setSelectedTransactions((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id]
+  function toggleTransaction(
+    id: string
+  ) {
+    setSelectedTransactions(
+      (current) =>
+        current.includes(id)
+          ? current.filter(
+              (item) =>
+                item !== id
+            )
+          : [
+              ...current,
+              id,
+            ]
     );
   }
 
   function toggleSelectAll() {
-    const ids = filteredTransactions.map(
-      (transaction) => transaction.id
-    );
+    const ids =
+      filteredTransactions.map(
+        (transaction) =>
+          transaction.id
+      );
 
     const allSelected =
       ids.length > 0 &&
       ids.every((id) =>
-        selectedTransactions.includes(id)
+        selectedTransactions.includes(
+          id
+        )
       );
 
     if (allSelected) {
-      setSelectedTransactions((current) =>
-        current.filter((id) => !ids.includes(id))
+      setSelectedTransactions(
+        (current) =>
+          current.filter(
+            (id) =>
+              !ids.includes(id)
+          )
       );
     } else {
-      setSelectedTransactions((current) =>
-        Array.from(
-          new Set([...current, ...ids])
-        )
+      setSelectedTransactions(
+        (current) =>
+          Array.from(
+            new Set([
+              ...current,
+              ...ids,
+            ])
+          )
       );
     }
   }
@@ -1764,7 +2629,9 @@ export default function TransactionsPage() {
       return;
     }
 
-    downloadCsv(filteredTransactions);
+    downloadCsv(
+      filteredTransactions
+    );
   }
 
   function handleExportSelected() {
@@ -1772,12 +2639,17 @@ export default function TransactionsPage() {
       return;
     }
 
-    const selected = filteredTransactions.filter(
-      (transaction) =>
-        selectedTransactions.includes(transaction.id)
-    );
+    const selected =
+      filteredTransactions.filter(
+        (transaction) =>
+          selectedTransactions.includes(
+            transaction.id
+          )
+      );
 
-    if (selected.length === 0) {
+    if (
+      selected.length === 0
+    ) {
       return;
     }
 
@@ -1785,106 +2657,14 @@ export default function TransactionsPage() {
   }
 
   const allVisibleSelected =
-    filteredTransactions.length > 0 &&
+    filteredTransactions.length >
+      0 &&
     filteredTransactions.every(
       (transaction) =>
-        selectedTransactions.includes(transaction.id)
+        selectedTransactions.includes(
+          transaction.id
+        )
     );
-
-  /*
-  |--------------------------------------------------------------------------
-  | Receipt
-  |--------------------------------------------------------------------------
-  */
-
-  function openReceipt(transaction: Transaction) {
-    setReceiptNotice(null);
-    setSelectedReceipt(transaction);
-  }
-
-  function closeReceipt() {
-    setSelectedReceipt(null);
-    setReceiptNotice(null);
-  }
-
-  async function handleShareReceipt() {
-    if (!selectedReceipt) {
-      return;
-    }
-
-    const transaction = selectedReceipt;
-
-    const receiptText = [
-      'MONIETAR — TRANSACTION RECORD',
-      '',
-      `Description: ${transaction.description}`,
-      `Type: ${transaction.type === 'income' ? 'Money received' : 'Money spent'}`,
-      `Amount: ${formatCurrency(transaction.amount, transaction.currency)}`,
-      `Category: ${transaction.category}`,
-      `Date: ${formatTransactionDate(transaction.date)}`,
-      `Reference: ${transaction.reference}`,
-      `Account: ${transaction.accountLabel}`,
-      `Currency: ${transaction.currency}`,
-      transaction.currency === 'XOF'
-        ? `Exchange rate: ${formatTransactionExchangeRate(transaction)}`
-        : '',
-      transaction.currency === 'XOF' &&
-      transaction.hasValidConversion &&
-      transaction.amountBase !== null
-        ? `NGN equivalent: ${formatCurrency(transaction.amountBase, 'NGN')}`
-        : '',
-      transaction.notes
-        ? `Notes: ${transaction.notes}`
-        : '',
-      '',
-      'Recorded in Monietar.',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: 'Monietar transaction record',
-          text: receiptText,
-        });
-
-        setReceiptNotice('Receipt shared.');
-        return;
-      }
-
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(receiptText);
-        setReceiptNotice(
-          'Receipt details copied to your clipboard.'
-        );
-        return;
-      }
-
-      setReceiptNotice(
-        'Sharing is not available in this browser.'
-      );
-    } catch (shareError) {
-      if (
-        shareError instanceof Error &&
-        shareError.name === 'AbortError'
-      ) {
-        return;
-      }
-
-      setReceiptNotice(
-        'Unable to share this receipt. You can print or save it as a PDF instead.'
-      );
-    }
-  }
-
-  function handlePrintReceipt() {
-    if (!selectedReceipt) {
-      return;
-    }
-
-    window.print();
-  }
 
   /*
   |--------------------------------------------------------------------------
@@ -1893,7 +2673,7 @@ export default function TransactionsPage() {
   */
 
   return (
-        <main className="min-h-full bg-[#f1f1f1] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <main className="min-h-full bg-[#f1f1f1] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="w-full">
 
         {/* Page Header */}
@@ -1924,30 +2704,42 @@ export default function TransactionsPage() {
             {/* Currency */}
 
             <div className="flex h-10 border border-gray-200 bg-white">
-              {SUPPORTED_CURRENCIES.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => handleCurrencyChange(item)}
-                  className={`px-3 text-xs font-semibold transition-colors ${
-                    selectedCurrency === item
-                      ? 'bg-emerald-900 text-white'
-                      : 'text-gray-500 hover:bg-gray-50'
-                  }`}
-                >
-                  {item}
-                </button>
-              ))}
+              {SUPPORTED_CURRENCIES.map(
+                (item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() =>
+                      handleCurrencyChange(
+                        item
+                      )
+                    }
+                    className={`px-3 text-xs font-semibold transition-colors ${
+                      selectedCurrency ===
+                      item
+                        ? 'bg-emerald-900 text-white'
+                        : 'text-gray-500 hover:bg-gray-50'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
             </div>
 
-            {/* Statement Import */}
+            {/* Bank Statement */}
 
             <button
               type="button"
-              onClick={openStatementModal}
+              onClick={
+                openStatementModal
+              }
               className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
             >
-              <Upload size={15} strokeWidth={1.7} />
+              <Upload
+                size={15}
+                strokeWidth={1.7}
+              />
               <span className="hidden sm:inline">
                 Add bank statement
               </span>
@@ -1963,52 +2755,80 @@ export default function TransactionsPage() {
               onClick={() => openAddTransaction()}
               className="flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
             >
-              <Plus size={15} strokeWidth={1.8} />
+              <Plus
+                size={15}
+                strokeWidth={1.8}
+              />
               Add transaction
             </button>
 
-            {/* Period Selector */}
+            {/* Period */}
 
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setPeriodOpen((open) => !open)}
+                onClick={() =>
+                  setPeriodOpen(
+                    (open) =>
+                      !open
+                  )
+                }
                 className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-3 text-sm text-gray-700 transition-colors hover:bg-gray-50"
-                aria-expanded={periodOpen}
+                aria-expanded={
+                  periodOpen
+                }
                 aria-haspopup="listbox"
               >
-                <CalendarDays size={15} strokeWidth={1.7} />
+                <CalendarDays
+                  size={15}
+                  strokeWidth={1.7}
+                />
 
-                <span>{period.label}</span>
+                <span>
+                  {period.label}
+                </span>
 
                 <ChevronDown
                   size={14}
                   strokeWidth={1.7}
                   className={`text-gray-400 transition-transform ${
-                    periodOpen ? 'rotate-180' : ''
+                    periodOpen
+                      ? 'rotate-180'
+                      : ''
                   }`}
                 />
               </button>
 
               {periodOpen && (
                 <div className="absolute right-0 z-30 mt-2 w-44 border border-gray-200 bg-white py-1 shadow-sm">
-                  {periods.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => {
-                        setSelectedPeriod(item.key);
-                        setPeriodOpen(false);
-                      }}
-                      className={`flex w-full px-3 py-2.5 text-left text-xs transition-colors ${
-                        selectedPeriod === item.key
-                          ? 'bg-emerald-50 font-medium text-emerald-900'
-                          : 'text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  {periods.map(
+                    (item) => (
+                      <button
+                        key={
+                          item.key
+                        }
+                        type="button"
+                        onClick={() => {
+                          setSelectedPeriod(
+                            item.key
+                          );
+                          setPeriodOpen(
+                            false
+                          );
+                        }}
+                        className={`flex w-full px-3 py-2.5 text-left text-xs transition-colors ${
+                          selectedPeriod ===
+                          item.key
+                            ? 'bg-emerald-50 font-medium text-emerald-900'
+                            : 'text-gray-600 hover:bg-gray-50'
+                        }`}
+                      >
+                        {
+                          item.label
+                        }
+                      </button>
+                    )
+                  )}
                 </div>
               )}
             </div>
@@ -2017,8 +2837,12 @@ export default function TransactionsPage() {
 
             <button
               type="button"
-              onClick={handleExport}
-              disabled={!canExport}
+              onClick={
+                handleExport
+              }
+              disabled={
+                !canExport
+              }
               className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-3 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               title={
                 canExport
@@ -2027,12 +2851,20 @@ export default function TransactionsPage() {
               }
             >
               {canExport ? (
-                <Download size={15} strokeWidth={1.7} />
+                <Download
+                  size={15}
+                  strokeWidth={1.7}
+                />
               ) : (
-                <Lock size={14} strokeWidth={1.7} />
+                <Lock
+                  size={14}
+                  strokeWidth={1.7}
+                />
               )}
 
-              <span className="hidden sm:inline">Export</span>
+              <span className="hidden sm:inline">
+                Export
+              </span>
             </button>
           </div>
         </section>
@@ -2047,39 +2879,6 @@ export default function TransactionsPage() {
           </div>
         )}
 
-        {/* Statement Import Guidance */}
-
-        {plan === 'retail-starter' && (
-          <section className="mb-6 border border-gray-200 bg-white">
-            <div className="flex flex-col gap-3 px-5 py-5 sm:flex-row sm:items-center sm:px-6">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-emerald-50 text-emerald-900">
-                <FileText size={17} strokeWidth={1.7} />
-              </div>
-
-              <div>
-                <p className="text-sm font-semibold text-gray-900">
-                  Keep your records together
-                </p>
-
-                <p className="mt-1 text-xs leading-5 text-gray-500">
-                  Add transactions manually or import an NGN bank statement
-                  in PDF, CSV, XLS or XLSX format. XOF transactions can be
-                  recorded manually with their actual exchange rate.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={openStatementModal}
-                className="flex h-9 shrink-0 items-center justify-center gap-2 border border-gray-200 px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 sm:ml-auto"
-              >
-                <Upload size={13} />
-                Import statement
-              </button>
-            </div>
-          </section>
-        )}
-
         {/* Summary */}
 
         <section className="mb-6 grid grid-cols-1 gap-px border border-gray-200 bg-gray-200 sm:grid-cols-2 xl:grid-cols-4">
@@ -2088,10 +2887,15 @@ export default function TransactionsPage() {
             value={
               loading
                 ? '—'
-                : formatCurrency(totalMoneyIn, selectedCurrency)
+                : formatCurrency(
+                    totalMoneyIn,
+                    selectedCurrency
+                  )
             }
             description={`Total money received in ${selectedCurrency} during ${period.label.toLowerCase()}.`}
-            icon={ArrowDownRight}
+            icon={
+              ArrowDownRight
+            }
             positive
           />
 
@@ -2100,10 +2904,15 @@ export default function TransactionsPage() {
             value={
               loading
                 ? '—'
-                : formatCurrency(totalMoneyOut, selectedCurrency)
+                : formatCurrency(
+                    totalMoneyOut,
+                    selectedCurrency
+                  )
             }
             description={`Total money spent in ${selectedCurrency} during ${period.label.toLowerCase()}.`}
-            icon={ArrowUpRight}
+            icon={
+              ArrowUpRight
+            }
           />
 
           <TransactionMetric
@@ -2112,17 +2921,28 @@ export default function TransactionsPage() {
               loading
                 ? '—'
                 : formatCurrency(
-                    Math.abs(netMovement),
+                    Math.abs(
+                      netMovement
+                    ),
                     selectedCurrency
                   )
             }
             description={
-              netMovement >= 0
+              netMovement >=
+              0
                 ? 'More money came in than went out.'
                 : 'More money went out than came in.'
             }
-            icon={netMovement >= 0 ? TrendingUp : TrendingDown}
-            positive={netMovement >= 0}
+            icon={
+              netMovement >=
+              0
+                ? TrendingUp
+                : TrendingDown
+            }
+            positive={
+              netMovement >=
+              0
+            }
           />
 
           <TransactionMetric
@@ -2133,7 +2953,9 @@ export default function TransactionsPage() {
                 : filteredTransactions.length.toLocaleString()
             }
             description={`Showing ${selectedCurrency} activity for ${period.label.toLowerCase()}.`}
-            icon={BarChart3}
+            icon={
+              BarChart3
+            }
             neutral
           />
         </section>
@@ -2142,55 +2964,61 @@ export default function TransactionsPage() {
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
 
-          {/* Left Column */}
+          {/* Left */}
 
-          <div className="min-w-0 space-y-6">
+          <div className="space-y-6">
 
-            {/* Money Movement Chart */}
+            {/* Chart */}
 
-            <section className="w-full border border-gray-200 bg-white">
-              <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <section className="w-full max-w-none border border-gray-200 bg-white">
+              <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
                 <div>
                   <p className="text-sm font-semibold text-gray-900">
                     Money In &amp; Out
                   </p>
 
                   <p className="mt-1 text-xs text-gray-400">
-                    {selectedCurrency} movement for {period.label.toLowerCase()}.
+                    {selectedCurrency} movement for{' '}
+                    {period.label.toLowerCase()}.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-4 text-[10px] text-gray-500">
+                <div className="flex items-center gap-3 text-[10px] text-gray-400">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
-                    Money received
+                    <span className="h-2 w-2 bg-emerald-900" />
+                    Money in
                   </span>
 
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
-                    Money spent
+                    <span className="h-2 w-2 bg-red-600" />
+                    Money out
                   </span>
                 </div>
               </div>
 
-              <div className="p-4 sm:p-6">
+              <div className="p-5 sm:p-6">
                 {loading ? (
                   <div className="flex h-64 items-end gap-3">
-                    {Array.from({ length: 8 }).map((_, index) => (
-                      <div
-                        key={index}
-                        className="flex-1 animate-pulse bg-gray-100"
-                        style={{
-                          height: `${30 + (index % 4) * 15}%`,
-                        }}
-                      />
-                    ))}
+                    {Array.from(
+                      {
+                        length: 8,
+                      }
+                    ).map(
+                      (_, index) => (
+                        <div
+                          key={
+                            index
+                          }
+                          className="flex-1 animate-pulse bg-gray-100"
+                          style={{
+                            height: `${30 + (index % 4) * 15}%`,
+                          }}
+                        />
+                      )
+                    )}
                   </div>
-                ) : chartPoints.every(
-                    (point) =>
-                      point.moneyIn === 0 &&
-                      point.moneyOut === 0
-                  ) ? (
+                ) : chartPoints.length ===
+                  0 ? (
                   <div className="flex h-64 items-center justify-center">
                     <div className="text-center">
                       <p className="text-sm font-medium text-gray-900">
@@ -2198,179 +3026,42 @@ export default function TransactionsPage() {
                       </p>
 
                       <p className="mt-1 text-xs text-gray-400">
-                        Add a transaction or import a bank statement.
+                        Add a manual transaction or import an NGN bank statement.
                       </p>
                     </div>
                   </div>
                 ) : (
                   <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={chartPoints}
-                        margin={{
-                          top: 8,
-                          right: 12,
-                          left: 0,
-                          bottom: 0,
-                        }}
-                      >
+                      <AreaChart data={chartPoints} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                         <defs>
-                          <linearGradient
-                            id="transactions-income-fill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="5%"
-                              stopColor="#16A34A"
-                              stopOpacity={0.25}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#16A34A"
-                              stopOpacity={0.02}
-                            />
+                          <linearGradient id="transactions-income-fill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#16A34A" stopOpacity={0.24} />
+                            <stop offset="95%" stopColor="#16A34A" stopOpacity={0.02} />
                           </linearGradient>
-
-                          <linearGradient
-                            id="transactions-expenses-fill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="5%"
-                              stopColor="#DC2626"
-                              stopOpacity={0.2}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#DC2626"
-                              stopOpacity={0.02}
-                            />
+                          <linearGradient id="transactions-expense-fill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#DC2626" stopOpacity={0.20} />
+                            <stop offset="95%" stopColor="#DC2626" stopOpacity={0.02} />
                           </linearGradient>
                         </defs>
-
-                        <CartesianGrid
-                          vertical={false}
-                          stroke="#E5E7EB"
-                          strokeDasharray="3 3"
-                        />
-
-                        <XAxis
-                          dataKey="label"
-                          interval="preserveStartEnd"
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{
-                            fill: '#6B7280',
-                            fontSize: 10,
-                          }}
-                          tickMargin={10}
-                        />
-
-                        <YAxis
-                          width={55}
-                          domain={[0, 'auto']}
-                          axisLine={false}
-                          tickLine={false}
-                          tickCount={4}
-                          tick={{
-                            fill: '#9CA3AF',
-                            fontSize: 9,
-                          }}
-                          tickFormatter={(value: number) => {
-                            if (value >= 1000000) {
-                              return `${(value / 1000000).toFixed(1)}m`;
-                            }
-
-                            if (value >= 1000) {
-                              return `${(value / 1000).toFixed(0)}k`;
-                            }
-
-                            return value.toLocaleString();
-                          }}
-                        />
-
+                        <CartesianGrid vertical={false} stroke="#E5E7EB" strokeDasharray="3 3" />
+                        <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 10 }} tickMargin={9} minTickGap={18} />
+                        <YAxis width={54} domain={[0, 'auto']} axisLine={false} tickLine={false} tickCount={4} tick={{ fill: '#9CA3AF', fontSize: 9 }} tickFormatter={(value: number) => value >= 1000000 ? `${(value / 1000000).toFixed(1)}m` : value >= 1000 ? `${(value / 1000).toFixed(0)}k` : String(value)} />
                         <Tooltip
-                          cursor={{
-                            stroke: '#CBD5E1',
-                            strokeDasharray: '4 4',
-                          }}
-                          content={({ active, label }) => {
-                            if (!active) return null;
-
-                            const point = chartPoints.find(
-                              (item) =>
-                                item.label === String(label)
-                            );
-
-                            if (!point) return null;
-
-                            return (
-                              <div className="min-w-[170px] border border-gray-200 bg-white p-3 shadow-lg">
-                                <p className="mb-2 text-xs font-semibold text-gray-900">
-                                  {point.label}
+                          cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }}
+                          content={({ active, payload, label }) => active && payload?.length ? (
+                            <div className="border border-gray-200 bg-white px-3 py-2 shadow-lg">
+                              <p className="mb-2 text-[10px] font-semibold text-gray-500">{label}</p>
+                              {payload.map((item) => (
+                                <p key={String(item.dataKey)} className="text-xs font-medium" style={{ color: item.color }}>
+                                  {item.dataKey === 'moneyIn' ? 'Money received' : 'Money spent'}: {formatCurrency(Number(item.value || 0), selectedCurrency)}
                                 </p>
-
-                                <div className="flex items-center justify-between gap-4 text-xs">
-                                  <span className="text-gray-500">
-                                    Money received
-                                  </span>
-
-                                  <span className="font-semibold text-[#16A34A]">
-                                    {formatCurrency(
-                                      point.moneyIn,
-                                      selectedCurrency
-                                    )}
-                                  </span>
-                                </div>
-
-                                <div className="mt-2 flex items-center justify-between gap-4 text-xs">
-                                  <span className="text-gray-500">
-                                    Money spent
-                                  </span>
-
-                                  <span className="font-semibold text-[#DC2626]">
-                                    {formatCurrency(
-                                      point.moneyOut,
-                                      selectedCurrency
-                                    )}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          }}
+                              ))}
+                            </div>
+                          ) : null}
                         />
-
-                        <Area
-                          type="monotone"
-                          dataKey="moneyIn"
-                          name="Money received"
-                          stroke="#16A34A"
-                          strokeWidth={2}
-                          fill="url(#transactions-income-fill)"
-                          activeDot={{
-                            r: 4,
-                            strokeWidth: 0,
-                          }}
-                        />
-
-                        <Area
-                          type="monotone"
-                          dataKey="moneyOut"
-                          name="Money spent"
-                          stroke="#DC2626"
-                          strokeWidth={2}
-                          fill="url(#transactions-expenses-fill)"
-                          activeDot={{
-                            r: 4,
-                            strokeWidth: 0,
-                          }}
-                        />
+                        <Area type="monotone" dataKey="moneyIn" name="Money received" stroke="#16A34A" strokeWidth={2.5} fill="url(#transactions-income-fill)" activeDot={{ r: 4 }} />
+                        <Area type="monotone" dataKey="moneyOut" name="Money spent" stroke="#DC2626" strokeWidth={2.5} fill="url(#transactions-expense-fill)" activeDot={{ r: 4 }} />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -2378,14 +3069,15 @@ export default function TransactionsPage() {
               </div>
             </section>
 
-            {/* Transaction Ledger */}
+            {/* Transactions */}
 
-            <section className="min-w-0 border border-gray-200 bg-white">
+            <section className="border border-gray-200 bg-white">
 
               {/* Toolbar */}
 
               <div className="border-b border-gray-200 px-5 py-5 sm:px-6">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+
                   <div>
                     <p className="text-sm font-semibold text-gray-900">
                       Transaction ledger
@@ -2398,31 +3090,52 @@ export default function TransactionsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+
                     <button
                       type="button"
-                      onClick={() => setFilterOpen((open) => !open)}
+                      onClick={() =>
+                        setFilterOpen(
+                          (open) =>
+                            !open
+                        )
+                      }
                       className={`flex h-9 items-center gap-2 border px-3 text-xs font-medium transition-colors ${
                         filterOpen
                           ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
                           : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
                       }`}
                     >
-                      <SlidersHorizontal size={14} strokeWidth={1.7} />
+                      <SlidersHorizontal
+                        size={14}
+                        strokeWidth={
+                          1.7
+                        }
+                      />
                       Filters
                     </button>
 
-                    <div className="relative min-w-0 flex-1 sm:flex-none">
+                    <div className="relative">
                       <Search
                         size={14}
-                        strokeWidth={1.7}
+                        strokeWidth={
+                          1.7
+                        }
                         className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
                       />
 
                       <input
                         type="search"
-                        value={search}
-                        onChange={(event) =>
-                          setSearch(event.target.value)
+                        value={
+                          search
+                        }
+                        onChange={(
+                          event
+                        ) =>
+                          setSearch(
+                            event
+                              .target
+                              .value
+                          )
                         }
                         placeholder="Search transactions..."
                         className="h-9 w-full border border-gray-200 bg-white pl-9 pr-3 text-xs text-gray-700 outline-none placeholder:text-gray-400 focus:border-emerald-900 sm:w-64"
@@ -2433,27 +3146,46 @@ export default function TransactionsPage() {
 
                 {filterOpen && (
                   <div className="mt-5 grid grid-cols-1 gap-4 border-t border-gray-100 pt-5 sm:grid-cols-2 lg:grid-cols-3">
+
                     <FilterSelect
                       label="Category"
-                      value={selectedCategory}
-                      options={categoryOptions}
-                      onChange={setSelectedCategory}
+                      value={
+                        selectedCategory
+                      }
+                      options={
+                        categoryOptions
+                      }
+                      onChange={
+                        setSelectedCategory
+                      }
                     />
 
                     <FilterSelect
                       label="Account"
-                      value={selectedAccount}
-                      options={accountOptions}
-                      onChange={setSelectedAccount}
+                      value={
+                        selectedAccount
+                      }
+                      options={
+                        accountOptions
+                      }
+                      onChange={
+                        setSelectedAccount
+                      }
                     />
 
                     <div className="flex items-end">
                       <button
                         type="button"
                         onClick={() => {
-                          setSearch('');
-                          setSelectedCategory('All categories');
-                          setSelectedAccount('All accounts');
+                          setSearch(
+                            ''
+                          );
+                          setSelectedCategory(
+                            'All categories'
+                          );
+                          setSelectedAccount(
+                            'All accounts'
+                          );
                         }}
                         className="h-9 w-full border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50"
                       >
@@ -2463,22 +3195,38 @@ export default function TransactionsPage() {
                   </div>
                 )}
 
-                {selectedTransactions.length > 0 && (
+                {selectedTransactions.length >
+                  0 && (
                   <div className="mt-4 flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs text-gray-500">
-                      {selectedTransactions.length} selected
+                      {
+                        selectedTransactions.length
+                      }{' '}
+                      selected
                     </p>
 
                     <button
                       type="button"
-                      onClick={handleExportSelected}
-                      disabled={!canExport}
+                      onClick={
+                        handleExportSelected
+                      }
+                      disabled={
+                        !canExport
+                      }
                       className="flex h-8 items-center justify-center gap-2 border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {canExport ? (
-                        <Download size={13} />
+                        <Download
+                          size={
+                            13
+                          }
+                        />
                       ) : (
-                        <Lock size={13} />
+                        <Lock
+                          size={
+                            13
+                          }
+                        />
                       )}
                       Export selected
                     </button>
@@ -2486,17 +3234,21 @@ export default function TransactionsPage() {
                 )}
               </div>
 
-              {/* Desktop Ledger */}
+              {/* Desktop */}
 
               <div className="hidden max-h-[620px] w-full overflow-auto md:block">
                 <table className="w-full min-w-[760px] border-collapse">
                   <thead className="sticky top-0 z-10 bg-gray-50">
-                    <tr className="border-b border-gray-100">
+                    <tr className="border-b border-gray-100 bg-gray-50/95">
                       <th className="w-12 px-5 py-3 text-left">
                         <input
                           type="checkbox"
-                          checked={allVisibleSelected}
-                          onChange={toggleSelectAll}
+                          checked={
+                            allVisibleSelected
+                          }
+                          onChange={
+                            toggleSelectAll
+                          }
                           className="h-3.5 w-3.5 accent-emerald-900"
                           aria-label="Select all visible transactions"
                         />
@@ -2522,326 +3274,424 @@ export default function TransactionsPage() {
 
                   <tbody className="divide-y divide-gray-100">
                     {loading ? (
-                      Array.from({ length: 6 }).map((_, index) => (
-                        <tr key={index}>
-                          <td className="px-5 py-4">
-                            <div className="h-3 w-3 animate-pulse bg-gray-100" />
-                          </td>
+                      Array.from(
+                        {
+                          length: 6,
+                        }
+                      ).map(
+                        (
+                          _,
+                          index
+                        ) => (
+                          <tr
+                            key={
+                              index
+                            }
+                          >
+                            <td className="px-5 py-4">
+                              <div className="h-3 w-3 animate-pulse bg-gray-100" />
+                            </td>
 
-                          <td className="px-3 py-4">
-                            <div className="h-4 w-40 animate-pulse bg-gray-100" />
-                            <div className="mt-2 h-2.5 w-24 animate-pulse bg-gray-100" />
-                          </td>
+                            <td className="px-3 py-4">
+                              <div className="h-4 w-40 animate-pulse bg-gray-100" />
+                              <div className="mt-2 h-2.5 w-24 animate-pulse bg-gray-100" />
+                            </td>
 
-                          <td className="px-3 py-4">
-                            <div className="h-4 w-20 animate-pulse bg-gray-100" />
-                          </td>
+                            <td className="px-3 py-4">
+                              <div className="h-4 w-20 animate-pulse bg-gray-100" />
+                            </td>
 
-                          <td className="px-3 py-4">
-                            <div className="h-4 w-24 animate-pulse bg-gray-100" />
-                          </td>
+                            <td className="px-3 py-4">
+                              <div className="h-4 w-24 animate-pulse bg-gray-100" />
+                            </td>
 
-                          <td className="px-3 py-4 text-right">
-                            <div className="ml-auto h-4 w-24 animate-pulse bg-gray-100" />
-                          </td>
-                        </tr>
-                      ))
-                    ) : filteredTransactions.length === 0 ? (
+                            <td className="px-3 py-4 text-right">
+                              <div className="ml-auto h-4 w-24 animate-pulse bg-gray-100" />
+                            </td>
+                          </tr>
+                        )
+                      )
+                    ) : filteredTransactions.length ===
+                      0 ? (
                       <tr>
-                        <td colSpan={5}>
+                        <td
+                          colSpan={
+                            5
+                          }
+                        >
                           <div className="px-5 py-16 text-center">
                             <EmptyTransactions
-                              onAdd={openAddTransaction}
-                              onImport={openStatementModal}
+                              onAdd={
+                                openAddTransaction
+                              }
+                              onImport={
+                                openStatementModal
+                              }
                             />
                           </div>
                         </td>
                       </tr>
                     ) : (
-                      filteredTransactions.map((transaction) => (
-                        <tr
-                          key={transaction.id}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`View receipt for ${transaction.description}`}
-                          onClick={() => openReceipt(transaction)}
-                          onKeyDown={(event) => {
-                            if (
-                              event.key === 'Enter' ||
-                              event.key === ' '
-                            ) {
-                              event.preventDefault();
-                              openReceipt(transaction);
+                      filteredTransactions.map(
+                        (
+                          transaction
+                        ) => (
+                          <tr
+                            key={
+                              transaction.id
                             }
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-gray-50/70 focus:bg-emerald-50/50 focus:outline-none"
-                        >
-                          <td
-                            className="px-5 py-4"
-                            onClick={(event) => event.stopPropagation()}
+                            className="cursor-pointer transition-colors hover:bg-gray-50/70 focus-within:bg-gray-50/70"
+                            onClick={() => { setSelectedReceipt(transaction); setReceiptMessage(''); }}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedReceipt(transaction); setReceiptMessage(''); } }}
                           >
-                            <input
-                              type="checkbox"
-                              checked={selectedTransactions.includes(
-                                transaction.id
-                              )}
-                              onChange={() =>
-                                toggleTransaction(transaction.id)
-                              }
-                              className="h-3.5 w-3.5 accent-emerald-900"
-                              aria-label={`Select ${transaction.description}`}
-                            />
-                          </td>
-
-                          <td className="px-3 py-4">
-                            <div className="flex items-center gap-3">
-                              <div
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                                  transaction.type === 'income'
-                                    ? 'bg-emerald-50 text-emerald-900'
-                                    : 'bg-gray-100 text-gray-500'
-                                }`}
-                              >
-                                {transaction.type === 'income' ? (
-                                  <ArrowDownRight size={16} strokeWidth={1.7} />
-                                ) : (
-                                  <ArrowUpRight size={16} strokeWidth={1.7} />
+                            <td className="px-5 py-4">
+                              <input
+                                type="checkbox"
+                                onClick={(event) => event.stopPropagation()}
+                                checked={selectedTransactions.includes(
+                                  transaction.id
                                 )}
-                              </div>
+                                onChange={() =>
+                                  toggleTransaction(
+                                    transaction.id
+                                  )
+                                }
+                                className="h-3.5 w-3.5 accent-emerald-900"
+                                aria-label={`Select ${transaction.description}`}
+                              />
+                            </td>
 
-                              <div className="min-w-0">
-                                <p className="max-w-[260px] truncate text-sm font-medium text-gray-900">
-                                  {transaction.description}
-                                </p>
+                            <td className="px-3 py-4">
+                              <div className="flex items-center gap-3">
+                                <div
+                                  className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                                    transaction.type ===
+                                    'income'
+                                      ? 'bg-emerald-50 text-emerald-900'
+                                      : 'bg-gray-100 text-gray-500'
+                                  }`}
+                                >
+                                  {transaction.type ===
+                                  'income' ? (
+                                    <ArrowDownRight
+                                      size={
+                                        16
+                                      }
+                                      strokeWidth={
+                                        1.7
+                                      }
+                                    />
+                                  ) : (
+                                    <ArrowUpRight
+                                      size={
+                                        16
+                                      }
+                                      strokeWidth={
+                                        1.7
+                                      }
+                                    />
+                                  )}
+                                </div>
 
-                                <div className="mt-1 flex flex-wrap items-center gap-2">
-                                  <span className="text-[10px] text-gray-400">
-                                    {transaction.reference}
-                                  </span>
+                                <div className="min-w-0">
+                                  <p className="max-w-[260px] truncate text-sm font-medium text-gray-900">
+                                    {
+                                      transaction.description
+                                    }
+                                  </p>
 
-                                  <span className="text-[10px] text-gray-300">
-                                    •
-                                  </span>
+                                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                                    <span className="text-[10px] text-gray-400">
+                                      {
+                                        transaction.reference
+                                      }
+                                    </span>
 
-                                  <span className="text-[10px] text-gray-400">
-                                    {transaction.source === 'manual'
-                                      ? 'Manual'
-                                      : transaction.source === 'statement_import'
-                                        ? 'Statement import'
-                                        : transaction.source === 'bank_sync'
-                                          ? 'Legacy synced record'
-                                          : transaction.source === 'inventory_sale'
-                                            ? 'Inventory sale'
-                                            : transaction.source}
-                                  </span>
+                                    <span className="text-[10px] text-gray-300">
+                                      •
+                                    </span>
 
-                                  <span className="text-[10px] text-gray-300">
-                                    •
-                                  </span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {
+                                        transaction.source ===
+                                        'manual'
+                                          ? 'Manual'
+                                          : transaction.source ===
+                                              'statement_import'
+                                            ? 'Statement import'
+                                            : transaction.source ===
+                                                'bank_sync'
+                                              ? 'Legacy synced record'
+                                              : transaction.source ===
+                                                  'inventory_sale'
+                                                ? 'Inventory sale'
+                                              : transaction.source
+                                      }
+                                    </span>
 
-                                  <span className="text-[10px] text-gray-400">
-                                    {transaction.currency}
-                                  </span>
+                                    <span className="text-[10px] text-gray-300">
+                                      •
+                                    </span>
 
-                                  <span className="text-[10px] text-gray-300">
-                                    •
-                                  </span>
-
-                                  <span className="text-[10px] text-gray-400">
-                                    {formatTransactionDate(transaction.date)}
-                                  </span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {transaction.currency}
+                                    </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {formatTransactionExchangeRate(transaction)}
+                                    </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">
+                                      {formatTransactionDate(transaction.date)}
+                                    </span>
+                                    <span className="text-[10px] text-gray-300">•</span>
+                                    <span className="text-[10px] text-gray-400">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          </td>
+                            </td>
 
-                          <td className="px-3 py-4">
-                            <span className="inline-flex bg-gray-50 px-2 py-1 text-[10px] font-medium text-gray-600">
-                              {transaction.category}
-                            </span>
-                          </td>
+                            <td className="px-3 py-4">
+                              <span className="inline-flex bg-gray-50 px-2 py-1 text-[10px] font-medium text-gray-600">
+                                {
+                                  transaction.category
+                                }
+                              </span>
+                            </td>
 
-                          <td className="px-3 py-4">
-                            <span className="text-xs text-gray-500">
-                              {transaction.accountLabel}
-                            </span>
-                          </td>
+                            <td className="px-3 py-4">
+                              <span className="text-xs text-gray-500">
+                                {
+                                  transaction.accountLabel
+                                }
+                              </span>
+                            </td>
 
-                          <td className="px-3 py-4 text-right">
-                            <p
-                              className={`text-sm font-semibold ${
-                                transaction.type === 'income'
-                                  ? 'text-emerald-900'
-                                  : 'text-gray-900'
-                              }`}
-                            >
-                              {transaction.type === 'income' ? '+' : '-'}
-                              {formatCurrency(
-                                transaction.amount,
-                                transaction.currency
-                              )}
-                            </p>
-
-                            {transaction.currency === 'XOF' &&
-                              transaction.hasValidConversion &&
-                              transaction.amountBase !== null && (
-                                <p className="mt-1 text-[10px] text-gray-400">
-                                  NGN equivalent:{' '}
-                                  {formatCurrency(transaction.amountBase)}
-                                </p>
-                              )}
-                          </td>
-                        </tr>
-                      ))
+                            <td className="px-3 py-4 text-right">
+                              <p
+                                className={`text-sm font-semibold ${
+                                  transaction.type ===
+                                  'income'
+                                    ? 'text-emerald-900'
+                                    : 'text-gray-900'
+                                }`}
+                              >
+                                {transaction.type ===
+                                'income'
+                                  ? '+'
+                                  : '-'}
+                                {
+                                  formatCurrency(
+                                    transaction.amount,
+                                    transaction.currency
+                                  )
+                                }
+                              </p>
+                              {transaction.currency === 'XOF' &&
+                                transaction.hasValidConversion &&
+                                transaction.amountBase !== null && (
+                                  <p className="mt-1 text-[10px] text-gray-400">
+                                    NGN equivalent: {formatCurrency(transaction.amountBase)}
+                                  </p>
+                                )}
+                            </td>
+                          </tr>
+                        )
+                      )
                     )}
                   </tbody>
                 </table>
               </div>
 
-              {/* Mobile Ledger */}
+              {/* Mobile */}
 
               <div className="max-h-[620px] divide-y divide-gray-100 overflow-y-auto md:hidden">
                 {loading ? (
-                  Array.from({ length: 5 }).map((_, index) => (
-                    <div key={index} className="px-5 py-5">
-                      <div className="h-4 w-44 animate-pulse bg-gray-100" />
-                      <div className="mt-3 h-3 w-28 animate-pulse bg-gray-100" />
-                    </div>
-                  ))
-                ) : filteredTransactions.length === 0 ? (
+                  Array.from(
+                    {
+                      length: 5,
+                    }
+                  ).map(
+                    (
+                      _,
+                      index
+                    ) => (
+                      <div
+                        key={
+                          index
+                        }
+                        className="px-5 py-5"
+                      >
+                        <div className="h-4 w-44 animate-pulse bg-gray-100" />
+                        <div className="mt-3 h-3 w-28 animate-pulse bg-gray-100" />
+                      </div>
+                    )
+                  )
+                ) : filteredTransactions.length ===
+                  0 ? (
                   <div className="px-5 py-16 text-center">
                     <EmptyTransactions
-                      onAdd={openAddTransaction}
-                      onImport={openStatementModal}
+                      onAdd={
+                        openAddTransaction
+                      }
+                      onImport={
+                        openStatementModal
+                      }
                     />
                   </div>
                 ) : (
-                  filteredTransactions.map((transaction) => (
-                    <div
-                      key={transaction.id}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`View receipt for ${transaction.description}`}
-                      onClick={() => openReceipt(transaction)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === 'Enter' ||
-                          event.key === ' '
-                        ) {
-                          event.preventDefault();
-                          openReceipt(transaction);
+                  filteredTransactions.map(
+                    (
+                      transaction
+                    ) => (
+                      <div
+                        key={
+                          transaction.id
                         }
-                      }}
-                      className="cursor-pointer px-5 py-4 transition-colors hover:bg-gray-50 focus:bg-emerald-50/50 focus:outline-none"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <input
-                            type="checkbox"
-                            checked={selectedTransactions.includes(
-                              transaction.id
-                            )}
-                            onClick={(event) => event.stopPropagation()}
-                            onChange={() =>
-                              toggleTransaction(transaction.id)
-                            }
-                            className="h-3.5 w-3.5 shrink-0 accent-emerald-900"
-                            aria-label={`Select ${transaction.description}`}
-                          />
+                        className="cursor-pointer px-5 py-4 transition-colors hover:bg-gray-50/70"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => { setSelectedReceipt(transaction); setReceiptMessage(''); }}
+                        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedReceipt(transaction); setReceiptMessage(''); } }}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <input
+                              type="checkbox"
+                              onClick={(event) => event.stopPropagation()}
+                              checked={selectedTransactions.includes(
+                                transaction.id
+                              )}
+                              onChange={() =>
+                                toggleTransaction(
+                                  transaction.id
+                                )
+                              }
+                              className="h-3.5 w-3.5 shrink-0 accent-emerald-900"
+                              aria-label={`Select ${transaction.description}`}
+                            />
 
-                          <div
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                              transaction.type === 'income'
-                                ? 'bg-emerald-50 text-emerald-900'
-                                : 'bg-gray-100 text-gray-500'
-                            }`}
-                          >
-                            {transaction.type === 'income' ? (
-                              <ArrowDownRight size={16} strokeWidth={1.7} />
-                            ) : (
-                              <ArrowUpRight size={16} strokeWidth={1.7} />
-                            )}
-                          </div>
+                            <div
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                                transaction.type ===
+                                'income'
+                                  ? 'bg-emerald-50 text-emerald-900'
+                                  : 'bg-gray-100 text-gray-500'
+                              }`}
+                            >
+                              {transaction.type ===
+                              'income' ? (
+                                <ArrowDownRight
+                                  size={
+                                    16
+                                  }
+                                  strokeWidth={
+                                    1.7
+                                  }
+                                />
+                              ) : (
+                                <ArrowUpRight
+                                  size={
+                                    16
+                                  }
+                                  strokeWidth={
+                                    1.7
+                                  }
+                                />
+                              )}
+                            </div>
 
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-gray-900">
-                              {transaction.description}
-                            </p>
-
-                            <p className="mt-1 text-[10px] text-gray-400">
-                              {transaction.category} · {transaction.accountLabel}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="shrink-0 text-right">
-                          <p
-                            className={`text-sm font-semibold ${
-                              transaction.type === 'income'
-                                ? 'text-emerald-900'
-                                : 'text-gray-900'
-                            }`}
-                          >
-                            {transaction.type === 'income' ? '+' : '-'}
-                            {formatCurrency(
-                              transaction.amount,
-                              transaction.currency
-                            )}
-                          </p>
-
-                          {transaction.currency === 'XOF' &&
-                            transaction.hasValidConversion &&
-                            transaction.amountBase !== null && (
-                              <p className="mt-1 text-[10px] text-gray-400">
-                                NGN equivalent:{' '}
-                                {formatCurrency(transaction.amountBase)}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-gray-900">
+                                {
+                                  transaction.description
+                                }
                               </p>
-                            )}
+
+                              <p className="mt-1 text-[10px] text-gray-400">
+                                {
+                                  transaction.category
+                                }{' '}
+                                ·{' '}
+                                {
+                                  transaction.accountLabel
+                                }
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <p
+                              className={`text-sm font-semibold ${
+                                transaction.type ===
+                                'income'
+                                  ? 'text-emerald-900'
+                                  : 'text-gray-900'
+                              }`}
+                            >
+                              {transaction.type ===
+                              'income'
+                                ? '+'
+                                : '-'}
+                              {
+                                formatCurrency(
+                                  transaction.amount,
+                                  transaction.currency
+                                )
+                              }
+                            </p>
+                            {transaction.currency === 'XOF' &&
+                              transaction.hasValidConversion &&
+                              transaction.amountBase !== null && (
+                                <p className="mt-1 text-[10px] text-gray-400">
+                                  NGN equivalent: {formatCurrency(transaction.amountBase)}
+                                </p>
+                              )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex items-center justify-between pl-[84px]">
+                          <span className="truncate text-[10px] text-gray-400">
+                            {
+                              transaction.reference
+                            }
+                          </span>
+
+                          <span className="text-right text-[10px] text-gray-400">
+                            <span className="block">{transaction.currency}</span>
+                            <span className="block">{formatTransactionExchangeRate(transaction)}</span>
+                            <span className="block">{formatTransactionDate(transaction.date)}</span>
+                            <span className="block">Recorded {formatEntryTimestamp(transaction.createdAt)}</span>
+                          </span>
                         </div>
                       </div>
-
-                      <div className="mt-3 flex items-center justify-between gap-3 pl-[84px]">
-                        <span className="truncate text-[10px] text-gray-400">
-                          {transaction.reference}
-                        </span>
-
-                        <span className="shrink-0 text-right text-[10px] text-gray-400">
-                          {formatTransactionDate(transaction.date)}
-                        </span>
-                      </div>
-
-                      <div className="mt-2 flex items-center justify-between pl-[84px]">
-                        <span className="text-[10px] text-gray-400">
-                          {transaction.source === 'bank_sync'
-                            ? 'Legacy synced record'
-                            : transaction.source === 'statement_import'
-                              ? 'Statement import'
-                              : transaction.source === 'manual'
-                                ? 'Manual'
-                                : transaction.source}
-                        </span>
-
-                        <span className="text-[10px] text-gray-400">
-                          {transaction.currency}
-                        </span>
-                      </div>
-                    </div>
-                  ))
+                    )
+                  )
                 )}
               </div>
 
-              {/* Ledger Footer */}
+              {/* Footer */}
 
               <div className="flex flex-col gap-2 border-t border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <p className="text-[10px] text-gray-400">
-                  Showing {filteredTransactions.length} of{' '}
+                  Showing{' '}
+                  {
+                    filteredTransactions.length
+                  }{' '}
+                  of{' '}
                   {
                     transactions.filter(
-                      (transaction) =>
-                        transaction.currency === selectedCurrency
+                      (
+                        transaction
+                      ) =>
+                        transaction.currency ===
+                        selectedCurrency
                     ).length
                   }{' '}
-                  {selectedCurrency} transactions
+                  {selectedCurrency}{' '}
+                  transactions
                 </p>
 
                 <div className="flex items-center gap-4 text-[10px]">
@@ -2851,16 +3701,24 @@ export default function TransactionsPage() {
 
                   <span
                     className={`font-semibold ${
-                      netMovement >= 0
+                      netMovement >=
+                      0
                         ? 'text-emerald-900'
                         : 'text-red-600'
                     }`}
                   >
-                    {netMovement >= 0 ? '+' : '-'}
-                    {formatCurrency(
-                      Math.abs(netMovement),
-                      selectedCurrency
-                    )}
+                    {netMovement >=
+                    0
+                      ? '+'
+                      : '-'}
+                    {
+                      formatCurrency(
+                        Math.abs(
+                          netMovement
+                        ),
+                        selectedCurrency
+                      )
+                    }
                   </span>
                 </div>
               </div>
@@ -2869,9 +3727,9 @@ export default function TransactionsPage() {
 
           {/* Right Column */}
 
-          <div className="min-w-0 space-y-6">
+          <div className="space-y-6">
 
-            {/* Monietar Insight */}
+            {/* Insight */}
 
             <section className="border border-gray-200 bg-emerald-900 text-white">
               <div className="border-b border-white/10 px-5 py-5">
@@ -2887,18 +3745,27 @@ export default function TransactionsPage() {
                   </div>
 
                   <div className="flex h-9 w-9 items-center justify-center border border-white/10 bg-white/5">
-                    <Zap size={17} strokeWidth={1.7} />
+                    <Zap
+                      size={17}
+                      strokeWidth={
+                        1.7
+                      }
+                    />
                   </div>
                 </div>
               </div>
 
               <div className="p-5">
                 <p className="text-lg font-medium leading-7">
-                  {insightHeadline}
+                  {
+                    insightHeadline
+                  }
                 </p>
 
                 <p className="mt-4 text-sm leading-6 text-emerald-100">
-                  {insightDescription}
+                  {
+                    insightDescription
+                  }
 
                   {largestExpenseCategory &&
                     ` ${largestExpenseCategory[0]} is where you spent the most during this period, at ${formatCurrency(
@@ -2921,18 +3788,25 @@ export default function TransactionsPage() {
                     </span>
 
                     <span className="text-sm font-semibold">
-                      {netMovement >= 0 ? '+' : '-'}
-                      {formatCurrency(
-                        Math.abs(netMovement),
-                        selectedCurrency
-                      )}
+                      {netMovement >=
+                      0
+                        ? '+'
+                        : '-'}
+                      {
+                        formatCurrency(
+                          Math.abs(
+                            netMovement
+                          ),
+                          selectedCurrency
+                        )
+                      }
                     </span>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Money In & Out */}
+            {/* Money Movement */}
 
             <section className="border border-gray-200 bg-white">
               <div className="border-b border-gray-200 px-5 py-5">
@@ -2947,27 +3821,39 @@ export default function TransactionsPage() {
 
               <div className="p-5">
                 <MovementRow
-                  icon={ArrowDownRight}
+                  icon={
+                    ArrowDownRight
+                  }
                   label="Money in"
                   value={formatCurrency(
                     totalMoneyIn,
                     selectedCurrency
                   )}
-                  percentage={totalMoneyIn > 0 ? 100 : 0}
+                  percentage={
+                    totalMoneyIn >
+                    0
+                      ? 100
+                      : 0
+                  }
                   positive
                 />
 
                 <MovementRow
-                  icon={ArrowUpRight}
+                  icon={
+                    ArrowUpRight
+                  }
                   label="Money out"
                   value={formatCurrency(
                     totalMoneyOut,
                     selectedCurrency
                   )}
                   percentage={
-                    totalMoneyIn > 0
+                    totalMoneyIn >
+                    0
                       ? Math.round(
-                          (totalMoneyOut / totalMoneyIn) * 100
+                          (totalMoneyOut /
+                            totalMoneyIn) *
+                            100
                         )
                       : 0
                   }
@@ -2981,16 +3867,24 @@ export default function TransactionsPage() {
 
                     <span
                       className={`text-sm font-semibold ${
-                        netMovement >= 0
+                        netMovement >=
+                        0
                           ? 'text-emerald-900'
                           : 'text-red-600'
                       }`}
                     >
-                      {netMovement >= 0 ? '+' : '-'}
-                      {formatCurrency(
-                        Math.abs(netMovement),
-                        selectedCurrency
-                      )}
+                      {netMovement >=
+                      0
+                        ? '+'
+                        : '-'}
+                      {
+                        formatCurrency(
+                          Math.abs(
+                            netMovement
+                          ),
+                          selectedCurrency
+                        )
+                      }
                     </span>
                   </div>
                 </div>
@@ -3011,6 +3905,7 @@ export default function TransactionsPage() {
               </div>
 
               <div className="divide-y divide-gray-100">
+
                 <button
                   type="button"
                   onClick={() => openAddTransaction()}
@@ -3018,7 +3913,12 @@ export default function TransactionsPage() {
                 >
                   <div className="flex items-center gap-3">
                     <div className="flex h-8 w-8 items-center justify-center bg-gray-50 text-gray-500">
-                      <Receipt size={15} strokeWidth={1.7} />
+                      <Receipt
+                        size={15}
+                        strokeWidth={
+                          1.7
+                        }
+                      />
                     </div>
 
                     <div>
@@ -3032,17 +3932,30 @@ export default function TransactionsPage() {
                     </div>
                   </div>
 
-                  <ArrowRight size={14} className="text-gray-400" />
+                  <ArrowRight
+                    size={14}
+                    strokeWidth={
+                      1.7
+                    }
+                    className="text-gray-400"
+                  />
                 </button>
 
                 <button
                   type="button"
-                  onClick={openStatementModal}
+                  onClick={
+                    openStatementModal
+                  }
                   className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50"
                 >
                   <div className="flex items-center gap-3">
                     <div className="flex h-8 w-8 items-center justify-center bg-gray-50 text-gray-500">
-                      <FileText size={15} strokeWidth={1.7} />
+                      <FileText
+                        size={15}
+                        strokeWidth={
+                          1.7
+                        }
+                      />
                     </div>
 
                     <div>
@@ -3056,946 +3969,1013 @@ export default function TransactionsPage() {
                     </div>
                   </div>
 
-                  <ArrowRight size={14} className="text-gray-400" />
+                  <ArrowRight
+                    size={14}
+                    strokeWidth={
+                      1.7
+                    }
+                    className="text-gray-400"
+                  />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleExport}
-                  disabled={!canExport}
-                  className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center bg-gray-50 text-gray-500">
-                      {canExport ? (
-                        <Download size={15} strokeWidth={1.7} />
-                      ) : (
-                        <Lock size={15} strokeWidth={1.7} />
-                      )}
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-gray-900">
-                        Export transactions
-                      </p>
-
-                      <p className="mt-0.5 text-[10px] text-gray-400">
-                        {canExport
-                          ? 'Download your transaction records'
-                          : 'Available on Borderless Pro'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <ArrowRight size={14} className="text-gray-400" />
-                </button>
               </div>
             </section>
-
           </div>
         </div>
       </div>
-            {/* =========================================================
-          TRANSACTION RECEIPT
-      ========================================================= */}
+
+      {/* ================================================================== */}
+      {/* Branded transaction receipt */}
+      {/* ================================================================== */}
 
       {selectedReceipt && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/50 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              closeReceipt();
-            }
-          }}
-        >
-          <section
-            id="monietar-transaction-receipt"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="receipt-title"
-            className="my-auto w-full max-w-lg border border-gray-200 bg-white shadow-xl"
-          >
-            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 sm:px-6">
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedReceipt(null); }}>
+          <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto bg-[#f1f5f3] shadow-2xl">
+            <div className="flex items-center justify-between bg-[#064e3b] px-5 py-4 text-white">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-800">
-                  Monietar
-                </p>
-
-                <h3
-                  id="receipt-title"
-                  className="mt-1 text-lg font-semibold text-gray-900"
-                >
-                  Transaction record
-                </h3>
+                <p className="text-lg font-bold tracking-tight">monietar</p>
+                <p className="mt-0.5 text-[9px] font-medium tracking-[0.16em] text-emerald-100">BUSINESS FINANCE, CLEARLY.</p>
               </div>
-
-              <button
-                type="button"
-                onClick={closeReceipt}
-                className="flex h-9 w-9 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900"
-                aria-label="Close receipt"
-              >
-                <X size={18} />
-              </button>
+              <button type="button" onClick={() => setSelectedReceipt(null)} aria-label="Close receipt" className="flex h-9 w-9 items-center justify-center text-emerald-100 hover:bg-white/10"><X size={18} /></button>
             </div>
 
-            <div className="px-5 py-6 sm:px-6">
-              <div className="text-center">
-                <div
-                  className={`mx-auto flex h-12 w-12 items-center justify-center ${
-                    selectedReceipt.type === 'income'
-                      ? 'bg-emerald-50 text-emerald-900'
-                      : 'bg-red-50 text-red-700'
-                  }`}
-                >
-                  {selectedReceipt.type === 'income' ? (
-                    <ArrowDownRight size={22} />
-                  ) : (
-                    <ArrowUpRight size={22} />
-                  )}
-                </div>
-
-                <p className="mt-4 text-xs text-gray-400">
-                  {selectedReceipt.type === 'income'
-                    ? 'Money received'
-                    : 'Money spent'}
-                </p>
-
-                <p
-                  className={`mt-1 text-3xl font-semibold tracking-tight ${
-                    selectedReceipt.type === 'income'
-                      ? 'text-emerald-900'
-                      : 'text-gray-900'
-                  }`}
-                >
-                  {selectedReceipt.type === 'income' ? '+' : '-'}
-                  {formatCurrency(
-                    selectedReceipt.amount,
-                    selectedReceipt.currency
-                  )}
-                </p>
-
-                <span className="mt-3 inline-flex bg-gray-100 px-2.5 py-1 text-[10px] font-medium text-gray-600">
-                  {selectedReceipt.category}
-                </span>
-              </div>
-
-              <div className="my-6 border-t border-dashed border-gray-200" />
-
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-xs text-gray-400">
-                    Description
-                  </span>
-
-                  <span className="max-w-[65%] text-right text-xs font-medium text-gray-800">
-                    {selectedReceipt.description}
-                  </span>
-                </div>
-
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-xs text-gray-400">
-                    Transaction date
-                  </span>
-
-                  <span className="text-right text-xs font-medium text-gray-800">
-                    {formatTransactionDate(selectedReceipt.date)}
-                  </span>
-                </div>
-
-                {selectedReceipt.createdAt && (
-                  <div className="flex items-start justify-between gap-4">
-                    <span className="text-xs text-gray-400">
-                      Recorded on
-                    </span>
-
-                    <span className="text-right text-xs font-medium text-gray-800">
-                      {formatEntryTimestamp(
-                        selectedReceipt.createdAt
-                      )}
-                    </span>
+            <div className="px-4 py-5 sm:px-7">
+              <div className="bg-white px-5 py-7 shadow-sm sm:px-7">
+                <div className="text-center">
+                  <div className={`mx-auto flex h-12 w-12 items-center justify-center rounded-full ${selectedReceipt.type === 'income' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
+                    {selectedReceipt.type === 'income' ? <ArrowDownRight size={23} /> : <ArrowUpRight size={23} />}
                   </div>
-                )}
-
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-xs text-gray-400">
-                    Reference
-                  </span>
-
-                  <span className="max-w-[65%] break-all text-right text-xs font-medium text-gray-800">
-                    {selectedReceipt.reference || 'Not provided'}
-                  </span>
+                  <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-400">{selectedReceipt.type === 'income' ? 'Money received' : 'Money spent'}</p>
+                  <p className={`mt-2 break-words text-3xl font-bold tracking-tight ${selectedReceipt.type === 'income' ? 'text-emerald-800' : 'text-red-600'}`}>
+                    {selectedReceipt.type === 'income' ? '+' : '-'}{formatCurrency(selectedReceipt.amount, selectedReceipt.currency)}
+                  </p>
+                  <span className={`mt-3 inline-flex px-3 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] ${selectedReceipt.type === 'income' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>{selectedReceipt.type === 'income' ? 'Income recorded' : 'Expense recorded'}</span>
                 </div>
 
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-xs text-gray-400">
-                    Account
-                  </span>
-
-                  <span className="text-right text-xs font-medium text-gray-800">
-                    {selectedReceipt.accountLabel}
-                  </span>
-                </div>
-
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-xs text-gray-400">
-                    Currency
-                  </span>
-
-                  <span className="text-right text-xs font-medium text-gray-800">
-                    {selectedReceipt.currency}
-                  </span>
-                </div>
-
-                {selectedReceipt.currency === 'XOF' && (
-                  <>
-                    <div className="flex items-start justify-between gap-4">
-                      <span className="text-xs text-gray-400">
-                        Agreed exchange rate
-                      </span>
-
-                      <span className="text-right text-xs font-medium text-gray-800">
-                        {formatTransactionExchangeRate(
-                          selectedReceipt
-                        )}
-                      </span>
+                <div className="my-6 border-t border-dashed border-gray-200" />
+                <div className="space-y-4">
+                  {[
+                    ['Description', selectedReceipt.description],
+                    ['Category', selectedReceipt.category],
+                    ['Transaction date', formatTransactionDate(selectedReceipt.date)],
+                    ['Recorded on', formatEntryTimestamp(selectedReceipt.createdAt)],
+                    ['Reference', selectedReceipt.reference || '—'],
+                    ['Account', getReceiptAccountLabel(selectedReceipt)],
+                    ['Source', selectedReceipt.source === 'bank_sync' ? 'Legacy synced record' : selectedReceipt.source === 'statement_import' ? 'Statement import' : selectedReceipt.source === 'inventory_sale' ? 'Inventory sale' : 'Manual entry'],
+                    ...(selectedReceipt.currency === 'XOF' ? [
+                      ['Agreed exchange rate', selectedReceipt.hasValidConversion && selectedReceipt.exchangeRate !== null ? `₦${selectedReceipt.exchangeRate.toLocaleString('en-NG')} per XOF` : 'Not recorded'],
+                      ['NGN equivalent', selectedReceipt.hasValidConversion && selectedReceipt.amountBase !== null ? formatCurrency(selectedReceipt.amountBase, 'NGN') : 'Not available'],
+                    ] : []),
+                    ...(selectedReceipt.notes ? [['Notes', selectedReceipt.notes]] : []),
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex items-start justify-between gap-5">
+                      <span className="shrink-0 text-[10px] font-medium uppercase tracking-[0.08em] text-gray-400">{label}</span>
+                      <span className="max-w-[65%] break-words text-right text-xs font-medium leading-5 text-gray-800">{value}</span>
                     </div>
-
-                    {selectedReceipt.hasValidConversion &&
-                      selectedReceipt.amountBase !== null && (
-                        <div className="flex items-start justify-between gap-4">
-                          <span className="text-xs text-gray-400">
-                            NGN equivalent
-                          </span>
-
-                          <span className="text-right text-xs font-semibold text-gray-900">
-                            {formatCurrency(
-                              selectedReceipt.amountBase,
-                              'NGN'
-                            )}
-                          </span>
-                        </div>
-                      )}
-                  </>
-                )}
-
-                {selectedReceipt.notes && (
-                  <div className="border-t border-gray-100 pt-4">
-                    <p className="text-xs text-gray-400">
-                      Notes
-                    </p>
-
-                    <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-gray-700">
-                      {selectedReceipt.notes}
-                    </p>
-                  </div>
-                )}
+                  ))}
+                </div>
+                <div className="my-6 border-t border-dashed border-gray-200" />
+                <p className="text-center text-[10px] leading-5 text-gray-400">This receipt confirms that the transaction was recorded in Monietar. It is not independent confirmation from a bank or payment provider.</p>
+                <div className="mt-5 text-center">
+                  <p className="text-sm font-bold tracking-tight text-emerald-900">monietar</p>
+                  <p className="mt-1 text-[9px] text-gray-400">monietar.com.ng</p>
+                </div>
               </div>
 
-              <div className="my-6 border-t border-dashed border-gray-200" />
-
-              <p className="text-center text-[10px] leading-5 text-gray-400">
-                This is a transaction record saved in Monietar.
-                It is not a bank-issued payment confirmation.
-              </p>
-
-              {receiptNotice && (
-                <p
-                  role="status"
-                  className="mt-4 text-center text-xs text-emerald-800"
-                >
-                  {receiptNotice}
-                </p>
-              )}
+              {receiptMessage && <p className="mt-3 text-center text-xs text-gray-600">{receiptMessage}</p>}
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button type="button" onClick={handleShareReceipt} disabled={receiptBusy} className="flex h-11 items-center justify-center gap-2 bg-[#064e3b] px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"><Upload size={15} />{receiptBusy ? 'Preparing…' : 'Share receipt'}</button>
+                <button type="button" onClick={handleDownloadReceipt} disabled={receiptBusy} className="flex h-11 items-center justify-center gap-2 border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60"><Download size={15} />Download PNG</button>
+                <button type="button" onClick={handlePrintReceipt} disabled={receiptBusy} className="col-span-2 flex h-10 items-center justify-center gap-2 border border-gray-200 bg-white text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"><FileText size={14} />Print / Save as PDF</button>
+              </div>
             </div>
-
-            <div className="grid grid-cols-2 gap-2 border-t border-gray-100 bg-gray-50 px-5 py-4 sm:px-6">
-              <button
-                type="button"
-                onClick={handleShareReceipt}
-                className="flex h-10 items-center justify-center gap-2 border border-gray-200 bg-white text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100"
-              >
-                <ArrowRight size={14} />
-                Share receipt
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePrintReceipt}
-                className="flex h-10 items-center justify-center gap-2 bg-emerald-900 text-xs font-medium text-white transition-colors hover:bg-emerald-800"
-              >
-                <Download size={14} />
-                Print / Save PDF
-              </button>
-            </div>
-          </section>
+          </div>
         </div>
       )}
 
-      {/* =========================================================
-          ADD TRANSACTION MODAL
-      ========================================================= */}
+      {/* ================================================================== */}
+      {/* Add Transaction Modal */}
+      {/* ================================================================== */}
 
       {addTransactionOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/50 p-4"
-          onMouseDown={(event) => {
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6"
+          onMouseDown={(
+            event
+          ) => {
             if (
-              event.target === event.currentTarget &&
+              event.target ===
+                event.currentTarget &&
               !savingTransaction
             ) {
               closeAddTransaction();
             }
           }}
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="add-transaction-title"
-            className="my-auto w-full max-w-xl border border-gray-200 bg-white shadow-xl"
-          >
-            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 sm:px-6">
-              <div>
-                <h3
-                  id="add-transaction-title"
-                  className="text-lg font-semibold text-gray-900"
-                >
-                  Add transaction
-                </h3>
+          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
 
-                <p className="mt-1 text-xs text-gray-400">
-                  Record money received or money spent.
+            {/* Header */}
+
+            <div className="flex items-start justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
+              <div>
+                <p className="text-sm font-semibold text-gray-900">
+                  Add transaction
+                </p>
+
+                <p className="mt-1 text-xs leading-5 text-gray-400">
+                  Record money coming in or going out of your business.
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={closeAddTransaction}
-                disabled={savingTransaction}
-                className="flex h-9 w-9 items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+                onClick={
+                  closeAddTransaction
+                }
+                disabled={
+                  savingTransaction
+                }
+                className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
                 aria-label="Close"
               >
-                <X size={18} />
+                <X
+                  size={17}
+                  strokeWidth={
+                    1.7
+                  }
+                />
               </button>
             </div>
 
             <form
-              onSubmit={handleAddTransaction}
-              className="max-h-[calc(100vh-130px)] space-y-5 overflow-y-auto px-5 py-5 sm:px-6"
+              onSubmit={
+                handleAddTransaction
+              }
             >
-              {/* Transaction Type */}
+              <div className="space-y-5 px-5 py-6 sm:px-6">
 
-              <div>
-                <label className="mb-2 block text-xs font-medium text-gray-700">
-                  Transaction type
-                </label>
+                {/* Type */}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTransactionType('income')}
-                    className={`flex h-11 items-center justify-center gap-2 border text-xs font-medium transition-colors ${
-                      transactionType === 'income'
-                        ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
-                        : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                    }`}
-                  >
-                    <ArrowDownRight size={15} />
-                    Money received
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTransactionType('expense')}
-                    className={`flex h-11 items-center justify-center gap-2 border text-xs font-medium transition-colors ${
-                      transactionType === 'expense'
-                        ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
-                        : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                    }`}
-                  >
-                    <ArrowUpRight size={15} />
-                    Money spent
-                  </button>
-                </div>
-              </div>
-
-              {/* Amount and Currency */}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="transaction-amount"
-                    className="mb-2 block text-xs font-medium text-gray-700"
-                  >
+                  <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    Transaction type
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTransactionType(
+                          'income'
+                        )
+                      }
+                      className={`flex h-11 items-center justify-center gap-2 border text-sm font-medium transition-colors ${
+                        transactionType ===
+                        'income'
+                          ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
+                          : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'
+                      }`}
+                    >
+                      <ArrowDownRight
+                        size={16}
+                        strokeWidth={
+                          1.7
+                        }
+                      />
+                      Money in
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTransactionType(
+                          'expense'
+                        )
+                      }
+                      className={`flex h-11 items-center justify-center gap-2 border text-sm font-medium transition-colors ${
+                        transactionType ===
+                        'expense'
+                          ? 'border-gray-800 bg-gray-100 text-gray-900'
+                          : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'
+                      }`}
+                    >
+                      <ArrowUpRight
+                        size={16}
+                        strokeWidth={
+                          1.7
+                        }
+                      />
+                      Money out
+                    </button>
+                  </div>
+                </div>
+
+                {/* Amount */}
+
+                <div>
+                  <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
                     Amount
                   </label>
 
-                  <input
-                    id="transaction-amount"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    required
-                    value={amount}
-                    onChange={(event) =>
-                      setAmount(event.target.value)
-                    }
-                    placeholder="0.00"
-                    className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                </div>
+                  <div className="flex border border-gray-200 bg-white focus-within:border-emerald-900">
+                    <div className="flex w-16 items-center justify-center border-r border-gray-200 text-sm text-gray-500">
+                      {currency ===
+                      'NGN'
+                        ? '₦'
+                        : 'CFA'}
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="transaction-currency"
-                    className="mb-2 block text-xs font-medium text-gray-700"
-                  >
-                    Currency
-                  </label>
-
-                  <select
-                    id="transaction-currency"
-                    value={currency}
-                    onChange={(event) => {
-                      const nextCurrency =
-                        event.target.value as Currency;
-
-                      setCurrency(nextCurrency);
-
-                      const matchingAccount = accounts.find(
-                        (account) =>
-                          account.currency === nextCurrency
-                      );
-
-                      setAccountId(
-                        matchingAccount?.id || ''
-                      );
-
-                      if (nextCurrency === 'NGN') {
-                        setExchangeRate('');
+                    <input
+                      type="number"
+                      min="0"
+                      step={
+                        currency ===
+                        'XOF'
+                          ? '1'
+                          : '0.01'
                       }
-                    }}
-                    className="h-11 w-full border border-gray-200 bg-white px-3 text-sm outline-none focus:border-emerald-900"
-                  >
-                    <option value="NGN">
-                      NGN — Nigerian Naira
-                    </option>
-
-                    <option value="XOF">
-                      XOF — CFA Franc (manual rate required)
-                    </option>
-                  </select>
+                      inputMode="decimal"
+                      value={
+                        amount
+                      }
+                      onChange={(
+                        event
+                      ) =>
+                        setAmount(
+                          event
+                            .target
+                            .value
+                        )
+                      }
+                      placeholder="0.00"
+                      required
+                      className="h-12 min-w-0 flex-1 bg-transparent px-3 text-lg font-semibold text-gray-900 outline-none placeholder:text-gray-300"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* XOF Exchange Rate */}
+                {currency === 'XOF' && (
+                  <div className="space-y-2 border border-amber-200 bg-amber-50/60 p-3">
+                    <label className="block">
+                      <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-500">Agreed exchange rate</span>
+                      <div className="flex items-center border border-gray-200 bg-white">
+                        <span className="border-r border-gray-200 px-3 py-2 text-xs text-gray-500">₦ per 1 XOF</span>
+                        <input type="number" min="0.000001" step="any" inputMode="decimal" value={exchangeRate} onChange={(event) => setExchangeRate(event.target.value)} placeholder="Enter agreed rate" required className="h-10 min-w-0 flex-1 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900" />
+                      </div>
+                    </label>
+                    <p className="text-[11px] leading-5 text-gray-600">Enter the actual rate agreed for this transaction, not an automatically assumed market rate.</p>
+                    {Number(amount) > 0 && Number(exchangeRate) > 0 && Number.isFinite(Number(exchangeRate)) && (
+                      <p className="text-xs font-medium text-gray-800">Base-currency value: {formatCurrency(Number(amount) * Number(exchangeRate), 'NGN')}</p>
+                    )}
+                  </div>
+                )}
 
-              {currency === 'XOF' && (
-                <div className="border border-amber-200 bg-amber-50 p-4">
-                  <label
-                    htmlFor="transaction-exchange-rate"
-                    className="mb-2 block text-xs font-medium text-gray-800"
-                  >
-                    Actual agreed exchange rate
+                {/* Category + Date */}
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                      Category
+                      <span className="ml-1 text-red-500">
+                        *
+                      </span>
+                    </span>
+
+                    <input
+                      list="transaction-categories"
+                      value={
+                        category
+                      }
+                      onChange={(
+                        event
+                      ) =>
+                        setCategory(
+                          event
+                            .target
+                            .value
+                        )
+                      }
+                      placeholder={
+                        transactionType ===
+                        'income'
+                          ? 'e.g. Sales'
+                          : 'e.g. Inventory'
+                      }
+                      required
+                      className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
+                    />
+
+                    <datalist id="transaction-categories">
+                      {DEFAULT_CATEGORIES.map(
+                        (
+                          item
+                        ) => (
+                          <option
+                            key={
+                              item
+                            }
+                            value={
+                              item
+                            }
+                          />
+                        )
+                      )}
+                    </datalist>
                   </label>
 
-                  <input
-                    id="transaction-exchange-rate"
-                    type="number"
-                    min="0.000001"
-                    step="any"
-                    required
-                    value={exchangeRate}
-                    onChange={(event) =>
-                      setExchangeRate(event.target.value)
-                    }
-                    placeholder="NGN per 1 XOF"
-                    className="h-11 w-full border border-gray-200 bg-white px-3 text-sm outline-none focus:border-emerald-900"
-                  />
+                  <label className="block">
+                    <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                      Date
+                      <span className="ml-1 text-red-500">
+                        *
+                      </span>
+                    </span>
 
-                  <p className="mt-2 text-[11px] leading-5 text-gray-600">
-                    Enter the actual rate agreed for this transaction,
-                    expressed as NGN per 1 XOF. Monietar will use this
-                    rate to calculate its NGN equivalent.
-                  </p>
+                    <input
+                      type="date"
+                      value={
+                        date
+                      }
+                      onChange={(
+                        event
+                      ) =>
+                        setDate(
+                          event
+                            .target
+                            .value
+                        )
+                      }
+                      required
+                      className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                    />
+                  </label>
                 </div>
-              )}
 
-              {/* Category and Date */}
+                {/* Currency + Account */}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="transaction-category"
-                    className="mb-2 block text-xs font-medium text-gray-700"
-                  >
-                    Category
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                      Currency
+                    </span>
+
+                    <div className="relative">
+                      <select
+                        value={
+                          currency
+                        }
+                        onChange={(
+                          event
+                        ) => {
+                          const nextCurrency =
+                            event
+                              .target
+                              .value as Currency;
+
+                          setCurrency(
+                            nextCurrency
+                          );
+                          if (nextCurrency === 'XOF') setExchangeRate('');
+
+                          const matchingAccount =
+                            accounts.find(
+                              (
+                                account
+                              ) =>
+                                account.currency ===
+                                nextCurrency
+                            );
+
+                          if (
+                            matchingAccount
+                          ) {
+                            setAccountId(
+                              matchingAccount.id
+                            );
+                          } else {
+                            setAccountId(
+                              ''
+                            );
+                          }
+                        }}
+                        className="h-10 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      >
+                        <option value="NGN">
+                          NGN — Nigerian Naira
+                        </option>
+
+                        <option value="XOF">
+                          XOF — CFA Franc (actual rate required)
+                        </option>
+                      </select>
+
+                      <ChevronDown
+                        size={13}
+                        strokeWidth={
+                          1.7
+                        }
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                      />
+                    </div>
                   </label>
 
+                  <label className="block">
+                    <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                      Account
+                    </span>
+
+                    <div className="relative">
+                      <select
+                        value={
+                          accountId
+                        }
+                        onChange={(
+                          event
+                        ) => {
+                          const nextId =
+                            event
+                              .target
+                              .value;
+
+                          setAccountId(
+                            nextId
+                          );
+
+                          const selected =
+                            accounts.find(
+                              (
+                                account
+                              ) =>
+                                account.id ===
+                                nextId
+                            );
+
+                          if (
+                            selected?.currency
+                          ) {
+                            setCurrency(
+                              selected.currency
+                            );
+                            if (selected.currency === 'XOF') setExchangeRate('');
+                          }
+                        }}
+                        className="h-10 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      >
+                        <option value="">
+                          No account
+                        </option>
+
+                        {accounts
+                          .filter(
+                            (
+                              account
+                            ) =>
+                              account.currency ===
+                              currency
+                          )
+                          .map(
+                            (
+                              account
+                            ) => (
+                              <option
+                                key={
+                                  account.id
+                                }
+                                value={
+                                  account.id
+                                }
+                              >
+                                {
+                                  account.name
+                                }
+                              </option>
+                            )
+                          )}
+                      </select>
+
+                      <ChevronDown
+                        size={13}
+                        strokeWidth={
+                          1.7
+                        }
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                      />
+                    </div>
+                  </label>
+                </div>
+                <p className="text-[11px] leading-5 text-gray-500">
+                  XOF statements cannot be imported yet because each transaction needs its own actual exchange rate. Add XOF transactions manually to record the rate.
+                </p>
+
+                {/* Description - REQUIRED */}
+
+                <label className="block">
+                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    Description
+                    <span className="ml-1 text-red-500">
+                      *
+                    </span>
+                  </span>
+
                   <input
-                    id="transaction-category"
                     type="text"
-                    required
-                    value={category}
-                    onChange={(event) =>
-                      setCategory(event.target.value)
+                    value={
+                      description
                     }
-                    placeholder="e.g. Sales, Supplies, Rent"
-                    className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="transaction-date"
-                    className="mb-2 block text-xs font-medium text-gray-700"
-                  >
-                    Transaction date
-                  </label>
-
-                  <input
-                    id="transaction-date"
-                    type="date"
-                    required
-                    value={date}
-                    onChange={(event) =>
-                      setDate(event.target.value)
+                    onChange={(
+                      event
+                    ) =>
+                      setDescription(
+                        event
+                          .target
+                          .value
+                      )
                     }
-                    className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
+                    placeholder={
+                      transactionType ===
+                      'income'
+                        ? 'e.g. Customer payment'
+                        : 'e.g. Stock purchase'
+                    }
+                    required
+                    className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
                   />
-                </div>
-              </div>
 
-              {/* Account */}
-
-              <div>
-                <label
-                  htmlFor="transaction-account"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Account
+                  <p className="mt-1.5 text-[10px] text-gray-400">
+                    A clear description helps you understand this transaction later.
+                  </p>
                 </label>
 
-                <select
-                  id="transaction-account"
-                  value={accountId}
-                  onChange={(event) =>
-                    setAccountId(event.target.value)
-                  }
-                  className="h-11 w-full border border-gray-200 bg-white px-3 text-sm outline-none focus:border-emerald-900"
-                >
-                  <option value="">
-                    No account selected
-                  </option>
+                {/* Reference */}
 
-                  {accounts
-                    .filter(
-                      (account) =>
-                        account.currency === currency
-                    )
-                    .map((account) => (
-                      <option
-                        key={account.id}
-                        value={account.id}
-                      >
-                        {account.name}
-                      </option>
-                    ))}
-                </select>
+                <label className="block">
+                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    Reference
+                    <span className="ml-1 normal-case tracking-normal text-gray-300">
+                      (optional)
+                    </span>
+                  </span>
 
-                {accounts.filter(
-                  (account) =>
-                    account.currency === currency
-                ).length === 0 && (
-                  <p className="mt-2 text-[11px] text-gray-400">
-                    No {currency} account is available. You can still
-                    record this transaction without selecting an account.
-                  </p>
+                  <input
+                    type="text"
+                    value={
+                      reference
+                    }
+                    onChange={(
+                      event
+                    ) =>
+                      setReference(
+                        event
+                          .target
+                          .value
+                      )
+                    }
+                    placeholder="e.g. INV-1024"
+                    className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
+                  />
+                </label>
+
+                {/* Notes */}
+
+                <label className="block">
+                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    Notes
+                    <span className="ml-1 normal-case tracking-normal text-gray-300">
+                      (optional)
+                    </span>
+                  </span>
+
+                  <textarea
+                    value={
+                      notes
+                    }
+                    onChange={(
+                      event
+                    ) =>
+                      setNotes(
+                        event
+                          .target
+                          .value
+                      )
+                    }
+                    placeholder="Add any extra details..."
+                    rows={
+                      3
+                    }
+                    className="w-full resize-none border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
+                  />
+                </label>
+
+                {transactionError && (
+                  <div className="border border-red-200 bg-red-50 px-4 py-3">
+                    <p className="text-xs leading-5 text-red-700">
+                      {
+                        transactionError
+                      }
+                    </p>
+                  </div>
                 )}
               </div>
 
-              {/* Description */}
+              {/* Footer */}
 
-              <div>
-                <label
-                  htmlFor="transaction-description"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Description
-                </label>
-
-                <input
-                  id="transaction-description"
-                  type="text"
-                  required
-                  value={description}
-                  onChange={(event) =>
-                    setDescription(event.target.value)
-                  }
-                  placeholder="What was this transaction for?"
-                  className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
-                />
-              </div>
-
-              {/* Reference and Notes */}
-
-              <div>
-                <label
-                  htmlFor="transaction-reference"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Reference
-                  <span className="ml-1 font-normal text-gray-400">
-                    (optional)
-                  </span>
-                </label>
-
-                <input
-                  id="transaction-reference"
-                  type="text"
-                  value={reference}
-                  onChange={(event) =>
-                    setReference(event.target.value)
-                  }
-                  placeholder="Transaction reference"
-                  className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="transaction-notes"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Notes
-                  <span className="ml-1 font-normal text-gray-400">
-                    (optional)
-                  </span>
-                </label>
-
-                <textarea
-                  id="transaction-notes"
-                  rows={3}
-                  value={notes}
-                  onChange={(event) =>
-                    setNotes(event.target.value)
-                  }
-                  placeholder="Add any additional details..."
-                  className="w-full resize-y border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
-                />
-              </div>
-
-              {transactionError && (
-                <div
-                  role="alert"
-                  className="border border-red-200 bg-red-50 px-3 py-3 text-xs leading-5 text-red-700"
-                >
-                  {transactionError}
-                </div>
-              )}
-
-              <div className="flex flex-col-reverse gap-2 border-t border-gray-100 pt-4 sm:flex-row sm:justify-end">
+              <div className="flex flex-col-reverse gap-2 border-t border-gray-200 bg-[#fafafa] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
                 <button
                   type="button"
-                  onClick={closeAddTransaction}
-                  disabled={savingTransaction}
-                  className="h-11 border border-gray-200 px-5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                  onClick={
+                    closeAddTransaction
+                  }
+                  disabled={
+                    savingTransaction
+                  }
+                  className="h-10 border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  disabled={savingTransaction}
-                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-6 text-xs font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={
+                    savingTransaction
+                  }
+                  className="flex h-10 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {savingTransaction ? (
                     <>
                       <Loader2
-                        size={14}
+                        size={
+                          15
+                        }
                         className="animate-spin"
                       />
                       Saving...
                     </>
                   ) : (
-                    'Save transaction'
+                    <>
+                      <Plus
+                        size={
+                          15
+                        }
+                        strokeWidth={
+                          1.8
+                        }
+                      />
+                      Add transaction
+                    </>
                   )}
                 </button>
               </div>
             </form>
-          </section>
+          </div>
         </div>
       )}
 
-      {/* =========================================================
-          STATEMENT IMPORT MODAL
-      ========================================================= */}
+      {/* ================================================================== */}
+      {/* Bank Statement Modal */}
+      {/* ================================================================== */}
 
       {statementModalOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/50 p-4"
-          onMouseDown={(event) => {
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6"
+          onMouseDown={(
+            event
+          ) => {
             if (
-              event.target === event.currentTarget &&
+              event.target ===
+                event.currentTarget &&
               !uploadingStatement
             ) {
               closeStatementModal();
             }
           }}
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="statement-modal-title"
-            className="my-auto w-full max-w-lg border border-gray-200 bg-white shadow-xl"
-          >
-            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 sm:px-6">
-              <div>
-                <h3
-                  id="statement-modal-title"
-                  className="text-lg font-semibold text-gray-900"
-                >
-                  Add bank statement
-                </h3>
+          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
 
-                <p className="mt-1 text-xs text-gray-400">
-                  Import transactions from your statement.
+            {/* Header */}
+
+            <div className="flex items-start justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center bg-emerald-50 text-emerald-900">
+                    <FileText
+                      size={16}
+                      strokeWidth={
+                        1.7
+                      }
+                    />
+                  </div>
+
+                  <p className="text-sm font-semibold text-gray-900">
+                    Add bank statement
+                  </p>
+                </div>
+
+                <p className="mt-2 max-w-md text-xs leading-5 text-gray-400">
+                  Upload a PDF or CSV bank statement and Monietar will prepare the transactions for your records.
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={closeStatementModal}
-                disabled={uploadingStatement}
-                className="flex h-9 w-9 items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+                onClick={
+                  closeStatementModal
+                }
+                disabled={
+                  uploadingStatement
+                }
+                className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
                 aria-label="Close"
               >
-                <X size={18} />
+                <X
+                  size={17}
+                  strokeWidth={
+                    1.7
+                  }
+                />
               </button>
             </div>
 
-            <div className="space-y-5 px-5 py-5 sm:px-6">
+            <div className="space-y-5 px-5 py-6 sm:px-6">
 
-              <div className="border border-emerald-100 bg-emerald-50 p-4">
-                <div className="flex items-start gap-3">
-                  <FileText
-                    size={18}
-                    className="mt-0.5 shrink-0 text-emerald-900"
-                  />
+              {/* File Upload */}
 
-                  <div>
-                    <p className="text-xs font-semibold text-emerald-950">
-                      Statement import
-                    </p>
-
-                    <p className="mt-1 text-[11px] leading-5 text-emerald-900/80">
-                      Import an NGN bank statement in PDF, CSV, XLS or
-                      XLSX format. Review imported records in your
-                      transaction ledger.
-                    </p>
+              <div>
+                <label
+                  htmlFor="bank-statement-file"
+                  className={`flex cursor-pointer flex-col items-center justify-center border-2 border-dashed px-6 py-10 text-center transition-colors ${
+                    statementFile
+                      ? 'border-emerald-300 bg-emerald-50/50'
+                      : 'border-gray-200 bg-gray-50 hover:border-emerald-300 hover:bg-emerald-50/30'
+                  }`}
+                >
+                  <div className="flex h-11 w-11 items-center justify-center bg-white text-emerald-900 shadow-sm">
+                    <Upload
+                      size={19}
+                      strokeWidth={
+                        1.7
+                      }
+                    />
                   </div>
-                </div>
-              </div>
 
-              {/* Currency */}
-
-              <div>
-                <label className="mb-2 block text-xs font-medium text-gray-700">
-                  Statement currency
-                </label>
-
-                <div className="flex h-11 items-center justify-between border border-gray-200 bg-gray-50 px-3">
-                  <span className="text-sm font-medium text-gray-800">
-                    NGN — Nigerian Naira
-                  </span>
-
-                  <span className="text-[10px] text-gray-400">
-                    Supported
-                  </span>
-                </div>
-
-                <p className="mt-2 text-[11px] leading-5 text-gray-400">
-                  XOF statements are not supported for import because
-                  each transaction requires its own actual exchange
-                  rate. Record XOF transactions manually instead.
-                </p>
-              </div>
-
-              {/* Account */}
-
-              <div>
-                <label
-                  htmlFor="statement-account"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Account
-                </label>
-
-                <select
-                  id="statement-account"
-                  value={statementAccountId}
-                  onChange={(event) =>
-                    setStatementAccountId(event.target.value)
-                  }
-                  className="h-11 w-full border border-gray-200 bg-white px-3 text-sm outline-none focus:border-emerald-900"
-                >
-                  <option value="">
-                    Select an NGN account
-                  </option>
-
-                  {accounts
-                    .filter(
-                      (account) =>
-                        account.currency === 'NGN'
-                    )
-                    .map((account) => (
-                      <option
-                        key={account.id}
-                        value={account.id}
-                      >
-                        {account.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              {/* File */}
-
-              <div>
-                <label
-                  htmlFor="statement-file"
-                  className="mb-2 block text-xs font-medium text-gray-700"
-                >
-                  Bank statement file
-                </label>
-
-                <label
-                  htmlFor="statement-file"
-                  className="flex cursor-pointer flex-col items-center justify-center border border-dashed border-gray-300 bg-gray-50 px-5 py-8 text-center transition-colors hover:border-emerald-700 hover:bg-emerald-50/30"
-                >
-                  <Upload
-                    size={21}
-                    className="text-gray-400"
-                  />
-
-                  <span className="mt-3 text-xs font-medium text-gray-700">
-                    {statementFile
-                      ? statementFile.name
-                      : 'Choose a statement file'}
-                  </span>
-
-                  <span className="mt-1 text-[10px] text-gray-400">
-                    PDF, CSV, XLS or XLSX
-                  </span>
-
-                  <input
-                    id="statement-file"
-                    type="file"
-                    accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    className="sr-only"
-                    onChange={(event) => {
-                      setStatementFile(
-                        event.target.files?.[0] || null
-                      );
-
-                      setStatementError(null);
-                      setStatementPassword('');
-                      setStatementPasswordRequired(false);
-                    }}
-                  />
-                </label>
-
-                {statementFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStatementFile(null);
-                      setStatementPassword('');
-                      setStatementPasswordRequired(false);
-                    }}
-                    className="mt-2 text-[11px] font-medium text-red-600 hover:text-red-700"
-                  >
-                    Remove selected file
-                  </button>
-                )}
-              </div>
-
-              {/* PDF Password */}
-
-              {statementPasswordRequired && (
-                <div>
-                  <label
-                    htmlFor="statement-password"
-                    className="mb-2 block text-xs font-medium text-gray-700"
-                  >
-                    PDF password
-                  </label>
-
-                  <input
-                    id="statement-password"
-                    type="password"
-                    autoComplete="off"
-                    value={statementPassword}
-                    onChange={(event) =>
-                      setStatementPassword(event.target.value)
-                    }
-                    placeholder="Enter the PDF password"
-                    className="h-11 w-full border border-gray-200 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-
-                  <p className="mt-2 text-[10px] text-gray-400">
-                    The password is submitted only with this import
-                    request to process the protected statement.
-                  </p>
-                </div>
-              )}
-
-              {statementError && (
-                <div
-                  role="alert"
-                  className="border border-red-200 bg-red-50 px-3 py-3 text-xs leading-5 text-red-700"
-                >
-                  {statementError}
-                </div>
-              )}
-
-              <div className="flex flex-col-reverse gap-2 border-t border-gray-100 pt-4 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={closeStatementModal}
-                  disabled={uploadingStatement}
-                  className="h-11 border border-gray-200 px-5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleStatementUpload}
-                  disabled={
-                    uploadingStatement ||
-                    !statementFile
-                  }
-                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-6 text-xs font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {uploadingStatement ? (
+                  {statementFile ? (
                     <>
-                      <Loader2
-                        size={14}
-                        className="animate-spin"
-                      />
-                      Importing...
+                      <p className="mt-4 max-w-full truncate text-sm font-medium text-gray-900">
+                        {
+                          statementFile.name
+                        }
+                      </p>
+
+                      <p className="mt-1 text-xs text-gray-400">
+                        {(
+                          statementFile.size /
+                          1024 /
+                          1024
+                        ).toFixed(
+                          2
+                        )}{' '}
+                        MB
+                      </p>
+
+                      <span className="mt-3 text-xs font-medium text-emerald-900">
+                        Choose another file
+                      </span>
                     </>
                   ) : (
                     <>
-                      <Upload size={14} />
-                      Import statement
+                      <p className="mt-4 text-sm font-medium text-gray-900">
+                        Upload your bank statement
+                      </p>
+
+                      <p className="mt-1 max-w-sm text-xs leading-5 text-gray-400">
+                        Select a PDF, CSV, XLS, or XLSX statement from your bank.
+                      </p>
+
+                      <span className="mt-4 bg-emerald-900 px-4 py-2 text-xs font-medium text-white">
+                        Choose file
+                      </span>
                     </>
                   )}
-                </button>
+                </label>
+
+                <input
+                  id="bank-statement-file"
+                  type="file"
+                  accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  className="sr-only"
+                  onChange={(
+                    event
+                  ) => {
+                    const file =
+                      event
+                        .target
+                        .files?.[0] ??
+                      null;
+
+                    setStatementError(
+                      null
+                    );
+
+                    setStatementPassword('');
+                    setStatementPasswordRequired(false);
+
+                    if (
+                      !file
+                    ) {
+                      setStatementFile(
+                        null
+                      );
+                      return;
+                    }
+
+                    const isPdf =
+                      file.type ===
+                        'application/pdf' ||
+                      file.name
+                        .toLowerCase()
+                        .endsWith(
+                          '.pdf'
+                        );
+
+                    const isCsv =
+                      file.type ===
+                        'text/csv' ||
+                      file.name
+                        .toLowerCase()
+                        .endsWith(
+                          '.csv'
+                        );
+
+                    const isSpreadsheet =
+                      file.name
+                        .toLowerCase()
+                        .endsWith('.xls') ||
+                      file.name
+                        .toLowerCase()
+                        .endsWith('.xlsx') ||
+                      file.type.includes('spreadsheet') ||
+                      file.type.includes('excel');
+
+                    if (
+                      !isPdf &&
+                      !isCsv &&
+                      !isSpreadsheet
+                    ) {
+                      setStatementFile(
+                        null
+                      );
+
+                      setStatementError(
+                        'Please upload a PDF, CSV, XLS, or XLSX bank statement.'
+                      );
+
+                      return;
+                    }
+
+                    setStatementFile(
+                      file
+                    );
+                  }}
+                />
+
+                <p className="mt-2 text-[10px] text-gray-400">
+                  Supported formats: PDF, CSV, XLS, and XLSX.
+                </p>
               </div>
+
+              {statementPasswordRequired && (
+                <label className="block">
+                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    PDF password
+                  </span>
+
+                  <input
+                    type="password"
+                    value={statementPassword}
+                    onChange={(event) => setStatementPassword(event.target.value)}
+                    placeholder="Enter the statement password"
+                    autoFocus
+                    className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
+                  />
+                </label>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-1">
+                <label className="block">
+                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                    Statement currency
+                  </span>
+
+                  <div className="relative">
+                    <select
+                      value={
+                        statementCurrency
+                      }
+                      onChange={(
+                        event
+                      ) => {
+                        const nextCurrency =
+                          event
+                            .target
+                            .value as Currency;
+
+                        setStatementCurrency(
+                          nextCurrency
+                        );
+                        setStatementAccountId(
+                          ''
+                        );
+                      }}
+                      className="h-10 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                    >
+                      <option value="NGN">
+                        NGN — Nigerian Naira
+                      </option>
+
+                    </select>
+
+                    <ChevronDown
+                      size={13}
+                      strokeWidth={
+                        1.7
+                      }
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <div className="border border-emerald-100 bg-emerald-50 px-4 py-3">
+                <p className="text-xs font-medium text-emerald-900">Statement import guidance</p>
+                <p className="mt-1 text-[11px] leading-5 text-emerald-800">
+                  Imported entries are added to your transaction ledger for review. XOF transactions should be entered manually so you can record the actual agreed exchange rate for each transaction.
+                </p>
+              </div>
+
+              {statementError && (
+                <div className="border border-red-200 bg-red-50 px-4 py-3">
+                  <p className="text-xs leading-5 text-red-700">
+                    {
+                      statementError
+                    }
+                  </p>
+                </div>
+              )}
             </div>
-          </section>
+
+            {/* Footer */}
+
+            <div className="flex flex-col-reverse gap-2 border-t border-gray-200 bg-[#fafafa] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+              <button
+                type="button"
+                onClick={
+                  closeStatementModal
+                }
+                disabled={
+                  uploadingStatement
+                }
+                className="h-10 border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={
+                  handleStatementUpload
+                }
+                disabled={
+                  uploadingStatement ||
+                  !canSubmitStatement ||
+                  (statementPasswordRequired && !statementPassword.trim())
+                }
+                className="flex h-10 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {uploadingStatement ? (
+                  <>
+                    <Loader2
+                      size={
+                        15
+                      }
+                      className="animate-spin"
+                    />
+                    Preparing statement...
+                  </>
+                ) : (
+                  <>
+                    <Upload
+                      size={
+                        15
+                      }
+                      strokeWidth={
+                        1.8
+                      }
+                    />
+                    {statementPasswordRequired ? 'Unlock & add statement' : 'Add statement'}
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </main>
@@ -4004,45 +4984,7 @@ export default function TransactionsPage() {
 
 /*
 |--------------------------------------------------------------------------
-| PRINT STYLES
-|--------------------------------------------------------------------------
-*/
-
-<style jsx global>{`
-  @media print {
-    body * {
-      visibility: hidden !important;
-    }
-
-    #monietar-transaction-receipt,
-    #monietar-transaction-receipt * {
-      visibility: visible !important;
-    }
-
-    #monietar-transaction-receipt {
-      position: absolute !important;
-      inset: 0 auto auto 0 !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      margin: 0 !important;
-      border: 0 !important;
-      box-shadow: none !important;
-    }
-
-    #monietar-transaction-receipt button {
-      display: none !important;
-    }
-
-    @page {
-      size: auto;
-      margin: 12mm;
-    }
-  }
-`}</style>
-
-/*
-|--------------------------------------------------------------------------
-| HELPER COMPONENTS
+| Empty Transactions
 |--------------------------------------------------------------------------
 */
 
@@ -4050,54 +4992,76 @@ function EmptyTransactions({
   onAdd,
   onImport,
 }: {
-  onAdd: (type?: TransactionType) => void;
+  onAdd: () => void;
   onImport: () => void;
 }) {
   return (
-    <div className="mx-auto max-w-sm">
-      <div className="mx-auto flex h-12 w-12 items-center justify-center bg-gray-50 text-gray-400">
-        <Receipt size={21} strokeWidth={1.5} />
+    <>
+      <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
+        <Search
+          size={17}
+          strokeWidth={1.7}
+        />
       </div>
 
-      <h3 className="mt-4 text-sm font-semibold text-gray-900">
+      <p className="mt-3 text-sm font-medium text-gray-900">
         No transactions found
-      </h3>
-
-      <p className="mt-2 text-xs leading-5 text-gray-400">
-        Your transactions will appear here when you add a record
-        or import a bank statement.
       </p>
 
-      <div className="mt-5 flex flex-wrap justify-center gap-2">
+      <p className="mt-1 text-xs text-gray-400">
+        Try changing your search, period, currency, or filters.
+      </p>
+
+      <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
         <button
           type="button"
-          onClick={() => onAdd()}
-          className="flex h-9 items-center gap-2 bg-emerald-900 px-3 text-xs font-medium text-white hover:bg-emerald-800"
+          onClick={
+            onAdd
+          }
+          className="mx-auto flex h-9 items-center gap-2 bg-emerald-900 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-800"
         >
-          <Plus size={13} />
+          <Plus
+            size={13}
+            strokeWidth={
+              1.8
+            }
+          />
           Add transaction
         </button>
 
         <button
           type="button"
-          onClick={onImport}
-          className="flex h-9 items-center gap-2 border border-gray-200 px-3 text-xs font-medium text-gray-600 hover:bg-gray-50"
+          onClick={
+            onImport
+          }
+          className="mx-auto flex h-9 items-center gap-2 border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50"
         >
-          <Upload size={13} />
-          Import statement
+          <Upload
+            size={13}
+            strokeWidth={
+              1.8
+            }
+          />
+          Add bank statement
         </button>
       </div>
-    </div>
+    </>
   );
 }
+
+/*
+|--------------------------------------------------------------------------
+| Transaction Metric
+|--------------------------------------------------------------------------
+*/
 
 function TransactionMetric({
   label,
   value,
   description,
   icon: Icon,
-  positive,
-  neutral,
+  positive = false,
+  neutral = false,
 }: {
   label: string;
   value: string;
@@ -4107,35 +5071,48 @@ function TransactionMetric({
   neutral?: boolean;
 }) {
   return (
-    <div className="min-w-0 bg-white px-5 py-5 sm:px-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-medium text-gray-500">
-          {label}
-        </p>
+    <div className="bg-white p-5 sm:p-6">
+      <div className="mb-5 flex items-start justify-between">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-gray-400">
+            {label}
+          </p>
+
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-gray-900">
+            {value}
+          </p>
+        </div>
 
         <div
-          className={`flex h-8 w-8 shrink-0 items-center justify-center ${
+          className={`flex h-9 w-9 items-center justify-center ${
             positive
-              ? 'bg-emerald-50 text-emerald-800'
+              ? 'bg-emerald-50 text-emerald-900'
               : neutral
                 ? 'bg-gray-50 text-gray-500'
-                : 'bg-red-50 text-red-700'
+                : 'bg-gray-100 text-gray-500'
           }`}
         >
-          <Icon size={16} strokeWidth={1.7} />
+          <Icon
+            size={17}
+            strokeWidth={
+              1.7
+            }
+          />
         </div>
       </div>
 
-      <p className="mt-4 break-words text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">
-        {value}
-      </p>
-
-      <p className="mt-2 text-[10px] leading-4 text-gray-400">
+      <p className="text-xs text-gray-400">
         {description}
       </p>
     </div>
   );
 }
+
+/*
+|--------------------------------------------------------------------------
+| Filter Select
+|--------------------------------------------------------------------------
+*/
 
 function FilterSelect({
   label,
@@ -4146,35 +5123,74 @@ function FilterSelect({
   label: string;
   value: string;
   options: string[];
-  onChange: (value: string) => void;
+  onChange: (
+    value: string
+  ) => void;
 }) {
   return (
-    <div>
-      <label className="mb-2 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+    <label className="block">
+      <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
         {label}
-      </label>
+      </span>
 
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-10 w-full border border-gray-200 bg-white px-3 text-xs text-gray-700 outline-none focus:border-emerald-900"
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </div>
+      <div className="relative">
+        <select
+          value={
+            value
+          }
+          onChange={(
+            event
+          ) =>
+            onChange(
+              event.target.value
+            )
+          }
+          className="h-9 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-xs text-gray-700 outline-none focus:border-emerald-900"
+        >
+          {options.map(
+            (
+              option
+            ) => (
+              <option
+                key={
+                  option
+                }
+                value={
+                  option
+                }
+              >
+                {
+                  option
+                }
+              </option>
+            )
+          )}
+        </select>
+
+        <ChevronDown
+          size={13}
+          strokeWidth={
+            1.7
+          }
+          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+        />
+      </div>
+    </label>
   );
 }
+
+/*
+|--------------------------------------------------------------------------
+| Movement Row
+|--------------------------------------------------------------------------
+*/
 
 function MovementRow({
   icon: Icon,
   label,
   value,
   percentage,
-  positive,
+  positive = false,
 }: {
   icon: LucideIcon;
   label: string;
@@ -4184,12 +5200,17 @@ function MovementRow({
 }) {
   return (
     <div className="mb-5 last:mb-0">
-      <div className="mb-2 flex items-center justify-between gap-3">
+      <div className="mb-2 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Icon
+          <Icon     
             size={14}
+            strokeWidth={
+              1.7
+            }
             className={
-              positive ? 'text-emerald-700' : 'text-red-600'
+              positive
+                ? 'text-emerald-900'
+                : 'text-gray-500'
             }
           />
 
@@ -4203,13 +5224,21 @@ function MovementRow({
         </span>
       </div>
 
-      <div className="h-1.5 overflow-hidden bg-gray-100">
+      <div className="h-1.5 w-full bg-gray-100">
         <div
-          className={`h-full ${
-            positive ? 'bg-emerald-700' : 'bg-red-500'
-          }`}
+          className={
+            positive
+              ? 'h-full bg-emerald-900'
+              : 'h-full bg-gray-300'
+          }
           style={{
-            width: `${Math.max(0, Math.min(100, percentage))}%`,
+            width: `${Math.min(
+              100,
+              Math.max(
+                0,
+                percentage
+              )
+            )}%`,
           }}
         />
       </div>
