@@ -3,7 +3,7 @@
 
 import { motion } from 'framer-motion';
 import { useState } from 'react';
-import { Check, ArrowUpRight } from 'lucide-react';
+import { Check, ArrowUpRight, Wallet, Layers3 } from 'lucide-react';
 
 export default function Pricing() {
   const [currency, setCurrency] = useState<'NGN' | 'XOF'>('NGN');
@@ -22,7 +22,9 @@ export default function Pricing() {
         'Unlimited Bank Statement (PDF/CSV) auto-parsing',
         'Unlimited manual bookkeeping entries',
         'Basic Profit & Loss (P&L) dashboard views',
-        '1 Independent Physical Cash Vault',
+        '1 Independent Physical Cash Vault with 100,000 units of capacity',
+        'Additional Cash Vaults available through PAYG',
+        'Additional capacity upgrades available through PAYG',
         'Basic local product catalog & sales summaries',
         'Standard customer care email support',
       ],
@@ -41,6 +43,7 @@ export default function Pricing() {
       originalPrice: { NGN: 7000, XOF: 5600 },
       features: [
         'Everything in Retail Starter, plus:',
+        '500,000 units of Cash Vault capacity per vault',
         'Team access for shop assistants to help manage daily business activity, even when you are away',
         'Live, instant Profit & Loss (P&L) dashboard views',
         'Automated inventory tracking & running-low stock alerts',
@@ -62,6 +65,7 @@ export default function Pricing() {
       originalPrice: { NGN: 30000, XOF: 17000 },
       features: [
         'Everything in Growing Merchant, plus:',
+        'Unlimited Cash Vault capacity per vault',
         'Unlimited monthly transactions across all channels',
         'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
         'Automated Parallel Market Rate Auto-Indexing',
@@ -335,6 +339,181 @@ export default function Pricing() {
           })}
         </div>
 
+        {/* Cash Vault PAYG */}
+        <motion.div
+          className="mt-16 border-y border-gray-300 py-10"
+          initial={{ opacity: 0, y: 15 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.55 }}
+        >
+          <div className="mb-8 max-w-2xl">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-900">
+              Flexible Cash Vaults
+            </span>
+
+            <h3 className="mt-3 text-2xl font-semibold tracking-[-0.035em] text-gray-950 sm:text-3xl">
+              More room for your money.{' '}
+              <span className="text-emerald-900">
+                Only pay for what you need.
+              </span>
+            </h3>
+
+            <p className="mt-3 text-sm leading-6 text-gray-500">
+              Every Retail Starter account comes with one independent physical
+              Cash Vault. Growing Merchant increases the standard capacity,
+              while Borderless Pro removes the capacity ceiling. Additional
+              vaults are available separately.
+            </p>
+          </div>
+
+          <div className="grid gap-0 border-y border-gray-200 md:grid-cols-2">
+            {/* Additional Vault */}
+            <div className="flex gap-5 border-b border-gray-200 py-7 md:border-b-0 md:border-r md:pr-8">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center bg-white">
+                <Wallet className="h-5 w-5 text-emerald-900" />
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-gray-950">
+                  Additional Cash Vault
+                </p>
+
+                <p className="mt-1 text-xs leading-5 text-gray-500">
+                  Create another independent physical cash location to
+                  organise your business funds.
+                </p>
+
+                <div className="mt-4 flex items-baseline gap-2">
+                  <span className="text-2xl font-semibold tracking-tight text-gray-950">
+                    ₦500
+                  </span>
+                  <span className="text-xs text-gray-400">
+                    per additional vault
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Capacity Upgrade */}
+            <div className="flex gap-5 py-7 md:pl-8">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center bg-white">
+                <Layers3 className="h-5 w-5 text-emerald-900" />
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-gray-950">
+                  Cash Vault Capacity Upgrade
+                </p>
+
+                <p className="mt-1 text-xs leading-5 text-gray-500">
+                  Starter users can increase the balance capacity of a vault
+                  in additional blocks of 10,000 units of its selected currency.
+                </p>
+
+                <div className="mt-4 flex items-baseline gap-2">
+                  <span className="text-2xl font-semibold tracking-tight text-gray-950">
+                    ₦10
+                  </span>
+                  <span className="text-xs text-gray-400">
+                    per additional 10,000 units
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Capacity Comparison */}
+          <div className="mt-7 grid gap-px bg-gray-200 sm:grid-cols-3">
+            <div className="bg-white/70 p-5">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-gray-400">
+                Retail Starter
+              </p>
+
+              <p className="mt-3 text-2xl font-semibold tracking-tight text-gray-950">
+                100,000
+              </p>
+
+              <p className="mt-1 text-xs text-gray-500">
+                Units per vault
+              </p>
+            </div>
+
+            <div className="bg-white/70 p-5">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-emerald-900">
+                Growing Merchant
+              </p>
+
+              <p className="mt-3 text-2xl font-semibold tracking-tight text-gray-950">
+                500,000
+              </p>
+
+              <p className="mt-1 text-xs text-gray-500">
+                Units per vault
+              </p>
+            </div>
+
+            <div className="bg-white/70 p-5">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.15em] text-gray-400">
+                Borderless Pro
+              </p>
+
+              <p className="mt-3 text-2xl font-semibold tracking-tight text-emerald-900">
+                Unlimited
+              </p>
+
+              <p className="mt-1 text-xs text-gray-500">
+                Capacity per vault
+              </p>
+            </div>
+          </div>
+
+          {/* Capacity Upgrade Examples */}
+          <div className="mt-7 flex flex-col gap-5 bg-white/60 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                Starter capacity upgrade examples
+              </p>
+
+              <p className="mt-2 text-sm text-gray-700">
+                Add capacity in flexible increments whenever your business
+                needs more room.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-x-6 gap-y-3">
+              <div>
+                <p className="text-xs text-gray-400">+10,000 capacity</p>
+                <p className="mt-1 text-sm font-semibold text-gray-950">
+                  ₦10
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-gray-400">+50,000 capacity</p>
+                <p className="mt-1 text-sm font-semibold text-gray-950">
+                  ₦50
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-gray-400">+100,000 capacity</p>
+                <p className="mt-1 text-sm font-semibold text-gray-950">
+                  ₦100
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-5 text-[10px] leading-5 text-gray-400">
+            PAYG charges are separate from subscription fees and are
+            denominated in Nigerian Naira. Capacity is measured in the
+            individual vault's selected currency. Growing Merchant and
+            Borderless Pro capacity allowances are included in their respective
+            subscriptions.
+          </p>
+        </motion.div>
+
         {/* Plan Progression */}
         <motion.div
           className="mt-10 grid border-y border-gray-300 md:grid-cols-3"
@@ -352,7 +531,9 @@ export default function Pricing() {
               Experience Monietar
             </p>
 
-            <p className="mt-1 text-xs leading-5 text-gray-500">Record your income and expenses, import bank statements, and get a clearer picture of where your business money goes.
+            <p className="mt-1 text-xs leading-5 text-gray-500">
+              Record your income and expenses, import bank statements, and get
+              a clearer picture of where your business money goes.
             </p>
           </div>
 
@@ -362,10 +543,13 @@ export default function Pricing() {
             </span>
 
             <p className="mt-2 text-sm font-medium text-gray-900">
-             Take better control of your business
+              Take better control of your business
             </p>
 
-            <p className="mt-1 text-xs leading-5 text-gray-500">Bring your team into daily operations, keep track of stock, and get a clearer view of your profits and cash flow as your business grows.
+            <p className="mt-1 text-xs leading-5 text-gray-500">
+              Bring your team into daily operations, keep track of stock, and
+              get a clearer view of your profits and cash flow as your business
+              grows.
             </p>
           </div>
 

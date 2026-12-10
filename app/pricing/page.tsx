@@ -1,3 +1,4 @@
+
 'use client';
 
 import Header from '@/components/Header';
@@ -8,6 +9,7 @@ import { ArrowUpRight, Check } from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
 type BillingPeriod = 'monthly' | 'yearly';
+type PlanKey = 'free' | 'pro' | 'premium';
 
 type Plan = {
   name: string;
@@ -22,7 +24,7 @@ type Plan = {
   url: string;
 };
 
-const plans: Record<'free' | 'pro' | 'premium', Plan> = {
+const plans: Record<PlanKey, Plan> = {
   free: {
     name: 'Retail Starter',
     description:
@@ -37,10 +39,11 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
     },
     originalPrice: null,
     features: [
-      'Unlimited Bank Statement (PDF/CSV) auto-parsing',
+      'Unlimited bank statement (PDF/CSV) parsing',
       'Unlimited manual bookkeeping entries',
       'Basic Profit & Loss (P&L) dashboard views',
       '1 Independent Physical Cash Vault',
+      '100,000 Cash Vault capacity',
       'Basic local product catalog & sales summaries',
       'Standard customer care email support',
     ],
@@ -67,9 +70,11 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
       XOF: 5600,
     },
     features: [
-      'Team access for shop assistants to help manage daily business activity, even when you are away',
+      'Everything in Retail Starter, plus:',
+      'Team access for shop assistants to help manage daily business activity',
       'Live, instant Profit & Loss (P&L) dashboard views',
       'Automated inventory tracking & running-low stock alerts',
+      '500,000 Cash Vault capacity',
       'Deeper cash-flow visibility for daily operations',
       'Priority email & developer team chat support',
     ],
@@ -96,6 +101,8 @@ const plans: Record<'free' | 'pro' | 'premium', Plan> = {
       XOF: 17000,
     },
     features: [
+      'Everything in Growing Merchant, plus:',
+      'Unlimited Cash Vault capacity',
       'Unlimited monthly transaction records',
       'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
       'User-entered exchange rates with date and time history',
@@ -130,10 +137,28 @@ const comparisonRows: Array<{
     premium: 'Unlimited',
   },
   {
-    feature: 'Physical Cash Vault',
-    free: '1 profile',
-    pro: 'Multiple',
-    premium: 'Multiple',
+    feature: 'Physical Cash Vaults',
+    free: '1 included',
+    pro: 'Included',
+    premium: 'Included',
+  },
+  {
+    feature: 'Cash Vault capacity',
+    free: '100,000',
+    pro: '500,000',
+    premium: 'Unlimited',
+  },
+  {
+    feature: 'Additional Cash Vaults',
+    free: '₦500 each',
+    pro: '₦500 each',
+    premium: '₦500 each',
+  },
+  {
+    feature: 'Optional capacity upgrades',
+    free: '₦10 per 10,000',
+    pro: '₦10 per 10,000',
+    premium: 'Not required',
   },
   {
     feature: 'Profit & Loss dashboard',
@@ -286,7 +311,11 @@ export default function PricingPage() {
                 </div>
 
                 <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                  Start with the essentials for free. As your business grows, get more ways to manage daily operations, understand your cash flow, and make sense of your finances across currencies.
+                  Start with the essentials for free. As your business grows,
+                  get more ways to manage daily operations, understand your
+                  cash flow, and make sense of your finances across currencies.
+                  Every plan comes with Cash Vault capacity designed around
+                  your business needs.
                 </p>
               </motion.div>
             </div>
@@ -379,12 +408,10 @@ export default function PricingPage() {
                 return (
                   <motion.div
                     key={key}
-                    className={`flex h-full flex-col border-b border-gray-300 py-8 lg:min-h-[690px] lg:border-r lg:px-8 lg:py-10 ${
+                    className={`flex h-full flex-col border-b border-gray-300 py-8 lg:min-h-[720px] lg:border-r lg:px-8 lg:py-10 ${
                       index === 2 ? 'lg:border-r-0' : ''
                     } ${
-                      plan.popular
-                        ? 'bg-[#f8faf9]'
-                        : 'bg-white'
+                      plan.popular ? 'bg-[#f8faf9]' : 'bg-white'
                     }`}
                     initial={{
                       opacity: 0,
@@ -471,36 +498,33 @@ export default function PricingPage() {
 
                     {/* Features */}
                     <ul className="mt-7 flex-1 space-y-3.5">
-                      {plan.features.map(
-                        (feature, featureIndex) => (
-                          <motion.li
-                            key={featureIndex}
-                            className="flex items-start gap-3"
-                            initial={{
-                              opacity: 0,
-                              x: -8,
-                            }}
-                            whileInView={{
-                              opacity: 1,
-                              x: 0,
-                            }}
-                            viewport={{
-                              once: true,
-                            }}
-                            transition={{
-                              duration: 0.35,
-                              delay:
-                                featureIndex * 0.03,
-                            }}
-                          >
-                            <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-900" />
+                      {plan.features.map((feature, featureIndex) => (
+                        <motion.li
+                          key={featureIndex}
+                          className="flex items-start gap-3"
+                          initial={{
+                            opacity: 0,
+                            x: -8,
+                          }}
+                          whileInView={{
+                            opacity: 1,
+                            x: 0,
+                          }}
+                          viewport={{
+                            once: true,
+                          }}
+                          transition={{
+                            duration: 0.35,
+                            delay: featureIndex * 0.03,
+                          }}
+                        >
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-900" />
 
-                            <span className="text-xs leading-5 text-gray-600">
-                              {feature}
-                            </span>
-                          </motion.li>
-                        ),
-                      )}
+                          <span className="text-xs leading-5 text-gray-600">
+                            {feature}
+                          </span>
+                        </motion.li>
+                      ))}
                     </ul>
 
                     {/* CTA */}
@@ -523,6 +547,77 @@ export default function PricingPage() {
                 );
               })}
             </div>
+
+            {/* Cash Vault Add-ons */}
+            <motion.div
+              className="mt-12 grid grid-cols-1 gap-8 border-y border-gray-300 py-8 md:grid-cols-[1fr_1.5fr] md:items-center"
+              initial={{
+                opacity: 0,
+                y: 12,
+              }}
+              whileInView={{
+                opacity: 1,
+                y: 0,
+              }}
+              viewport={{
+                once: true,
+              }}
+              transition={{
+                duration: 0.5,
+              }}
+            >
+              <div>
+                <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-900">
+                  Flexible capacity
+                </span>
+
+                <h3 className="mt-3 text-2xl font-semibold tracking-[-0.035em] text-gray-950">
+                  Room for more cash.
+                </h3>
+
+                <p className="mt-2 text-sm leading-6 text-gray-500">
+                  Expand your Cash Vault setup as your business grows.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                <div className="border-l-2 border-emerald-900 pl-5">
+                  <p className="text-2xl font-semibold tracking-[-0.04em] text-gray-950">
+                    ₦500
+                  </p>
+
+                  <p className="mt-1 text-xs font-medium text-gray-900">
+                    Per additional Cash Vault
+                  </p>
+
+                  <p className="mt-2 text-xs leading-5 text-gray-500">
+                    Add another independent physical cash record to organise
+                    different locations, tills, or cash pools.
+                  </p>
+                </div>
+
+                <div className="border-l-2 border-emerald-900 pl-5">
+                  <p className="text-2xl font-semibold tracking-[-0.04em] text-gray-950">
+                    ₦10
+                  </p>
+
+                  <p className="mt-1 text-xs font-medium text-gray-900">
+                    Per additional 10,000 capacity
+                  </p>
+
+                  <p className="mt-2 text-xs leading-5 text-gray-500">
+                    Increase your available Cash Vault capacity in additional
+                    10,000-unit blocks. Pricing is charged in Naira.
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+
+            <p className="mt-5 text-[10px] leading-5 text-gray-400">
+              Cash Vault capacity is measured in the currency of the
+              respective vault. Additional vault and capacity add-ons are
+              separate from the subscription price.
+            </p>
           </div>
         </section>
 
@@ -561,7 +656,12 @@ export default function PricingPage() {
               </div>
 
               <p className="max-w-2xl text-sm font-light leading-7 text-gray-600 sm:text-base sm:leading-8">
-                Retail Starter gives you the tools to record transactions and understand your business finances. Growing Merchant adds team access and stronger day-to-day business visibility, while Borderless Pro adds multi-currency tools, financial exports, and AI-powered reports.
+                Retail Starter gives you the tools to record transactions and
+                understand your business finances. Growing Merchant adds team
+                access, stronger day-to-day business visibility, and more Cash
+                Vault capacity. Borderless Pro removes the standard Cash Vault
+                capacity ceiling and adds multi-currency tools, financial
+                exports, and AI-powered reports.
               </p>
             </motion.div>
 
@@ -616,9 +716,7 @@ export default function PricingPage() {
                           row.free ? (
                             <Check className="mx-auto h-4 w-4 text-emerald-900" />
                           ) : (
-                            <span className="text-gray-300">
-                              —
-                            </span>
+                            <span className="text-gray-300">—</span>
                           )
                         ) : (
                           row.free
@@ -630,9 +728,7 @@ export default function PricingPage() {
                           row.pro ? (
                             <Check className="mx-auto h-4 w-4 text-emerald-900" />
                           ) : (
-                            <span className="text-gray-300">
-                              —
-                            </span>
+                            <span className="text-gray-300">—</span>
                           )
                         ) : (
                           row.pro
@@ -644,9 +740,7 @@ export default function PricingPage() {
                           row.premium ? (
                             <Check className="mx-auto h-4 w-4 text-emerald-900" />
                           ) : (
-                            <span className="text-gray-300">
-                              —
-                            </span>
+                            <span className="text-gray-300">—</span>
                           )
                         ) : (
                           row.premium
@@ -657,6 +751,12 @@ export default function PricingPage() {
                 </tbody>
               </table>
             </div>
+
+            <p className="mt-4 text-[10px] leading-5 text-gray-400">
+              Capacity figures represent the standard included allowance per
+              plan. Cash Vault add-ons are subject to the applicable
+              additional purchase pricing.
+            </p>
           </div>
         </section>
 
@@ -696,7 +796,7 @@ export default function PricingPage() {
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
                     Record income and expenses, import bank statements, keep
                     track of cash, and get a clearer picture of your business
-                    money.
+                    money with 100,000 Cash Vault capacity.
                   </p>
                 </div>
 
@@ -712,7 +812,7 @@ export default function PricingPage() {
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
                     Bring your team into daily operations, keep track of stock,
-                    and get a clearer view of your profits and cash flow as your
+                    and manage up to 500,000 Cash Vault capacity as your
                     business grows.
                   </p>
                 </div>
@@ -728,9 +828,10 @@ export default function PricingPage() {
                   </h3>
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
-                    Keep track of money in different currencies, record exchange
-                    rates, export financial statements, and get helpful AI voice
-                    reports in Pidgin or English.
+                    Manage unlimited Cash Vault capacity, track money in
+                    different currencies, record exchange rates, export
+                    financial statements, and get AI voice reports in Pidgin
+                    or English.
                   </p>
                 </div>
               </div>
@@ -752,12 +853,18 @@ export default function PricingPage() {
                 </span>
 
                 <span className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
+                  Flexible Cash Vault capacity
+                </span>
+
+                <span className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
                   Offline transaction syncing
                 </span>
               </div>
 
               <p className="max-w-md text-[10px] leading-5 text-gray-400 md:text-right">
-                * Subscriptions are processed in local currency.
+                * Subscriptions are processed in local currency. Additional
+                Cash Vault purchases and capacity upgrades are priced
+                separately in Naira.
               </p>
             </div>
           </div>
