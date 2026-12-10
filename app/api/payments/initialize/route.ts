@@ -82,6 +82,35 @@ type FlutterwaveCustomerSearchResponse = {
   }>;
 };
 
+type FlutterwaveVirtualAccount = {
+  id?: string;
+  amount?: number;
+  account_number?: string;
+  account_name?: string;
+  reference?: string;
+  account_bank_name?: string;
+  account_type?: string;
+  status?: string;
+  account_expiration_datetime?: string;
+  note?: string;
+  customer_id?: string;
+  customer_reference?: string;
+  currency?: string;
+  narration?: string;
+};
+
+type BankTransferDetails = {
+  account_number: string;
+  account_bank_name: string;
+  account_name: string | null;
+  account_expiration_datetime: string;
+  note: string | null;
+  customer_reference: string | null;
+  reference: string;
+  currency: 'NGN';
+  amount: number;
+};
+
 const SUBSCRIPTION_PRICES = {
   growing_merchant: {
     monthly: { NGN: 3500, XOF: 2800 },
@@ -509,13 +538,6 @@ function validatePaymentMethod(
 
 /*
  * FLUTTERWAVE CUSTOMER MANAGEMENT
- *
- * Search by authenticated email first.
- * Reuse an existing customer when found.
- * Create a customer only when no match exists.
- *
- * If creation returns 409 because another request created
- * the customer concurrently, search again and reuse it.
  */
 
 async function findFlutterwaveCustomer(
@@ -549,7 +571,6 @@ async function getOrCreateFlutterwaveCustomer(args: {
 }) {
   const { customer, traceId } = args;
 
-  // First, check whether Flutterwave already has this customer.
   const existingCustomerId = await findFlutterwaveCustomer(
     customer.email,
     traceId
@@ -613,7 +634,6 @@ async function getOrCreateFlutterwaveCustomer(args: {
     const errorMessage =
       error instanceof Error ? error.message : String(error);
 
-    // Handle a customer created by another concurrent request.
     if (errorMessage.includes('Flutterwave API (409)')) {
       console.log(
         'Customer creation returned 409. Searching again.'
@@ -638,13 +658,14 @@ async function getOrCreateFlutterwaveCustomer(args: {
 }
 
 /*
- * BANK TRANSFER: VIRTUAL ACCOUNT
+ * FLUTTERWAVE VIRTUAL ACCOUNT
  */
 
 async function createFlutterwaveVirtualAccount(args: {
   customer: ReturnType<typeof validateCustomer>;
   reference: string;
   amount: number;
+  narration: string;
   idempotencyKey: string;
   traceId: string;
 }) {
@@ -652,6 +673,7 @@ async function createFlutterwaveVirtualAccount(args: {
     customer,
     reference,
     amount,
+    narration,
     idempotencyKey,
     traceId,
   } = args;
@@ -669,7 +691,7 @@ async function createFlutterwaveVirtualAccount(args: {
     expiry: VIRTUAL_ACCOUNT_EXPIRY_SECONDS,
     currency: 'NGN',
     account_type: 'dynamic',
-    narration: 'Monietar Cash Vault purchase',
+    narration,
     bank_code: FLUTTERWAVE_NIGERIAN_BANK_CODE,
     meta: {
       monietar_reference: reference,
@@ -680,21 +702,7 @@ async function createFlutterwaveVirtualAccount(args: {
     await flutterwaveRequest<{
       status?: string;
       message?: string;
-      data?: {
-        id?: string;
-        amount?: number;
-        account_number?: string;
-        reference?: string;
-        account_bank_name?: string;
-        account_type?: string;
-        status?: string;
-        account_expiration_datetime?: string;
-        note?: string;
-        customer_id?: string;
-        customer_reference?: string;
-        currency?: string;
-        narration?: string;
-      };
+      data?: FlutterwaveVirtualAccount;
     }>(
       '/virtual-accounts',
       {
@@ -710,8 +718,8 @@ async function createFlutterwaveVirtualAccount(args: {
   const virtualAccount = virtualAccountResponse.data;
 
   if (
-    !virtualAccount?.account_number ||
-    !virtualAccount?.account_bank_name
+    !isNonEmptyString(virtualAccount?.account_number) ||
+    !isNonEmptyString(virtualAccount?.account_bank_name)
   ) {
     console.error(
       'Flutterwave virtual account response:',
@@ -791,7 +799,19 @@ export async function POST(request: NextRequest) {
       product.currency
     );
 
-    const reference = `MON-${crypto.randomUUID().replace(/-/g, '')}`;
+    const datePart = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Lagos',
+  year: '2-digit',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date()).split('/').reverse().join('');
+
+const randomPart = crypto.randomUUID()
+  .replace(/-/g, '')
+  .slice(-5)
+  .toUpperCase();
+
+const reference = `MTR-${datePart}-${randomPart}`;
 
     paymentReference = reference;
 
@@ -799,7 +819,7 @@ export async function POST(request: NextRequest) {
     const traceId = crypto.randomUUID();
 
     const expiresAt = new Date(
-      Date.now() + 30 * 60 * 1000
+      Date.now() + VIRTUAL_ACCOUNT_EXPIRY_SECONDS * 1000
     ).toISOString();
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL;
@@ -862,14 +882,16 @@ export async function POST(request: NextRequest) {
 
     /*
      * BANK TRANSFER FLOW
-     *
-     * Step 1: Find or create Flutterwave customer.
-     * Step 2: Generate dynamic virtual account.
-     * Step 3: Save details.
-     * Step 4: Return bank transfer as the next checkout step.
      */
 
     if (paymentMethod.type === 'bank_transfer') {
+      /*
+       * Use the customer's full name as the virtual
+       * account narration.
+       */
+
+       const accountName = 'Monietar';
+
       const {
         customerId,
         response: virtualAccountResponse,
@@ -878,6 +900,7 @@ export async function POST(request: NextRequest) {
         customer,
         reference,
         amount: product.amount,
+        narration: accountName,
         idempotencyKey,
         traceId,
       });
@@ -886,14 +909,40 @@ export async function POST(request: NextRequest) {
         virtualAccount.account_expiration_datetime ||
         expiresAt;
 
-      const bankTransfer = {
-        account_number: virtualAccount.account_number,
-        account_bank_name: virtualAccount.account_bank_name,
+      const paymentInstruction =
+        virtualAccount.note ||
+        'Transfer the exact amount to the bank account below before the account expires.';
+
+      /*
+       * Resolve the account name from Flutterwave's
+       * response, with the customer name as fallback.
+       */
+
+      const resolvedAccountName =
+        (isNonEmptyString(virtualAccount.account_name)
+          ? virtualAccount.account_name.trim()
+          : null) ||
+        (isNonEmptyString(virtualAccount.narration)
+          ? virtualAccount.narration.trim()
+          : null) ||
+        accountName;
+
+      const bankTransfer: BankTransferDetails = {
+        account_number: virtualAccount.account_number!,
+        account_bank_name: virtualAccount.account_bank_name!,
+        account_name: resolvedAccountName,
         account_expiration_datetime: accountExpiry,
         note: virtualAccount.note || null,
         customer_reference:
           virtualAccount.customer_reference || null,
+        reference,
+        currency: 'NGN',
+        amount: product.amount,
       };
+
+      /*
+       * SAVE THE GENERATED ACCOUNT DETAILS
+       */
 
       const { error: updateError } = await supabaseAdmin
         .from('payment_orders')
@@ -904,6 +953,7 @@ export async function POST(request: NextRequest) {
             payment_flow: 'virtual_account',
             bank_transfer: bankTransfer,
           },
+          expires_at: accountExpiry,
         })
         .eq('id', paymentOrder.id)
         .eq('user_id', user.id);
@@ -926,11 +976,29 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      console.log('BANK TRANSFER ACCOUNT GENERATED:', {
+        reference,
+        bankName: bankTransfer.account_bank_name,
+        accountNumberPresent: Boolean(
+          bankTransfer.account_number
+        ),
+        accountNamePresent: Boolean(
+          bankTransfer.account_name
+        ),
+        accountName: bankTransfer.account_name,
+        amount: product.amount,
+      });
+
+      /*
+       * RETURN A CONSISTENT BANK TRANSFER RESPONSE
+       *
+       * Both payment.bankTransfer and
+       * payment.nextAction.bankTransfer are populated.
+       */
+
       return NextResponse.json({
         success: true,
         message: 'Bank transfer account generated.',
-
-        // The frontend should now show the bank transfer step.
         nextStep: 'bank_transfer',
 
         payment: {
@@ -946,9 +1014,7 @@ export async function POST(request: NextRequest) {
 
           nextAction: {
             type: 'bank_transfer',
-            paymentInstruction:
-              virtualAccount.note ||
-              'Transfer the exact amount to the bank account below.',
+            paymentInstruction,
             bankTransfer,
             expiresAt: accountExpiry,
           },
@@ -956,10 +1022,7 @@ export async function POST(request: NextRequest) {
           providerChargeId: null,
           redirectUrl: null,
 
-          paymentInstruction:
-            virtualAccount.note ||
-            'Transfer the exact amount to the bank account below.',
-
+          paymentInstruction,
           bankTransfer,
 
           additionalFields: [],
@@ -972,8 +1035,6 @@ export async function POST(request: NextRequest) {
      * CARD PAYMENT FLOW
      *
      * Card payments continue through V4 direct-charges.
-     * Flutterwave may return a next_action requiring
-     * an additional authentication or redirect.
      */
 
     const flutterwaveResponse = await flutterwaveRequest<{
@@ -1074,8 +1135,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: 'Card payment initiated.',
-
-      // The frontend should handle the card action separately.
       nextStep: 'card_payment',
 
       payment: {
@@ -1110,8 +1169,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Payment initialization error:', error);
 
-    // Do not automatically mark the order failed.
-    // Flutterwave may have accepted a request before a timeout.
+    /*
+     * Do not automatically mark the order failed.
+     * Flutterwave may have accepted a request before a timeout.
+     */
 
     return NextResponse.json(
       {

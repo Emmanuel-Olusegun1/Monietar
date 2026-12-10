@@ -1,3 +1,4 @@
+
 'use client';
 
 import Header from '@/components/Header';
@@ -12,12 +13,15 @@ import {
   Loader2,
   Copy,
   ShieldCheck,
+  CreditCard,
+  Building2,
 } from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
 type BillingPeriod = 'monthly' | 'yearly';
 type PlanKey = 'free' | 'pro' | 'premium';
 type PaidPlanKey = 'pro' | 'premium';
+type PaymentMethod = 'bank_transfer' | 'card';
 
 type Plan = {
   name: string;
@@ -44,34 +48,72 @@ type CheckoutForm = {
   phoneNumber: string;
 };
 
-type PaymentInstructionsValue = unknown;
+type CardForm = {
+  number: string;
+  expiryMonth: string;
+  expiryYear: string;
+  cvv: string;
+};
+
+type EncryptedCardDetails = {
+  nonce: string;
+  encrypted_card_number: string;
+  encrypted_expiry_month: string;
+  encrypted_expiry_year: string;
+  encrypted_cvv: string;
+};
+
+type BankTransferDetails = {
+  account_number?: string;
+  account_bank_name?: string;
+  account_name?: string;
+  bank_name?: string;
+  bank_code?: string;
+  account_expiration_datetime?: string;
+  customer_reference?: string;
+  note?: string | null;
+  reference?: string;
+  currency?: string;
+  amount?: number | string;
+};
+
+type PaymentNextAction = {
+  type?: string;
+  redirect_url?: string | { url?: string };
+  paymentInstruction?: unknown;
+  payment_instruction?: unknown;
+  bankTransfer?: unknown;
+  bank_transfer?: unknown;
+  requires_bank_transfer?: unknown;
+  expiresAt?: string;
+  expires_at?: string;
+  [key: string]: unknown;
+};
+
+type PaymentData = {
+  id?: string;
+  reference?: string;
+  amount?: number | string;
+  currency?: string;
+  status?: string;
+  nextStep?: string;
+  nextAction?: PaymentNextAction | null;
+  next_action?: PaymentNextAction | null;
+  redirectUrl?: string | null;
+  redirect_url?: string | null;
+  paymentInstruction?: unknown;
+  payment_instruction?: unknown;
+  bankTransfer?: unknown;
+  bank_transfer?: unknown;
+  expiresAt?: string | null;
+  expires_at?: string | null;
+};
 
 type PaymentResponse = {
   success?: boolean;
   message?: string;
-  payment?: {
-    id?: string;
-    reference?: string;
-    amount?: number | string;
-    currency?: string;
-    status?: string;
-    nextAction?: {
-      redirect_url?: string;
-      [key: string]: unknown;
-    } | null;
-    next_action?: {
-      redirect_url?: string;
-      [key: string]: unknown;
-    } | null;
-    redirectUrl?: string | null;
-    redirect_url?: string | null;
-    paymentInstruction?: PaymentInstructionsValue;
-    payment_instruction?: PaymentInstructionsValue;
-    bankTransfer?: PaymentInstructionsValue;
-    bank_transfer?: PaymentInstructionsValue;
-    expiresAt?: string | null;
-    expires_at?: string | null;
-  };
+  nextStep?: string;
+  payment?: PaymentData;
 };
 
 const plans: Record<PlanKey, Plan> = {
@@ -272,6 +314,305 @@ const initialCheckoutForm: CheckoutForm = {
   phoneNumber: '',
 };
 
+const initialCardForm: CardForm = {
+  number: '',
+  expiryMonth: '',
+  expiryYear: '',
+  cvv: '',
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+/**
+ * Copies a Uint8Array into a standalone ArrayBuffer.
+ *
+ * This avoids TypeScript's ArrayBufferLike / SharedArrayBuffer
+ * incompatibility with the Web Crypto BufferSource type.
+ */
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
+/**
+ * Generates a 12-character nonce for Flutterwave V4 encryption.
+ * The same nonce is used for the four encrypted card fields,
+ * following the Flutterwave V4 encryption format.
+ */
+function generateNonce(): string {
+  const characters =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+  const randomValues = new Uint8Array(12);
+  crypto.getRandomValues(randomValues);
+
+  return Array.from(
+    randomValues,
+    (value) => characters[value % characters.length]
+  ).join('');
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index]);
+  }
+
+  return btoa(binary);
+}
+
+/**
+ * Encrypts one card field with AES-256-GCM.
+ */
+async function encryptCardField(
+  value: string,
+  key: CryptoKey,
+  nonce: string
+): Promise<string> {
+  const encoder = new TextEncoder();
+
+  const encrypted = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv: toArrayBuffer(encoder.encode(nonce)),
+    },
+    key,
+    toArrayBuffer(encoder.encode(value))
+  );
+
+  return arrayBufferToBase64(encrypted);
+}
+
+/**
+ * Encrypts the card details before they are sent to the server.
+ * Raw card details are never included in the API request.
+ */
+async function encryptCardDetails(
+  card: CardForm
+): Promise<EncryptedCardDetails> {
+  const encryptionKey =
+    process.env.NEXT_PUBLIC_FLUTTERWAVE_ENCRYPTION_KEY;
+
+  if (!encryptionKey) {
+    throw new Error(
+      'Card payments are not configured. Please contact support or use bank transfer.'
+    );
+  }
+
+  if (!window.crypto?.subtle) {
+    throw new Error(
+      'Secure card encryption is unavailable in this browser. Please use a supported browser or bank transfer.'
+    );
+  }
+
+  let rawKey: Uint8Array;
+
+  try {
+    const binaryKey = atob(encryptionKey.trim());
+    rawKey = Uint8Array.from(binaryKey, (character) =>
+      character.charCodeAt(0)
+    );
+  } catch {
+    throw new Error(
+      'The Flutterwave encryption key is not in a valid Base64 format.'
+    );
+  }
+
+  if (rawKey.length !== 32) {
+    throw new Error(
+      'The Flutterwave encryption key must be a valid 256-bit key.'
+    );
+  }
+
+  const nonce = generateNonce();
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(rawKey),
+    {
+      name: 'AES-GCM',
+    },
+    false,
+    ['encrypt']
+  );
+
+  const cardNumber = card.number.replace(/\D/g, '');
+  const expiryMonth = card.expiryMonth.padStart(2, '0');
+  const expiryYear = card.expiryYear.slice(-2);
+  const cvv = card.cvv.replace(/\D/g, '');
+
+  const [
+    encryptedCardNumber,
+    encryptedExpiryMonth,
+    encryptedExpiryYear,
+    encryptedCvv,
+  ] = await Promise.all([
+    encryptCardField(cardNumber, key, nonce),
+    encryptCardField(expiryMonth, key, nonce),
+    encryptCardField(expiryYear, key, nonce),
+    encryptCardField(cvv, key, nonce),
+  ]);
+
+  return {
+    nonce,
+    encrypted_card_number: encryptedCardNumber,
+    encrypted_expiry_month: encryptedExpiryMonth,
+    encrypted_expiry_year: encryptedExpiryYear,
+    encrypted_cvv: encryptedCvv,
+  };
+}
+
+function getBankTransferDetails(
+  payment: PaymentData
+): BankTransferDetails | null {
+  const nextAction = payment.nextAction || payment.next_action;
+
+  const candidates = [
+    payment.bankTransfer,
+    payment.bank_transfer,
+    nextAction?.bankTransfer,
+    nextAction?.bank_transfer,
+    nextAction?.requires_bank_transfer,
+  ];
+
+  for (const candidate of candidates) {
+    if (!isRecord(candidate)) continue;
+
+    const account = isRecord(candidate.data)
+      ? candidate.data
+      : candidate;
+
+    const accountNumber =
+      account.account_number ??
+      account.accountNumber;
+
+    const bankName =
+      account.account_bank_name ??
+      account.bank_name ??
+      account.bankName ??
+      account.bank;
+
+    if (
+      typeof accountNumber === 'string' &&
+      accountNumber.trim() &&
+      typeof bankName === 'string' &&
+      bankName.trim()
+    ) {
+      return {
+        account_number: accountNumber,
+        account_bank_name: bankName,
+        account_name:
+          typeof account.account_name === 'string'
+            ? account.account_name
+            : typeof account.accountName === 'string'
+              ? account.accountName
+              : undefined,
+        bank_code:
+          typeof account.bank_code === 'string'
+            ? account.bank_code
+            : undefined,
+        account_expiration_datetime:
+          typeof account.account_expiration_datetime === 'string'
+            ? account.account_expiration_datetime
+            : undefined,
+        customer_reference:
+          typeof account.customer_reference === 'string'
+            ? account.customer_reference
+            : undefined,
+        note:
+          typeof account.note === 'string'
+            ? account.note
+            : null,
+        reference:
+          typeof account.reference === 'string'
+            ? account.reference
+            : undefined,
+        currency:
+          typeof account.currency === 'string'
+            ? account.currency
+            : undefined,
+        amount:
+          typeof account.amount === 'number' ||
+          typeof account.amount === 'string'
+            ? account.amount
+            : undefined,
+      };
+    }
+  }
+
+  return null;
+}
+
+function getPaymentInstruction(payment: PaymentData): string | null {
+  const nextAction = payment.nextAction || payment.next_action;
+
+  const candidates = [
+    payment.paymentInstruction,
+    payment.payment_instruction,
+    nextAction?.paymentInstruction,
+    nextAction?.payment_instruction,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate;
+    }
+
+    if (isRecord(candidate)) {
+      const note = candidate.note ?? candidate.message;
+
+      if (typeof note === 'string' && note.trim()) {
+        return note;
+      }
+    }
+  }
+
+  return null;
+}
+
+function getPaymentExpiry(payment: PaymentData): string | null {
+  const nextAction = payment.nextAction || payment.next_action;
+
+  return (
+    payment.expiresAt ||
+    payment.expires_at ||
+    nextAction?.expiresAt ||
+    nextAction?.expires_at ||
+    null
+  );
+}
+
+function getRedirectUrl(payment: PaymentData): string | null {
+  const nextAction = payment.nextAction || payment.next_action;
+
+  const redirectValue =
+    payment.redirectUrl ||
+    payment.redirect_url ||
+    nextAction?.redirect_url;
+
+  if (typeof redirectValue === 'string') {
+    return redirectValue;
+  }
+
+  if (
+    isRecord(redirectValue) &&
+    typeof redirectValue.url === 'string'
+  ) {
+    return redirectValue.url;
+  }
+
+  return null;
+}
+
 export default function PricingPage() {
   const [currency, setCurrency] = useState<Currency>('NGN');
   const [billingPeriod, setBillingPeriod] =
@@ -280,13 +621,27 @@ export default function PricingPage() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] =
     useState<PaidPlanKey | null>(null);
+
   const [checkoutForm, setCheckoutForm] =
     useState<CheckoutForm>(initialCheckoutForm);
+
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>('bank_transfer');
+
+  const [cardForm, setCardForm] =
+    useState<CardForm>(initialCardForm);
+
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+
   const [paymentResult, setPaymentResult] =
-    useState<PaymentResponse['payment'] | null>(null);
+    useState<PaymentData | null>(null);
+
+  const [paymentMethodUsed, setPaymentMethodUsed] =
+    useState<PaymentMethod>('bank_transfer');
+
   const [paymentMessage, setPaymentMessage] = useState('');
+  const [copiedField, setCopiedField] = useState('');
 
   const getPrice = (plan: Plan) => {
     const amount =
@@ -313,9 +668,13 @@ export default function PricingPage() {
   const openCheckout = (planKey: PaidPlanKey) => {
     setSelectedPlan(planKey);
     setCheckoutForm(initialCheckoutForm);
+    setCardForm(initialCardForm);
+    setPaymentMethod('bank_transfer');
+    setPaymentMethodUsed('bank_transfer');
     setCheckoutError('');
     setPaymentMessage('');
     setPaymentResult(null);
+    setCopiedField('');
     setCheckoutOpen(true);
   };
 
@@ -326,6 +685,8 @@ export default function PricingPage() {
     setCheckoutError('');
     setPaymentMessage('');
     setPaymentResult(null);
+    setCardForm(initialCardForm);
+    setCopiedField('');
   };
 
   const updateCheckoutField = (
@@ -336,6 +697,69 @@ export default function PricingPage() {
       ...current,
       [field]: value,
     }));
+  };
+
+  const updateCardField = (
+    field: keyof CardForm,
+    value: string
+  ) => {
+    setCardForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  };
+
+  const validateCard = (): string | null => {
+    const cardNumber = cardForm.number.replace(/\D/g, '');
+    const expiryMonth = Number(cardForm.expiryMonth);
+    const expiryYear = Number(cardForm.expiryYear);
+    const cvv = cardForm.cvv.replace(/\D/g, '');
+
+    if (cardNumber.length < 13 || cardNumber.length > 19) {
+      return 'Enter a valid card number.';
+    }
+
+    if (
+      !cardForm.expiryMonth ||
+      !Number.isInteger(expiryMonth) ||
+      expiryMonth < 1 ||
+      expiryMonth > 12
+    ) {
+      return 'Enter a valid expiry month.';
+    }
+
+    if (
+      !cardForm.expiryYear ||
+      !/^\d{2}(\d{2})?$/.test(cardForm.expiryYear)
+    ) {
+      return 'Enter a valid expiry year.';
+    }
+
+    const fullYear =
+      cardForm.expiryYear.length === 2
+        ? 2000 + expiryYear
+        : expiryYear;
+
+    const currentDate = new Date();
+    const currentYear = currentDate.getFullYear();
+    const currentMonth = currentDate.getMonth() + 1;
+
+    if (
+      fullYear < currentYear ||
+      (fullYear === currentYear && expiryMonth < currentMonth)
+    ) {
+      return 'This card has expired. Check the expiry date.';
+    }
+
+    if (fullYear > currentYear + 20) {
+      return 'Enter a valid card expiry year.';
+    }
+
+    if (cvv.length < 3 || cvv.length > 4) {
+      return 'Enter a valid CVV.';
+    }
+
+    return null;
   };
 
   const handleCheckout = async (
@@ -352,15 +776,19 @@ export default function PricingPage() {
       return;
     }
 
-    if (currency !== 'NGN') {
+    if (
+      paymentMethod === 'bank_transfer' &&
+      currency !== 'NGN'
+    ) {
       setCheckoutError(
-        'XOF checkout is not available yet. Bank transfer checkout currently supports NGN only. XOF card checkout will be enabled when the encrypted card-payment flow is connected.'
+        'Bank transfer is currently available for NGN payments only. Select card payment for XOF checkout.'
       );
       return;
     }
 
     const phoneNumber = checkoutForm.phoneNumber.replace(/\D/g, '');
-    const countryCode = checkoutForm.phoneCountryCode.replace(/\D/g, '');
+    const countryCode =
+      checkoutForm.phoneCountryCode.replace(/\D/g, '');
 
     if (phoneNumber.length < 7 || phoneNumber.length > 10) {
       setCheckoutError('Enter a valid phone number (7–10 digits).');
@@ -372,9 +800,38 @@ export default function PricingPage() {
       return;
     }
 
+    if (paymentMethod === 'card') {
+      const cardError = validateCard();
+
+      if (cardError) {
+        setCheckoutError(cardError);
+        return;
+      }
+    }
+
     setCheckoutLoading(true);
 
     try {
+      let paymentMethodPayload:
+        | { type: 'bank_transfer' }
+        | {
+            type: 'card';
+            card: EncryptedCardDetails;
+          };
+
+      if (paymentMethod === 'card') {
+        const encryptedCard = await encryptCardDetails(cardForm);
+
+        paymentMethodPayload = {
+          type: 'card',
+          card: encryptedCard,
+        };
+      } else {
+        paymentMethodPayload = {
+          type: 'bank_transfer',
+        };
+      }
+
       const response = await fetch('/api/payments/initialize', {
         method: 'POST',
         headers: {
@@ -405,9 +862,7 @@ export default function PricingPage() {
               number: phoneNumber,
             },
           },
-          paymentMethod: {
-            type: 'bank_transfer',
-          },
+          paymentMethod: paymentMethodPayload,
         }),
       });
 
@@ -423,17 +878,22 @@ export default function PricingPage() {
       const payment = result.payment;
 
       setPaymentResult(payment);
+      setPaymentMethodUsed(paymentMethod);
+
       setPaymentMessage(
         result.message ||
-          'Your payment request has been created. Follow the transfer instructions below.'
+          (paymentMethod === 'bank_transfer'
+            ? 'Your payment request has been created. Follow the transfer instructions below.'
+            : 'Your card payment has been initiated. Complete any additional authentication requested by your bank.')
       );
 
-      const redirectUrl =
-        payment.redirectUrl ||
-        payment.redirect_url ||
-        payment.nextAction?.redirect_url ||
-        payment.next_action?.redirect_url;
+      // Do not retain card information after the payment request.
+      setCardForm(initialCardForm);
 
+      const redirectUrl = getRedirectUrl(payment);
+
+      // Card authentication may require a redirect.
+      // Bank transfer requests should normally remain in this modal.
       if (redirectUrl) {
         window.location.assign(redirectUrl);
         return;
@@ -449,42 +909,34 @@ export default function PricingPage() {
     }
   };
 
-  const formatInstructions = (value: unknown): string | null => {
-    if (value === null || value === undefined) return null;
-
-    if (typeof value === 'string') return value;
-
+  const copyValue = async (value: string, field: string) => {
     try {
-      return JSON.stringify(value, null, 2);
-    } catch {
-      return String(value);
-    }
-  };
-
-  const paymentInstructions = paymentResult
-    ? paymentResult.paymentInstruction ??
-      paymentResult.payment_instruction ??
-      paymentResult.bankTransfer ??
-      paymentResult.bank_transfer
-    : null;
-
-  const formattedInstructions = formatInstructions(paymentInstructions);
-
-  const paymentExpiry =
-    paymentResult?.expiresAt ?? paymentResult?.expires_at;
-
-  const copyReference = async () => {
-    if (!paymentResult?.reference) return;
-
-    try {
-      await navigator.clipboard.writeText(paymentResult.reference);
-      setPaymentMessage('Payment reference copied.');
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setPaymentMessage(`${field} copied successfully.`);
     } catch {
       setPaymentMessage(
-        'Unable to copy the reference. Please copy it manually.'
+        `Unable to copy ${field.toLowerCase()}. Please copy it manually.`
       );
     }
   };
+
+  const copyReference = async () => {
+    if (!paymentResult?.reference) return;
+    await copyValue(paymentResult.reference, 'Payment reference');
+  };
+
+  const bankTransfer = paymentResult
+    ? getBankTransferDetails(paymentResult)
+    : null;
+
+  const paymentInstruction = paymentResult
+    ? getPaymentInstruction(paymentResult)
+    : null;
+
+  const paymentExpiry = paymentResult
+    ? getPaymentExpiry(paymentResult)
+    : null;
 
   return (
     <div className="min-h-screen bg-[#f1f1f1] font-sans text-gray-900 antialiased selection:bg-emerald-900/10 selection:text-emerald-900">
@@ -725,7 +1177,7 @@ export default function PricingPage() {
                           openCheckout(key as PaidPlanKey)
                         }
                         whileHover={{ x: 3 }}
-                        className={`mt-8 flex w-full items-center justify-between border-t pt-4 text-left text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
+                        className={`mt-8 flex w-full cursor-pointer items-center justify-between border-t pt-4 text-left text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
                           plan.popular
                             ? 'border-emerald-900 text-emerald-900'
                             : 'border-gray-300 text-gray-600 hover:border-emerald-900 hover:text-emerald-900'
@@ -1103,7 +1555,9 @@ export default function PricingPage() {
                           className="flex shrink-0 items-center gap-2 text-xs font-medium text-emerald-900 hover:text-emerald-700"
                         >
                           <Copy className="h-3.5 w-3.5" />
-                          Copy
+                          {copiedField === 'Payment reference'
+                            ? 'Copied'
+                            : 'Copy'}
                         </button>
                       </div>
                     </div>
@@ -1123,31 +1577,156 @@ export default function PricingPage() {
                     </div>
                   )}
 
-                  {formattedInstructions && (
-                    <div className="mt-6">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
-                        Transfer instructions
-                      </p>
+                  {paymentMethodUsed === 'bank_transfer' && bankTransfer && (
+                    <div className="mt-6 border border-emerald-900/20">
+                      <div className="border-b border-emerald-900/15 bg-emerald-900/[0.035] px-4 py-4">
+                        <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
+                          Bank transfer
+                        </p>
 
-                      <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words border border-gray-200 bg-gray-50 p-4 text-xs leading-6 text-gray-700">
-                        {formattedInstructions}
-                      </pre>
+                        <h3 className="mt-1 text-base font-semibold text-gray-950">
+                          Transfer to this account
+                        </h3>
+
+                        <p className="mt-1 text-xs leading-5 text-gray-500">
+                          Use the account details below to complete your
+                          payment.
+                        </p>
+                      </div>
+
+                      <div className="space-y-5 p-4">
+                        <div>
+                          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                            Bank name
+                          </p>
+
+                          <p className="mt-1 text-sm font-semibold text-gray-950">
+                            {bankTransfer.account_bank_name}
+                          </p>
+                        </div>
+
+                        <div className="border-y border-gray-200 py-4">
+                          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                            Account number
+                          </p>
+
+                          <div className="mt-2 flex items-center justify-between gap-3">
+                            <p className="break-all font-mono text-2xl font-bold tracking-[0.06em] text-gray-950">
+                              {bankTransfer.account_number}
+                            </p>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyValue(
+                                  bankTransfer.account_number!,
+                                  'Account number'
+                                )
+                              }
+                              className="flex shrink-0 items-center gap-2 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+                            >
+                              <Copy className="h-4 w-4" />
+                              {copiedField === 'Account number'
+                                ? 'Copied'
+                                : 'Copy'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {bankTransfer.account_name && (
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                              Account name
+                            </p>
+
+                            <p className="mt-1 text-sm font-semibold text-gray-950">
+                              {bankTransfer.account_name}
+                            </p>
+                          </div>
+                        )}
+
+                        {bankTransfer.customer_reference && (
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                              Customer reference
+                            </p>
+
+                            <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                              {bankTransfer.customer_reference}
+                            </p>
+                          </div>
+                        )}
+
+                        {bankTransfer.reference && (
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                              Transfer reference
+                            </p>
+
+                            <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                              {bankTransfer.reference}
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {!formattedInstructions && (
-                    <p className="mt-6 border border-gray-200 bg-gray-50 p-4 text-xs leading-6 text-gray-600">
-                      Flutterwave has created the payment request, but no
-                      transfer instructions were returned in this response.
-                      Check the payment status through your payment provider
-                      dashboard or try again shortly.
-                    </p>
+                  {paymentMethodUsed === 'bank_transfer' && !bankTransfer && (
+                    <div className="mt-6 border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-xs font-semibold text-amber-900">
+                        Bank account details were not returned
+                      </p>
+
+                      <p className="mt-2 text-xs leading-5 text-amber-800">
+                        Flutterwave has returned a payment response, but the
+                        account number and bank name are missing. Do not make
+                        a transfer until the actual account details are
+                        available. Keep your payment reference for support.
+                      </p>
+                    </div>
+                  )}
+
+                  {paymentMethodUsed === 'card' && (
+                    <div className="mt-6 border border-gray-200 bg-gray-50 p-4">
+                      <div className="flex items-start gap-3">
+                        <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+
+                        <div>
+                          <p className="text-xs font-semibold text-gray-900">
+                            Card payment initiated
+                          </p>
+
+                          <p className="mt-2 text-xs leading-5 text-gray-600">
+                            Your card payment request has been submitted.
+                            If your bank requires additional authentication,
+                            follow the instructions provided by Flutterwave.
+                            Your subscription will only be activated after
+                            payment verification.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentInstruction && (
+                    <div className="mt-5 border border-gray-200 bg-gray-50 p-4">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                        {paymentMethodUsed === 'card'
+                          ? 'Payment instructions'
+                          : 'Transfer instructions'}
+                      </p>
+
+                      <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-gray-700">
+                        {paymentInstruction}
+                      </p>
+                    </div>
                   )}
 
                   <p className="mt-6 text-xs leading-6 text-gray-500">
-                    Your subscription is not active yet. Monietar will activate
-                    the plan only after Flutterwave confirms the payment and
-                    the payment fulfilment process completes.
+                    Your subscription is not active yet. Monietar will
+                    activate the plan only after Flutterwave confirms the
+                    payment and the payment fulfilment process completes.
                   </p>
 
                   {paymentExpiry && (
@@ -1176,23 +1755,15 @@ export default function PricingPage() {
                       </p>
 
                       <p className="mt-1 text-lg font-semibold text-gray-950">
-                        ₦
+                        {currency === 'NGN' ? '₦' : ''}
                         {getPrice(plans[selectedPlan]).amount.toLocaleString()}
+                        {currency === 'XOF' ? ' CFA' : ''}
                         <span className="ml-1 text-xs font-normal text-gray-400">
                           {getPrice(plans[selectedPlan]).period}
                         </span>
                       </p>
                     </div>
                   </div>
-
-                  {currency !== 'NGN' && (
-                    <div className="mb-5 border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-900">
-                      XOF payments are not available through this checkout
-                      form yet. Switch the pricing currency to NGN to continue
-                      with bank transfer. XOF card payments will be added when
-                      the encrypted card flow is ready.
-                    </div>
-                  )}
 
                   <form onSubmit={handleCheckout} className="space-y-5">
                     <div>
@@ -1407,20 +1978,208 @@ export default function PricingPage() {
                       </div>
                     </div>
 
-                    <div className="border border-gray-200 bg-gray-50 p-4">
-                      <p className="text-xs font-semibold text-gray-900">
+                    <div>
+                      <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
                         Payment method
                       </p>
 
-                      <p className="mt-1 text-xs leading-5 text-gray-500">
-                        Bank transfer · NGN
-                      </p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          disabled={currency !== 'NGN'}
+                          onClick={() => setPaymentMethod('bank_transfer')}
+                          className={`flex items-center gap-3 border p-4 text-left transition ${
+                            paymentMethod === 'bank_transfer'
+                              ? 'border-emerald-900 bg-emerald-900/[0.035]'
+                              : 'border-gray-200 hover:border-gray-400'
+                          } disabled:cursor-not-allowed disabled:opacity-40`}
+                        >
+                          <Building2
+                            className={`h-5 w-5 shrink-0 ${
+                              paymentMethod === 'bank_transfer'
+                                ? 'text-emerald-900'
+                                : 'text-gray-400'
+                            }`}
+                          />
 
-                      <p className="mt-2 text-[10px] leading-5 text-gray-400">
-                        Your account email will be used for the payment
-                        request. We do not ask for your card details in this
-                        form.
-                      </p>
+                          <span>
+                            <span className="block text-xs font-semibold text-gray-900">
+                              Bank transfer
+                            </span>
+
+                            <span className="mt-1 block text-[10px] text-gray-500">
+                              NGN only
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('card')}
+                          className={`flex items-center gap-3 border p-4 text-left transition ${
+                            paymentMethod === 'card'
+                              ? 'border-emerald-900 bg-emerald-900/[0.035]'
+                              : 'border-gray-200 hover:border-gray-400'
+                          }`}
+                        >
+                          <CreditCard
+                            className={`h-5 w-5 shrink-0 ${
+                              paymentMethod === 'card'
+                                ? 'text-emerald-900'
+                                : 'text-gray-400'
+                            }`}
+                          />
+
+                          <span>
+                            <span className="block text-xs font-semibold text-gray-900">
+                              Debit / Credit card
+                            </span>
+
+                            <span className="mt-1 block text-[10px] text-gray-500">
+                              NGN and XOF
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+
+                      {paymentMethod === 'card' && (
+                        <div className="mt-5 space-y-4 border border-gray-200 p-4">
+                          <div>
+                            <p className="text-xs font-semibold text-gray-900">
+                              Card details
+                            </p>
+
+                            <p className="mt-1 text-[10px] leading-5 text-gray-500">
+                              Your card information is encrypted in your
+                              browser before being sent to Monietar's payment
+                              server.
+                            </p>
+                          </div>
+
+                          <label className="block">
+                            <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                              Card number
+                            </span>
+
+                            <input
+                              required
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="cc-number"
+                              maxLength={23}
+                              value={cardForm.number}
+                              onChange={(event) =>
+                                updateCardField(
+                                  'number',
+                                  event.target.value.replace(/[^\d\s-]/g, '')
+                                )
+                              }
+                              className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                              placeholder="0000 0000 0000 0000"
+                            />
+                          </label>
+
+                          <div className="grid grid-cols-3 gap-3">
+                            <label className="block">
+                              <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                Expiry month
+                              </span>
+
+                              <input
+                                required
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="cc-exp-month"
+                                maxLength={2}
+                                value={cardForm.expiryMonth}
+                                onChange={(event) =>
+                                  updateCardField(
+                                    'expiryMonth',
+                                    event.target.value.replace(/\D/g, '')
+                                  )
+                                }
+                                className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                placeholder="MM"
+                              />
+                            </label>
+
+                            <label className="block">
+                              <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                Expiry year
+                              </span>
+
+                              <input
+                                required
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="cc-exp-year"
+                                maxLength={4}
+                                value={cardForm.expiryYear}
+                                onChange={(event) =>
+                                  updateCardField(
+                                    'expiryYear',
+                                    event.target.value.replace(/\D/g, '')
+                                  )
+                                }
+                                className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                placeholder="YY"
+                              />
+                            </label>
+
+                            <label className="block">
+                              <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                CVV
+                              </span>
+
+                              <input
+                                required
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="cc-csc"
+                                maxLength={4}
+                                value={cardForm.cvv}
+                                onChange={(event) =>
+                                  updateCardField(
+                                    'cvv',
+                                    event.target.value.replace(/\D/g, '')
+                                  )
+                                }
+                                className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                placeholder="•••"
+                              />
+                            </label>
+                          </div>
+
+                          <p className="text-[10px] leading-5 text-gray-400">
+                            Card details are not saved in your Monietar
+                            account. Your bank may request additional
+                            authentication to complete the payment.
+                          </p>
+                        </div>
+                      )}
+
+                      {paymentMethod === 'bank_transfer' && (
+                        <div className="mt-4 border border-gray-200 bg-gray-50 p-4">
+                          <p className="text-xs font-semibold text-gray-900">
+                            Nigerian bank transfer
+                          </p>
+
+                          <p className="mt-1 text-xs leading-5 text-gray-500">
+                            Flutterwave will generate a payment account for
+                            your subscription. Transfer the exact amount
+                            displayed using the account details provided
+                            after checkout.
+                          </p>
+                        </div>
+                      )}
+
+                      {currency === 'XOF' &&
+                        paymentMethod === 'card' && (
+                          <p className="mt-3 text-[10px] leading-5 text-gray-500">
+                            XOF checkout uses card payment. Bank transfer is
+                            currently available for NGN only.
+                          </p>
+                        )}
                     </div>
 
                     {checkoutError && (
@@ -1434,26 +2193,34 @@ export default function PricingPage() {
 
                     <button
                       type="submit"
-                      disabled={checkoutLoading || currency !== 'NGN'}
+                      disabled={
+                        checkoutLoading ||
+                        (currency !== 'NGN' &&
+                          paymentMethod === 'bank_transfer')
+                      }
                       className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {checkoutLoading ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          Initialising payment...
+                          {paymentMethod === 'card'
+                            ? 'Securing card payment...'
+                            : 'Initialising payment...'}
                         </>
                       ) : (
                         <>
-                          Continue to payment
+                          {paymentMethod === 'card'
+                            ? 'Pay with card'
+                            : 'Continue to payment'}
                           <ArrowUpRight className="h-4 w-4" />
                         </>
                       )}
                     </button>
 
                     <p className="text-center text-[10px] leading-5 text-gray-400">
-                      Payment confirmation is handled securely by
-                      Flutterwave. Your subscription is activated only after
-                      payment verification and successful fulfilment.
+                      Payment confirmation is handled by Flutterwave. Your
+                      subscription is activated only after payment
+                      verification and successful fulfilment.
                     </p>
                   </form>
                 </>
