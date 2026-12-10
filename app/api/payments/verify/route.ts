@@ -42,6 +42,15 @@ function amountsMatch(
   return Math.abs(expected - received) < 0.000001;
 }
 
+function isChargeStatus(value: unknown): value is ChargeStatus {
+  return (
+    value === 'succeeded' ||
+    value === 'pending' ||
+    value === 'failed' ||
+    value === 'voided'
+  );
+}
+
 async function fulfilVerifiedPayment(
   orderId: string,
   reference: string
@@ -177,7 +186,7 @@ export async function POST(request: NextRequest) {
     // 5. Retrieve the charge directly from Flutterwave V4.
     const traceId = crypto.randomUUID();
 
-    const providerResponse =
+    const charge =
       await flutterwaveRequest<FlutterwaveCharge>(
         `/charges/${encodeURIComponent(order.provider_charge_id)}`,
         {
@@ -188,14 +197,18 @@ export async function POST(request: NextRequest) {
         }
       );
 
-    const charge = providerResponse.data;
-
-    if (!charge?.id || !charge.status) {
+    if (
+      !charge?.id ||
+      !charge.reference ||
+      !isChargeStatus(charge.status)
+    ) {
       return errorResponse(
-        'Flutterwave returned an incomplete payment response.',
+        'Flutterwave returned an incomplete or invalid payment response.',
         502
       );
     }
+
+    const chargeStatus: ChargeStatus = charge.status;
 
     // 6. Verify charge identity and financial details.
     const identityMatches =
@@ -234,7 +247,7 @@ export async function POST(request: NextRequest) {
           .from('payment_orders')
           .update({
             status: 'refunded',
-            provider_response: providerResponse,
+            provider_response: charge,
           })
           .eq('id', order.id)
           .eq('user_id', user.id)
@@ -266,14 +279,14 @@ export async function POST(request: NextRequest) {
       voided: 'cancelled',
     };
 
-    const newStatus = statusMap[charge.status];
+    const newStatus = statusMap[chargeStatus];
 
     const updatePayload: Record<string, unknown> = {
       status: newStatus,
-      provider_response: providerResponse,
+      provider_response: charge,
     };
 
-    if (charge.status === 'succeeded') {
+    if (chargeStatus === 'succeeded') {
       updatePayload.paid_at = new Date().toISOString();
     }
 
@@ -355,14 +368,14 @@ export async function POST(request: NextRequest) {
     }
 
     // 11. Return the appropriate response for non-successful charges.
-    if (charge.status !== 'succeeded') {
+    if (chargeStatus !== 'succeeded') {
       return NextResponse.json({
         success: false,
         verified: false,
         message:
-          charge.status === 'pending'
+          chargeStatus === 'pending'
             ? 'Your payment is still processing.'
-            : charge.status === 'failed'
+            : chargeStatus === 'failed'
               ? 'Your payment was unsuccessful.'
               : 'This payment was cancelled.',
         payment: updatedOrder,
