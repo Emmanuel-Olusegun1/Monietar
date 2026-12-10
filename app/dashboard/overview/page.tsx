@@ -3065,7 +3065,7 @@ export default function OverviewPage() {
                     ? `${lowStockCount} need more`
                     : 'See products'
                 }
-                href="/dashboard/products"
+                href="/dashboard/inventory"
                 warning={lowStockCount > 0}
               />
 
