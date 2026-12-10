@@ -171,10 +171,9 @@ export default function ProfitTrend({
         }
       />
 
-      <Tooltip
-        formatter={(value: number) =>
-          formatCurrency(value)
-        }
+     <Tooltip
+  formatter={(value) => formatCurrency(Number(value ?? 0))
+  }
         contentStyle={{
           borderRadius: 18,
           border: "none",
