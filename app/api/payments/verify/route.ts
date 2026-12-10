@@ -182,7 +182,9 @@ export async function POST(request: NextRequest) {
         `/charges/${encodeURIComponent(order.provider_charge_id)}`,
         {
           method: 'GET',
-          traceId,
+          headers: {
+            'X-Trace-Id': traceId,
+          },
         }
       );
 
