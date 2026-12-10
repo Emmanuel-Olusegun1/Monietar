@@ -20,21 +20,23 @@ import {
   Gauge,
   Layers3,
   Crown,
-  CircleDollarSign,
   Info,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 
 type TransactionType = 'income' | 'expense';
 type Currency = 'NGN' | 'XOF';
+type PurchaseType = 'vault' | 'capacity';
 
 type Transaction = {
   id: string;
   user_id: string;
   business_id: string | null;
   account_id: string | null;
+  cash_vault_id: string | null;
   type: TransactionType;
   amount: number | string;
   category: string;
@@ -57,8 +59,33 @@ type CashVault = {
   name: string;
   currency: string;
   balance: number | string;
+  capacity: number | string;
+  capacity_limit: number | string | null;
+  is_included: boolean;
+  purchase_status: string;
+  purchase_amount: number | string;
   created_at: string | null;
   updated_at?: string | null;
+};
+
+type Entitlement = {
+  id: string;
+  entitlement_key: string;
+  quantity: number | string;
+  expires_at: string | null;
+};
+
+type Redemption = {
+  entitlement_id: string;
+  quantity: number | string;
+};
+
+type Subscription = {
+  id: string;
+  plan: 'growing_merchant' | 'borderless_pro';
+  status: string;
+  starts_at: string | null;
+  ends_at: string | null;
 };
 
 type PeriodKey =
@@ -69,7 +96,16 @@ type PeriodKey =
   | 'This year'
   | 'All time';
 
-type PurchaseType = 'vault' | 'capacity';
+type CustomerDetails = {
+  firstName: string;
+  lastName: string;
+  address: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  countryCode: string;
+  phone: string;
+};
 
 const periods: PeriodKey[] = [
   'This month',
@@ -83,38 +119,33 @@ const periods: PeriodKey[] = [
 const BUSINESS_TIME_ZONE = 'Africa/Lagos';
 const SUPPORTED_CURRENCIES: Currency[] = ['NGN', 'XOF'];
 
-/**
- * Launch configuration.
- *
- * These are the current Starter UI allowances.
- * Connect these values to your subscription entitlement
- * system when the plan logic is ready.
- */
-const STARTER_INCLUDED_VAULTS = 1;
 const STARTER_VAULT_CAPACITY = 100_000;
-
 const ADDITIONAL_VAULT_PRICE = 500;
 const CAPACITY_INCREMENT = 10_000;
 const CAPACITY_INCREMENT_PRICE = 10;
+
+const INITIAL_CUSTOMER: CustomerDetails = {
+  firstName: '',
+  lastName: '',
+  address: '',
+  city: '',
+  state: '',
+  postalCode: '',
+  countryCode: '+234',
+  phone: '',
+};
 
 function isSupportedCurrency(
   value: string | null | undefined
 ): value is Currency {
   return (
     typeof value === 'string' &&
-    SUPPORTED_CURRENCIES.includes(
-      value.toUpperCase() as Currency
-    )
+    SUPPORTED_CURRENCIES.includes(value.toUpperCase() as Currency)
   );
 }
 
-function formatCurrency(
-  amount: number,
-  currency: string = 'NGN'
-) {
-  const normalized = currency.toUpperCase();
-
-  if (normalized === 'XOF') {
+function formatCurrency(amount: number, currency = 'NGN') {
+  if (currency.toUpperCase() === 'XOF') {
     return `CFA ${Math.round(amount).toLocaleString('en-US')}`;
   }
 
@@ -124,9 +155,7 @@ function formatCurrency(
   })}`;
 }
 
-function toNumber(
-  value: number | string | null | undefined
-) {
+function toNumber(value: number | string | null | undefined) {
   if (value === null || value === undefined) return 0;
 
   const parsed = Number(value);
@@ -175,9 +204,7 @@ function getLagosCalendarDate() {
 function startOfWeek(date: Date) {
   const result = new Date(date);
   const day = result.getDay();
-  const difference = day === 0 ? -6 : 1 - day;
-
-  result.setDate(result.getDate() + difference);
+  result.setDate(result.getDate() + (day === 0 ? -6 : 1 - day));
   return result;
 }
 
@@ -185,10 +212,7 @@ function startOfMonth(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
 
-function getPeriodRange(period: PeriodKey): {
-  start: string | null;
-  end: string | null;
-} {
+function getPeriodRange(period: PeriodKey) {
   const now = getLagosCalendarDate();
   const today = formatDateOnly(now);
 
@@ -197,29 +221,14 @@ function getPeriodRange(period: PeriodKey): {
       return { start: today, end: today };
 
     case 'This week':
-      return {
-        start: formatDateOnly(startOfWeek(now)),
-        end: today,
-      };
+      return { start: formatDateOnly(startOfWeek(now)), end: today };
 
     case 'This month':
-      return {
-        start: formatDateOnly(startOfMonth(now)),
-        end: today,
-      };
+      return { start: formatDateOnly(startOfMonth(now)), end: today };
 
     case 'Last month': {
-      const start = new Date(
-        now.getFullYear(),
-        now.getMonth() - 1,
-        1
-      );
-
-      const end = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        0
-      );
+      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const end = new Date(now.getFullYear(), now.getMonth(), 0);
 
       return {
         start: formatDateOnly(start),
@@ -228,18 +237,11 @@ function getPeriodRange(period: PeriodKey): {
     }
 
     case 'This year':
-      return {
-        start: `${now.getFullYear()}-01-01`,
-        end: today,
-      };
+      return { start: `${now.getFullYear()}-01-01`, end: today };
 
     case 'All time':
       return { start: null, end: null };
   }
-}
-
-function transactionDate(transaction: Transaction) {
-  return parseDateOnly(transaction.date);
 }
 
 function isCompletedTransaction(transaction: Transaction) {
@@ -277,7 +279,7 @@ function formatTransactionDate(transaction: Transaction) {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  }).format(transactionDate(transaction));
+  }).format(parseDateOnly(transaction.date));
 }
 
 function formatTransactionTime(transaction: Transaction) {
@@ -288,6 +290,12 @@ function formatTransactionTime(transaction: Transaction) {
     minute: '2-digit',
     timeZone: BUSINESS_TIME_ZONE,
   }).format(new Date(transaction.created_at));
+}
+
+function getPlanLabel(plan: string | null | undefined) {
+  if (plan === 'growing_merchant') return 'Growing Merchant';
+  if (plan === 'borderless_pro') return 'Borderless Pro';
+  return 'Starter';
 }
 
 function VaultMetric({
@@ -335,13 +343,8 @@ function VaultMetric({
   );
 }
 
-function MovementRow({
-  transaction,
-}: {
-  transaction: Transaction;
-}) {
+function MovementRow({ transaction }: { transaction: Transaction }) {
   const isIncome = transaction.type === 'income';
-  const amount = toNumber(transaction.amount);
 
   return (
     <div className="flex items-center justify-between gap-4 border-b border-gray-100 py-4 last:border-b-0">
@@ -364,7 +367,6 @@ function MovementRow({
           <p className="truncate text-sm font-medium text-gray-900">
             {transaction.description || transaction.category}
           </p>
-
           <div className="mt-1 flex items-center gap-2 text-xs text-gray-500">
             <span>{transaction.category}</span>
             <span>•</span>
@@ -380,9 +382,11 @@ function MovementRow({
           }`}
         >
           {isIncome ? '+' : '-'}
-          {formatCurrency(amount, transaction.currency || 'NGN')}
+          {formatCurrency(
+            toNumber(transaction.amount),
+            transaction.currency || 'NGN'
+          )}
         </p>
-
         <p className="mt-1 text-[11px] text-gray-400">
           {formatTransactionTime(transaction)}
         </p>
@@ -396,7 +400,11 @@ export default function CashVaultPage() {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [vaults, setVaults] = useState<CashVault[]>([]);
+  const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
+  const [redemptions, setRedemptions] = useState<Redemption[]>([]);
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
 
+  const [selectedVaultId, setSelectedVaultId] = useState('');
   const [selectedPeriod, setSelectedPeriod] =
     useState<PeriodKey>('This month');
 
@@ -404,23 +412,147 @@ export default function CashVaultPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
 
   const [cashModalOpen, setCashModalOpen] = useState(false);
   const [cashType, setCashType] = useState<TransactionType>('income');
   const [cashAmount, setCashAmount] = useState('');
   const [cashDescription, setCashDescription] = useState('');
   const [cashDate, setCashDate] = useState(getLagosDateString());
+
+  const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const [vaultCurrency, setVaultCurrency] = useState<Currency>('NGN');
+  const [vaultName, setVaultName] = useState('');
 
-  // PAYG interface state
   const [capacitySteps, setCapacitySteps] = useState(1);
-  const [additionalVaultQuantity, setAdditionalVaultQuantity] =
-    useState(1);
+  const [additionalVaultQuantity, setAdditionalVaultQuantity] = useState(1);
+  const [purchaseType, setPurchaseType] = useState<PurchaseType | null>(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [customer, setCustomer] =
+    useState<CustomerDetails>(INITIAL_CUSTOMER);
 
-  const [purchaseType, setPurchaseType] =
-    useState<PurchaseType | null>(null);
+  const [paymentDetails, setPaymentDetails] = useState<string | null>(null);
 
-  const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
+  const refreshData = async (userId: string) => {
+    const [
+      transactionResult,
+      vaultResult,
+      entitlementResult,
+      redemptionResult,
+      subscriptionResult,
+    ] = await Promise.all([
+      supabase
+        .from('transactions')
+        .select(`
+          id,
+          user_id,
+          business_id,
+          account_id,
+          cash_vault_id,
+          type,
+          amount,
+          category,
+          description,
+          date,
+          created_at,
+          status,
+          currency,
+          exchange_rate,
+          amount_base,
+          reference,
+          notes,
+          is_deleted,
+          source
+        `)
+        .eq('user_id', userId)
+        .eq('status', 'completed')
+        .eq('is_deleted', false)
+        .eq('category', 'Cash Vault')
+        .eq('source', 'manual')
+        .in('currency', SUPPORTED_CURRENCIES)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false }),
+
+      supabase
+        .from('cash_vaults')
+        .select(`
+          id,
+          user_id,
+          name,
+          currency,
+          balance,
+          capacity,
+          capacity_limit,
+          is_included,
+          purchase_status,
+          purchase_amount,
+          created_at,
+          updated_at
+        `)
+        .eq('user_id', userId)
+        .in('currency', SUPPORTED_CURRENCIES)
+        .order('created_at', { ascending: true }),
+
+      supabase
+        .from('user_entitlements')
+        .select('id, entitlement_key, quantity, expires_at')
+        .eq('user_id', userId)
+        .in('entitlement_key', [
+          'additional_cash_vaults',
+          'cash_vault_capacity_units',
+        ]),
+
+      supabase
+        .from('cash_vault_entitlement_redemptions')
+        .select('entitlement_id, quantity')
+        .eq('user_id', userId),
+
+      supabase
+        .from('subscriptions')
+        .select('id, plan, status, starts_at, ends_at')
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .order('starts_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    const queryError =
+      transactionResult.error ||
+      vaultResult.error ||
+      entitlementResult.error ||
+      redemptionResult.error ||
+      subscriptionResult.error;
+
+    if (queryError) throw queryError;
+
+    setTransactions((transactionResult.data ?? []) as Transaction[]);
+    setVaults((vaultResult.data ?? []) as CashVault[]);
+    setEntitlements((entitlementResult.data ?? []) as Entitlement[]);
+    setRedemptions((redemptionResult.data ?? []) as Redemption[]);
+
+    const currentSubscription =
+      subscriptionResult.data as Subscription | null;
+
+    const subscriptionIsCurrent =
+      currentSubscription?.status === 'active' &&
+      (
+        !currentSubscription.ends_at ||
+        new Date(currentSubscription.ends_at).getTime() > Date.now()
+      );
+
+    setSubscription(
+      subscriptionIsCurrent ? currentSubscription : null
+    );
+
+    setSelectedVaultId((current) => {
+      if (current && vaultResult.data?.some((vault) => vault.id === current)) {
+        return current;
+      }
+
+      return vaultResult.data?.[0]?.id ?? '';
+    });
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -446,65 +578,15 @@ export default function CashVaultPage() {
         return;
       }
 
-      const [transactionResult, vaultResult] = await Promise.all([
-        supabase
-          .from('transactions')
-          .select(`
-            id,
-            user_id,
-            business_id,
-            account_id,
-            type,
-            amount,
-            category,
-            description,
-            date,
-            created_at,
-            status,
-            currency,
-            exchange_rate,
-            amount_base,
-            reference,
-            notes,
-            is_deleted,
-            source
-          `)
-          .eq('user_id', user.id)
-          .eq('status', 'completed')
-          .eq('is_deleted', false)
-          .eq('category', 'Cash Vault')
-          .eq('source', 'manual')
-          .in('currency', SUPPORTED_CURRENCIES)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false }),
-
-        supabase
-          .from('cash_vaults')
-          .select(
-            'id, user_id, name, currency, balance, created_at, updated_at'
-          )
-          .eq('user_id', user.id)
-          .in('currency', SUPPORTED_CURRENCIES)
-          .order('created_at', { ascending: true }),
-      ]);
-
-      if (transactionResult.error || vaultResult.error) {
-        console.error(
-          'Cash Vault load error:',
-          transactionResult.error ?? vaultResult.error
-        );
-
+      try {
+        await refreshData(user.id);
+      } catch (loadError) {
+        console.error('Cash Vault load error:', loadError);
         if (mounted) {
-          setError('We could not load your Cash Vault activity.');
-          setLoading(false);
+          setError('We could not load your Cash Vault data.');
         }
-        return;
-      }
-
-      if (mounted) {
-        setTransactions((transactionResult.data ?? []) as Transaction[]);
-        setVaults((vaultResult.data ?? []) as CashVault[]);
-        setLoading(false);
+      } finally {
+        if (mounted) setLoading(false);
       }
     }
 
@@ -515,7 +597,8 @@ export default function CashVaultPage() {
     };
   }, [supabase]);
 
-  const activeVault = vaults[0] ?? null;
+  const activeVault =
+    vaults.find((vault) => vault.id === selectedVaultId) ?? null;
 
   const activeCurrency: Currency = isSupportedCurrency(activeVault?.currency)
     ? activeVault.currency
@@ -523,45 +606,108 @@ export default function CashVaultPage() {
 
   const currentBalance = toNumber(activeVault?.balance);
 
-  // Starter allowance shown until subscription entitlements are connected.
-  const includedVaultCount = STARTER_INCLUDED_VAULTS;
-  const includedCapacity = STARTER_VAULT_CAPACITY;
+  const planName = getPlanLabel(subscription?.plan);
+
+  const activeVaultCapacity = activeVault?.capacity_limit === null
+    ? null
+    : toNumber(activeVault?.capacity_limit ?? STARTER_VAULT_CAPACITY);
+
+  const hasUnlimitedCapacity = activeVaultCapacity === null;
 
   const capacityUsedPercentage =
-    includedCapacity > 0
-      ? Math.min((currentBalance / includedCapacity) * 100, 100)
-      : 0;
+    hasUnlimitedCapacity || !activeVaultCapacity || activeVaultCapacity <= 0
+      ? 0
+      : Math.min((currentBalance / activeVaultCapacity) * 100, 100);
 
-  const remainingCapacity = Math.max(
-    includedCapacity - currentBalance,
-    0
+  const remainingCapacity = hasUnlimitedCapacity
+    ? null
+    : Math.max((activeVaultCapacity ?? 0) - currentBalance, 0);
+
+  const redeemedByEntitlement = useMemo(() => {
+    const totals = new Map<string, number>();
+
+    for (const redemption of redemptions) {
+      totals.set(
+        redemption.entitlement_id,
+        (totals.get(redemption.entitlement_id) ?? 0) +
+          toNumber(redemption.quantity)
+      );
+    }
+
+    return totals;
+  }, [redemptions]);
+
+  const availableEntitlementQuantity = (key: string) => {
+    return entitlements
+      .filter(
+        (entitlement) =>
+          entitlement.entitlement_key === key &&
+          (!entitlement.expires_at ||
+            new Date(entitlement.expires_at).getTime() > Date.now())
+      )
+      .reduce((total, entitlement) => {
+        const used =
+          redeemedByEntitlement.get(entitlement.id) ?? 0;
+
+        return total + Math.max(toNumber(entitlement.quantity) - used, 0);
+      }, 0);
+  };
+
+  const availableAdditionalVaults = Math.floor(
+    availableEntitlementQuantity('additional_cash_vaults')
   );
 
-  const capacityUpgradeAmount =
-    capacitySteps * CAPACITY_INCREMENT;
+  const availableCapacityUnits = availableEntitlementQuantity(
+    'cash_vault_capacity_units'
+  );
 
-  const capacityUpgradePrice =
-    capacitySteps * CAPACITY_INCREMENT_PRICE;
+  const capacityStepsAvailable = Math.floor(
+    availableCapacityUnits / CAPACITY_INCREMENT
+  );
 
+  const capacityUpgradeAmount = capacitySteps * CAPACITY_INCREMENT;
+  const capacityUpgradePrice = capacitySteps * CAPACITY_INCREMENT_PRICE;
   const additionalVaultPrice =
     additionalVaultQuantity * ADDITIONAL_VAULT_PRICE;
+
+  const belongsToActiveVault = (transaction: Transaction) => {
+    if (!activeVault) return false;
+
+    if (transaction.cash_vault_id) {
+      return transaction.cash_vault_id === activeVault.id;
+    }
+
+    // Legacy Cash Vault transactions were not linked to a vault.
+    // Show them only under the oldest vault of the matching currency.
+    const oldestMatchingVault = vaults.find(
+      (vault) => vault.currency.toUpperCase() === activeCurrency
+    );
+
+    return (
+      transaction.currency?.toUpperCase() === activeCurrency &&
+      oldestMatchingVault?.id === activeVault.id
+    );
+  };
 
   const periodTransactions = useMemo(() => {
     const { start, end } = getPeriodRange(selectedPeriod);
 
     return transactions.filter((transaction) => {
       if (!isCompletedTransaction(transaction)) return false;
-
-      if (transaction.currency?.toUpperCase() !== activeCurrency) {
-        return false;
-      }
+      if (!belongsToActiveVault(transaction)) return false;
 
       if (start && transaction.date < start) return false;
       if (end && transaction.date > end) return false;
 
       return true;
     });
-  }, [transactions, selectedPeriod, activeCurrency]);
+  }, [
+    transactions,
+    selectedPeriod,
+    activeVault,
+    activeCurrency,
+    vaults,
+  ]);
 
   const totalMoneyIn = useMemo(
     () => getIncome(periodTransactions),
@@ -580,10 +726,11 @@ export default function CashVaultPage() {
       transactions
         .filter(
           (transaction) =>
-            transaction.currency?.toUpperCase() === activeCurrency
+            isCompletedTransaction(transaction) &&
+            belongsToActiveVault(transaction)
         )
         .slice(0, 8),
-    [transactions, activeCurrency]
+    [transactions, activeVault, activeCurrency, vaults]
   );
 
   const lastActivity = recentTransactions[0] ?? null;
@@ -606,25 +753,18 @@ export default function CashVaultPage() {
       return;
     }
 
-    if (!isSupportedCurrency(activeVault.currency)) {
-      setError(
-        'This Cash Vault uses an unsupported currency. Only NGN and XOF are currently supported.'
-      );
-      return;
-    }
-
     if (!Number.isFinite(amount) || amount <= 0) {
       setError('Enter a valid amount.');
       return;
     }
 
-    if (!description) {
-      setError('Description is required.');
+    if (Math.round(amount * 100) !== amount * 100) {
+      setError('Amount cannot have more than two decimal places.');
       return;
     }
 
-    if (!cashDate) {
-      setError('Select a date for this cash movement.');
+    if (!description || !cashDate) {
+      setError('Enter a description and select a date.');
       return;
     }
 
@@ -636,194 +776,373 @@ export default function CashVaultPage() {
     setSaving(true);
     setError(null);
 
-    const nextBalance =
-      cashType === 'income'
-        ? currentBalance + amount
-        : currentBalance - amount;
+    try {
+      const { data, error: movementError } = await supabase.rpc(
+        'record_cash_vault_movement',
+        {
+          p_cash_vault_id: activeVault.id,
+          p_type: cashType,
+          p_amount: amount,
+          p_description: description,
+          p_date: cashDate,
+        }
+      );
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+      if (movementError) throw movementError;
 
-    if (!user) {
-      setError('You need to be signed in to record this.');
+      if (!data?.success || !data.transaction || !data.vault) {
+        throw new Error('The cash movement could not be completed.');
+      }
+
+      setTransactions((current) => [
+        data.transaction as Transaction,
+        ...current,
+      ]);
+
+      setVaults((current) =>
+        current.map((vault) =>
+          vault.id === activeVault.id
+            ? (data.vault as CashVault)
+            : vault
+        )
+      );
+
+      setCashModalOpen(false);
+      setCashAmount('');
+      setCashDescription('');
+    } catch (movementError) {
+      console.error('Cash Vault movement failed:', movementError);
+      setError(
+        movementError instanceof Error
+          ? movementError.message
+          : 'We could not save this cash movement.'
+      );
+    } finally {
       setSaving(false);
-      return;
     }
-
-    const { data: insertedTransaction, error: transactionError } =
-      await supabase
-        .from('transactions')
-        .insert({
-          user_id: user.id,
-          type: cashType,
-          amount,
-          amount_base: amount,
-          currency: activeCurrency,
-          exchange_rate: 1,
-          category: 'Cash Vault',
-          description,
-          date: cashDate,
-          status: 'completed',
-          notes: cashType === 'income' ? 'Cash received' : 'Cash spent',
-          is_deleted: false,
-          source: 'manual',
-        })
-        .select(`
-          id,
-          user_id,
-          business_id,
-          account_id,
-          type,
-          amount,
-          category,
-          description,
-          date,
-          created_at,
-          status,
-          currency,
-          exchange_rate,
-          amount_base,
-          reference,
-          notes,
-          is_deleted,
-          source
-        `)
-        .single();
-
-    if (transactionError || !insertedTransaction) {
-      console.error('Cash Vault transaction insert error:', transactionError);
-      setError('We could not save this cash movement.');
-      setSaving(false);
-      return;
-    }
-
-    const { data: updatedVault, error: vaultError } = await supabase
-      .from('cash_vaults')
-      .update({ balance: nextBalance })
-      .eq('id', activeVault.id)
-      .eq('user_id', user.id)
-      .select(
-        'id, user_id, name, currency, balance, created_at, updated_at'
-      )
-      .single();
-
-    if (vaultError || !updatedVault) {
-      console.error('Cash Vault balance update error:', vaultError);
-
-      await supabase
-        .from('transactions')
-        .update({ is_deleted: true })
-        .eq('id', insertedTransaction.id)
-        .eq('user_id', user.id);
-
-      setError('We could not update your cash balance.');
-      setSaving(false);
-      return;
-    }
-
-    setTransactions((current) => [
-      insertedTransaction as Transaction,
-      ...current,
-    ]);
-
-    setVaults((current) =>
-      current.map((vault) =>
-        vault.id === activeVault.id
-          ? (updatedVault as CashVault)
-          : vault
-      )
-    );
-
-    setCashModalOpen(false);
-    setCashAmount('');
-    setCashDescription('');
-    setSaving(false);
   }
 
   async function createVault() {
-    if (vaults.length >= includedVaultCount) {
-      setError(
-        'Your current plan includes one Cash Vault. You can purchase additional vaults using PAYG.'
-      );
+    if (!SUPPORTED_CURRENCIES.includes(vaultCurrency)) {
+      setError('Only NGN and XOF Cash Vaults are supported.');
       return;
     }
 
-    if (!SUPPORTED_CURRENCIES.includes(vaultCurrency)) {
-      setError('Only NGN and XOF Cash Vaults are currently supported.');
+    if (vaults.length > 0 && availableAdditionalVaults < 1) {
+      setError(
+        'You do not have an unused additional Cash Vault entitlement. Complete a purchase first.'
+      );
       return;
     }
 
     setSaving(true);
     setError(null);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    try {
+      const { data, error: createError } = await supabase.rpc(
+        'create_cash_vault',
+        {
+          p_name: vaultName.trim() || (
+            vaults.length === 0 ? 'Main Cash Vault' : 'Additional Cash Vault'
+          ),
+          p_currency: vaultCurrency,
+        }
+      );
 
-    if (!user) {
-      setError('You need to be signed in to create a Cash Vault.');
+      if (createError) throw createError;
+
+      if (!data?.success || !data.vault) {
+        throw new Error('Cash Vault creation was not completed.');
+      }
+
+      const newVault = data.vault as CashVault;
+
+      setVaults((current) => [...current, newVault]);
+      setSelectedVaultId(newVault.id);
+      setVaultModalOpen(false);
+      setVaultName('');
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (user) await refreshData(user.id);
+    } catch (createError) {
+      console.error('Cash Vault creation failed:', createError);
+      setError(
+        createError instanceof Error
+          ? createError.message
+          : 'We could not create your Cash Vault.'
+      );
+    } finally {
       setSaving(false);
+    }
+  }
+
+  async function applyPurchasedCapacity() {
+    if (!activeVault) return;
+
+    const units = capacitySteps * CAPACITY_INCREMENT;
+
+    if (units > availableCapacityUnits) {
+      setError('You do not have enough unused capacity entitlement.');
       return;
     }
 
-    const { data, error: vaultError } = await supabase
-      .from('cash_vaults')
-      .insert({
-        user_id: user.id,
-        name: 'Main Cash Vault',
-        currency: vaultCurrency,
-        balance: 0,
-      })
-      .select(
-        'id, user_id, name, currency, balance, created_at, updated_at'
-      )
-      .single();
+    setSaving(true);
+    setError(null);
 
-    if (vaultError || !data) {
-      console.error('Cash Vault creation error:', vaultError);
-      setError('We could not create your Cash Vault.');
+    try {
+      const { data, error: capacityError } = await supabase.rpc(
+        'apply_cash_vault_capacity',
+        {
+          p_cash_vault_id: activeVault.id,
+          p_capacity_units: units,
+        }
+      );
+
+      if (capacityError) throw capacityError;
+
+      if (!data?.success || !data.vault) {
+        throw new Error('The capacity upgrade could not be applied.');
+      }
+
+      setVaults((current) =>
+        current.map((vault) =>
+          vault.id === activeVault.id
+            ? (data.vault as CashVault)
+            : vault
+        )
+      );
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (user) await refreshData(user.id);
+
+      setPurchaseNotice(
+        `${formatCurrency(units, activeCurrency)} of additional capacity has been applied to ${activeVault.name}.`
+      );
+      setPurchaseType(null);
+    } catch (capacityError) {
+      console.error('Capacity redemption failed:', capacityError);
+      setError(
+        capacityError instanceof Error
+          ? capacityError.message
+          : 'We could not apply the capacity upgrade.'
+      );
+    } finally {
       setSaving(false);
-      return;
     }
-
-    setVaults([data as CashVault]);
-    setSaving(false);
   }
 
   function reviewPurchase(type: PurchaseType) {
+    setError(null);
     setPurchaseNotice(null);
     setPurchaseType(type);
   }
 
   function closePurchaseReview() {
+    if (saving) return;
     setPurchaseType(null);
-    setPurchaseNotice(null);
+    setCheckoutOpen(false);
+    setPaymentDetails(null);
   }
 
-  function confirmPurchaseReview() {
+  async function startPaygCheckout() {
     if (!purchaseType) return;
 
-    const summary =
+    const requiredCustomerFields = [
+      customer.firstName,
+      customer.lastName,
+      customer.address,
+      customer.city,
+      customer.state,
+      customer.countryCode,
+      customer.phone,
+    ];
+
+    if (requiredCustomerFields.some((value) => !value.trim())) {
+      setError('Complete all required customer and address details.');
+      return;
+    }
+
+    const quantity =
       purchaseType === 'vault'
-        ? `${additionalVaultQuantity} additional Cash Vault(s) · ₦${additionalVaultPrice.toLocaleString('en-NG')}`
-        : `${formatCurrency(capacityUpgradeAmount, activeCurrency)} additional capacity · ₦${capacityUpgradePrice.toLocaleString('en-NG')}`;
+        ? additionalVaultQuantity
+        : capacitySteps;
 
-    setPurchaseNotice(
-      `Purchase reviewed: ${summary}. Payment checkout will be available when the Flutterwave payment flow is connected. No charge has been made.`
-    );
+    if (
+      purchaseType === 'vault' &&
+      (quantity < 1 || quantity > 20)
+    ) {
+      setError('Additional vault quantity must be between 1 and 20.');
+      return;
+    }
 
-    setPurchaseType(null);
+    if (
+      purchaseType === 'capacity' &&
+      (quantity < 1 || quantity > 1000)
+    ) {
+      setError('Capacity increments must be between 1 and 1,000.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setPaymentDetails(null);
+
+    try {
+      const response = await fetch('/api/payments/initialize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          productType:
+            purchaseType === 'vault'
+              ? 'cash_vault'
+              : 'capacity_upgrade',
+          productCode:
+            purchaseType === 'vault'
+              ? 'additional_vault'
+              : 'capacity_upgrade',
+          currency: 'NGN',
+          quantity,
+          customer: {
+            name: {
+              first: customer.firstName.trim(),
+              last: customer.lastName.trim(),
+            },
+            address: {
+              line1: customer.address.trim(),
+              city: customer.city.trim(),
+              state: customer.state.trim(),
+              postal_code: customer.postalCode.trim(),
+              country: 'NG',
+            },
+            phone: {
+              country_code: customer.countryCode.trim(),
+              number: customer.phone.trim(),
+            },
+          },
+          paymentMethod: {
+            type: 'bank_transfer',
+          },
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || 'Unable to initialize payment.'
+        );
+      }
+
+      const payment = result.payment;
+
+      if (!payment) {
+        throw new Error('The payment service returned an incomplete response.');
+      }
+
+      if (payment.redirectUrl) {
+        window.location.assign(payment.redirectUrl);
+        return;
+      }
+
+      const instructions =
+        payment.paymentInstruction ??
+        payment.bankTransfer ??
+        payment.nextAction ??
+        null;
+
+      if (instructions) {
+        setPaymentDetails(
+          typeof instructions === 'string'
+            ? instructions
+            : JSON.stringify(instructions, null, 2)
+        );
+        setPurchaseNotice(
+          `Payment ${payment.reference ? `reference: ${payment.reference}` : 'initiated'}. Follow the bank transfer instructions below. Your entitlement will be available after payment verification.`
+        );
+        setCheckoutOpen(false);
+        setPurchaseType(null);
+      } else {
+        setPurchaseNotice(
+          `Payment ${payment.reference ? `reference: ${payment.reference}` : 'initiated'}. Your entitlement will be available after payment verification.`
+        );
+        setCheckoutOpen(false);
+        setPurchaseType(null);
+      }
+    } catch (checkoutError) {
+      console.error('Cash Vault checkout error:', checkoutError);
+      setError(
+        checkoutError instanceof Error
+          ? checkoutError.message
+          : 'Unable to start payment.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handlePurchaseContinue() {
+    if (!purchaseType) return;
+
+    if (purchaseType === 'capacity' && capacityStepsAvailable >= capacitySteps) {
+      await applyPurchasedCapacity();
+      return;
+    }
+
+    if (purchaseType === 'vault' && availableAdditionalVaults >= additionalVaultQuantity) {
+      setVaultModalOpen(true);
+      setPurchaseType(null);
+      return;
+    }
+
+    setCheckoutOpen(true);
+  }
+
+  async function reloadPageData() {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) throw new Error('You need to sign in again.');
+
+      await refreshData(user.id);
+    } catch (refreshError) {
+      setError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : 'Could not refresh Cash Vault data.'
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   function viewAll() {
     window.location.href = '/dashboard/transactions';
   }
 
+  const planCapacityDescription =
+    subscription?.plan === 'growing_merchant'
+      ? 'Growing Merchant plan'
+      : subscription?.plan === 'borderless_pro'
+        ? 'Borderless Pro plan'
+        : 'Starter plan';
+
   return (
     <div className="min-h-screen bg-[#f1f1f1]">
       <div className="mx-auto max-w-[1600px] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
-        {/* Page Header */}
+        {/* Page header */}
         <div className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
             <div className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-emerald-900">
@@ -841,74 +1160,85 @@ export default function CashVaultPage() {
             </p>
           </div>
 
-          {activeVault && (
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <div className="relative">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            {activeVault && (
+              <>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setPeriodOpen((open) => !open)}
+                    className="flex h-11 w-full items-center justify-between gap-8 border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 sm:w-auto"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CalendarDays size={16} />
+                      {selectedPeriod}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`transition-transform ${
+                        periodOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {periodOpen && (
+                    <div className="absolute right-0 top-12 z-30 w-full min-w-[160px] border border-gray-200 bg-white py-1 shadow-lg sm:w-[180px]">
+                      {periods.map((period) => (
+                        <button
+                          key={period}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPeriod(period);
+                            setPeriodOpen(false);
+                          }}
+                          className={`block w-full px-4 py-2.5 text-left text-sm ${
+                            selectedPeriod === period
+                              ? 'bg-emerald-900 text-white'
+                              : 'text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          {period}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setPeriodOpen((open) => !open)}
-                  className="flex h-11 w-full items-center justify-between gap-8 border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 sm:w-auto"
+                  onClick={() => openCashModal('income')}
+                  disabled={loading || saving}
+                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-gray-300"
                 >
-                  <span className="flex items-center gap-2">
-                    <CalendarDays size={16} />
-                    {selectedPeriod}
-                  </span>
-
-                  <ChevronDown
-                    size={16}
-                    className={`transition-transform ${
-                      periodOpen ? 'rotate-180' : ''
-                    }`}
-                  />
+                  <Plus size={17} />
+                  Cash received
                 </button>
 
-                {periodOpen && (
-                  <div className="absolute right-0 top-12 z-30 w-full min-w-[160px] border border-gray-200 bg-white py-1 shadow-lg sm:w-[180px]">
-                    {periods.map((period) => (
-                      <button
-                        key={period}
-                        type="button"
-                        onClick={() => {
-                          setSelectedPeriod(period);
-                          setPeriodOpen(false);
-                        }}
-                        className={`block w-full px-4 py-2.5 text-left text-sm transition-colors ${
-                          selectedPeriod === period
-                            ? 'bg-emerald-900 text-white'
-                            : 'text-gray-700 hover:bg-gray-50'
-                        }`}
-                      >
-                        {period}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+                <button
+                  type="button"
+                  onClick={() => openCashModal('expense')}
+                  disabled={loading || saving}
+                  className="flex h-11 items-center justify-center gap-2 border border-gray-300 bg-white px-5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:bg-gray-100"
+                >
+                  <ArrowUpRight size={17} />
+                  Cash spent
+                </button>
+              </>
+            )}
 
-              <button
-                type="button"
-                onClick={() => openCashModal('income')}
-                disabled={loading || !activeVault}
-                className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-gray-300"
-              >
-                <Plus size={17} />
-                Cash received
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openCashModal('expense')}
-                disabled={loading || !activeVault}
-                className="flex h-11 items-center justify-center gap-2 border border-gray-300 bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400"
-              >
-                <ArrowUpRight size={17} />
-                Cash spent
-              </button>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={reloadPageData}
+              disabled={loading || saving}
+              title="Refresh Cash Vault"
+              className="flex h-11 items-center justify-center gap-2 border border-gray-300 bg-white px-4 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+          </div>
         </div>
 
-        {/* Error */}
         {error && (
           <div className="mb-6 flex items-start justify-between gap-4 border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
             <span>{error}</span>
@@ -923,17 +1253,25 @@ export default function CashVaultPage() {
           </div>
         )}
 
-        {/* Purchase notice */}
         {purchaseNotice && (
           <div className="mb-6 flex items-start justify-between gap-4 border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-800">
             <div className="flex items-start gap-2">
               <Info size={17} className="mt-0.5 shrink-0" />
-              <p>{purchaseNotice}</p>
+              <div>
+                <p>{purchaseNotice}</p>
+                {paymentDetails && (
+                  <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-words border border-blue-200 bg-white p-3 text-xs text-gray-800">
+                    {paymentDetails}
+                  </pre>
+                )}
+              </div>
             </div>
-
             <button
               type="button"
-              onClick={() => setPurchaseNotice(null)}
+              onClick={() => {
+                setPurchaseNotice(null);
+                setPaymentDetails(null);
+              }}
               aria-label="Dismiss notice"
               className="shrink-0"
             >
@@ -942,9 +1280,52 @@ export default function CashVaultPage() {
           </div>
         )}
 
-        {activeVault ? (
+        {loading && !activeVault ? (
+          <div className="flex min-h-[400px] items-center justify-center">
+            <Loader2 size={25} className="animate-spin text-emerald-900" />
+          </div>
+        ) : activeVault ? (
           <>
-            {/* Vault Balance */}
+            {/* Vault selector */}
+            <div className="mb-5 flex flex-col justify-between gap-3 border border-gray-200 bg-white p-4 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                  Selected Cash Vault
+                </p>
+                <p className="mt-1 text-sm text-gray-700">
+                  Switch between your separate cash balances.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select
+                  value={selectedVaultId}
+                  onChange={(event) => setSelectedVaultId(event.target.value)}
+                  className="h-11 min-w-[220px] border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none focus:border-emerald-900"
+                >
+                  {vaults.map((vault) => (
+                    <option key={vault.id} value={vault.id}>
+                      {vault.name} · {vault.currency}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVaultCurrency('NGN');
+                    setVaultName('');
+                    setVaultModalOpen(true);
+                  }}
+                  className="flex h-11 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50"
+                >
+                  <Plus size={15} />
+                  New vault
+                </button>
+              </div>
+            </div>
+
+            {/* Balance hero */}
             <section className="mb-6 border border-emerald-900 bg-emerald-900 text-white">
               <div className="grid lg:grid-cols-[1.3fr_0.7fr]">
                 <div className="border-b border-emerald-800 p-6 sm:p-8 lg:border-b-0 lg:border-r">
@@ -953,13 +1334,12 @@ export default function CashVaultPage() {
                       <div className="flex h-11 w-11 items-center justify-center border border-emerald-700 bg-emerald-800">
                         <Banknote size={21} />
                       </div>
-
                       <div>
                         <p className="text-sm font-medium text-emerald-100">
                           {activeVault.name}
                         </p>
                         <p className="mt-0.5 text-xs text-emerald-300">
-                          Cash you currently have
+                          {activeCurrency} · Cash on hand
                         </p>
                       </div>
                     </div>
@@ -973,13 +1353,9 @@ export default function CashVaultPage() {
                   <p className="text-sm text-emerald-200">
                     Current cash balance
                   </p>
-
                   <p className="mt-2 text-4xl font-semibold tracking-tight sm:text-5xl">
-                    {loading
-                      ? '—'
-                      : formatCurrency(currentBalance, activeCurrency)}
+                    {formatCurrency(currentBalance, activeCurrency)}
                   </p>
-
                   <p className="mt-4 max-w-xl text-sm leading-6 text-emerald-200">
                     Your balance changes whenever you record cash received or
                     cash spent.
@@ -991,13 +1367,9 @@ export default function CashVaultPage() {
                     <p className="text-xs uppercase tracking-[0.12em] text-emerald-300">
                       {selectedPeriod}
                     </p>
-
                     <p className="mt-2 text-2xl font-semibold">
-                      {loading
-                        ? '—'
-                        : formatCurrency(netMovement, activeCurrency)}
+                      {formatCurrency(netMovement, activeCurrency)}
                     </p>
-
                     <p className="mt-1 text-xs text-emerald-300">
                       Money in minus money out
                     </p>
@@ -1007,7 +1379,6 @@ export default function CashVaultPage() {
                     <p className="text-xs uppercase tracking-[0.12em] text-emerald-300">
                       Last activity
                     </p>
-
                     {lastActivity ? (
                       <>
                         <p className="mt-2 text-lg font-semibold">
@@ -1034,70 +1405,53 @@ export default function CashVaultPage() {
             <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <VaultMetric
                 label="Cash balance"
-                value={
-                  loading
-                    ? '—'
-                    : formatCurrency(currentBalance, activeCurrency)
-                }
+                value={formatCurrency(currentBalance, activeCurrency)}
                 detail={`${activeVault.name} · cash on hand`}
                 icon={Wallet}
               />
-
               <VaultMetric
                 label="Cash received"
-                value={
-                  loading
-                    ? '—'
-                    : formatCurrency(totalMoneyIn, activeCurrency)
-                }
+                value={formatCurrency(totalMoneyIn, activeCurrency)}
                 detail={`Money received · ${selectedPeriod.toLowerCase()}`}
                 icon={TrendingUp}
                 positive
               />
-
               <VaultMetric
                 label="Cash spent"
-                value={
-                  loading
-                    ? '—'
-                    : formatCurrency(totalMoneyOut, activeCurrency)
-                }
+                value={formatCurrency(totalMoneyOut, activeCurrency)}
                 detail={`Money spent · ${selectedPeriod.toLowerCase()}`}
                 icon={TrendingDown}
                 positive={false}
               />
-
               <VaultMetric
                 label="Cash movements"
-                value={loading ? '—' : String(periodTransactions.length)}
+                value={String(periodTransactions.length)}
                 detail={`Recorded · ${selectedPeriod.toLowerCase()}`}
                 icon={Receipt}
               />
             </section>
 
-            {/* Capacity and PAYG */}
+            {/* Capacity and plan */}
             <section className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
               <div className="border border-gray-200 bg-white p-5 sm:p-6">
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-gray-50">
-                        <Gauge size={18} className="text-emerald-900" />
-                      </div>
-                      <div>
-                        <h2 className="text-base font-semibold text-gray-950">
-                          Vault capacity
-                        </h2>
-                        <p className="mt-0.5 text-xs text-gray-500">
-                          Monitor your current vault allowance.
-                        </p>
-                      </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-gray-50">
+                      <Gauge size={18} className="text-emerald-900" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-semibold text-gray-950">
+                        Vault capacity
+                      </h2>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        Actual capacity limit recorded for this vault.
+                      </p>
                     </div>
                   </div>
 
                   <span className="inline-flex w-fit items-center gap-1.5 border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800">
                     <Check size={13} />
-                    Starter allowance
+                    {hasUnlimitedCapacity ? 'Unlimited' : 'Capacity enforced'}
                   </span>
                 </div>
 
@@ -1108,44 +1462,52 @@ export default function CashVaultPage() {
                       {formatCurrency(currentBalance, activeCurrency)}
                     </p>
                   </div>
-
                   <div className="sm:text-right">
-                    <p className="text-xs text-gray-500">Included capacity</p>
+                    <p className="text-xs text-gray-500">Capacity limit</p>
                     <p className="mt-1 text-lg font-semibold text-gray-900">
-                      {formatCurrency(includedCapacity, activeCurrency)}
+                      {hasUnlimitedCapacity
+                        ? 'Unlimited'
+                        : formatCurrency(
+                            activeVaultCapacity ?? 0,
+                            activeCurrency
+                          )}
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-5 h-2 overflow-hidden bg-gray-100">
-                  <div
-                    className={`h-full transition-all ${
-                      capacityUsedPercentage >= 90
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-700'
-                    }`}
-                    style={{
-                      width: `${capacityUsedPercentage}%`,
-                    }}
-                  />
-                </div>
-
-                <div className="mt-2 flex justify-between text-xs text-gray-500">
-                  <span>
-                    {capacityUsedPercentage.toFixed(1)}% used
-                  </span>
-                  <span>
-                    {formatCurrency(remainingCapacity, activeCurrency)} remaining
-                  </span>
-                </div>
-
-                {currentBalance >= includedCapacity && (
-                  <div className="mt-4 flex items-start gap-2 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                    <Info size={15} className="mt-0.5 shrink-0" />
-                    Your displayed Starter capacity has been reached. You can
-                    review a capacity upgrade below.
-                  </div>
+                {!hasUnlimitedCapacity && (
+                  <>
+                    <div className="mt-5 h-2 overflow-hidden bg-gray-100">
+                      <div
+                        className={`h-full transition-all ${
+                          capacityUsedPercentage >= 90
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-700'
+                        }`}
+                        style={{ width: `${capacityUsedPercentage}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 flex justify-between text-xs text-gray-500">
+                      <span>{capacityUsedPercentage.toFixed(1)}% used</span>
+                      <span>
+                        {formatCurrency(
+                          remainingCapacity ?? 0,
+                          activeCurrency
+                        )}{' '}
+                        remaining
+                      </span>
+                    </div>
+                  </>
                 )}
+
+                {!hasUnlimitedCapacity &&
+                  currentBalance >= (activeVaultCapacity ?? 0) && (
+                    <div className="mt-4 flex items-start gap-2 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
+                      <Info size={15} className="mt-0.5 shrink-0" />
+                      This vault has reached its capacity limit. Apply a
+                      purchased capacity upgrade to increase it.
+                    </div>
+                  )}
 
                 <div className="mt-6 border-t border-gray-100 pt-5">
                   <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -1154,53 +1516,53 @@ export default function CashVaultPage() {
                         Need more room?
                       </p>
                       <p className="mt-1 text-xs leading-5 text-gray-500">
-                        Increase this vault's capacity without changing your
-                        subscription.
+                        {capacityStepsAvailable > 0
+                          ? `${capacityStepsAvailable.toLocaleString()} capacity increment(s) available to apply.`
+                          : 'Purchase additional capacity and apply it to this vault.'}
                       </p>
                     </div>
-
                     <button
                       type="button"
                       onClick={() => reviewPurchase('capacity')}
-                      className="inline-flex h-10 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 transition-colors hover:bg-emerald-50"
+                      disabled={hasUnlimitedCapacity}
+                      className="inline-flex h-10 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Plus size={15} />
-                      Increase capacity
+                      {capacityStepsAvailable > 0
+                        ? 'Apply capacity'
+                        : 'Increase capacity'}
                     </button>
                   </div>
                 </div>
 
                 <p className="mt-5 text-[11px] leading-5 text-gray-400">
-                  Capacity figures are currently displayed as plan allowances.
-                  Database enforcement and payment provisioning will be enabled
-                  with the payment integration.
+                  Capacity enforcement is performed by the database. The
+                  displayed limit is read directly from this Cash Vault.
                 </p>
               </div>
 
-              {/* Plan and vault allowance */}
               <div className="border border-gray-200 bg-white p-5 sm:p-6">
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-gray-50">
                     <Crown size={18} className="text-emerald-900" />
                   </div>
-
                   <div>
                     <p className="text-sm font-semibold text-gray-950">
                       Your plan
                     </p>
                     <p className="text-xs text-gray-500">
-                      Current allowance
+                      Active subscription
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-6 border border-gray-200 p-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-sm font-semibold text-gray-900">
-                      Starter
+                      {planName}
                     </span>
                     <span className="bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-600">
-                      Current plan
+                      {subscription ? 'Active' : 'Default'}
                     </span>
                   </div>
 
@@ -1208,20 +1570,33 @@ export default function CashVaultPage() {
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-sm text-gray-600">
                         <Layers3 size={15} />
-                        Included vaults
+                        Cash Vaults
                       </div>
                       <span className="text-sm font-semibold text-gray-900">
-                        {includedVaultCount}
+                        {vaults.length}
                       </span>
                     </div>
-
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-sm text-gray-600">
                         <Gauge size={15} />
-                        Capacity per vault
+                        Selected vault capacity
                       </div>
                       <span className="text-sm font-semibold text-gray-900">
-                        {formatCurrency(includedCapacity, activeCurrency)}
+                        {hasUnlimitedCapacity
+                          ? 'Unlimited'
+                          : formatCurrency(
+                              activeVaultCapacity ?? 0,
+                              activeCurrency
+                            )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-sm text-gray-600">
+                        <Layers3 size={15} />
+                        Unused vault entitlements
+                      </div>
+                      <span className="text-sm font-semibold text-gray-900">
+                        {availableAdditionalVaults}
                       </span>
                     </div>
                   </div>
@@ -1235,11 +1610,12 @@ export default function CashVaultPage() {
                     />
                     <div>
                       <p className="text-sm font-medium text-emerald-900">
-                        Paid plans can offer more
+                        {planCapacityDescription}
                       </p>
                       <p className="mt-1 text-xs leading-5 text-emerald-800">
-                        Higher vault allowances and larger included capacities
-                        can be connected to your Growth and Business plans.
+                        Your subscription is read from your active subscription
+                        record. The selected vault's actual limit is shown
+                        separately above.
                       </p>
                     </div>
                   </div>
@@ -1247,22 +1623,20 @@ export default function CashVaultPage() {
               </div>
             </section>
 
-            {/* Additional Vaults */}
+            {/* Additional vaults */}
             <section className="mb-6 border border-gray-200 bg-white p-5 sm:p-6">
               <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                 <div className="flex items-start gap-3">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center border border-gray-200 bg-gray-50">
                     <Layers3 size={19} className="text-emerald-900" />
                   </div>
-
                   <div>
                     <h2 className="text-base font-semibold text-gray-950">
                       Additional Cash Vaults
                     </h2>
                     <p className="mt-1 max-w-2xl text-sm leading-6 text-gray-500">
-                      Keep different physical cash balances separate. For
-                      example, maintain one vault for your shop and another
-                      for a different business location.
+                      Keep different physical cash balances separate, such as
+                      cash held at different business locations.
                     </p>
                   </div>
                 </div>
@@ -1282,46 +1656,66 @@ export default function CashVaultPage() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-medium text-gray-900">
-                        Your current vaults
+                        Your Cash Vaults
                       </p>
                       <p className="mt-1 text-xs text-gray-500">
-                        {vaults.length} of {includedVaultCount} included
-                        vault(s) currently in your account
+                        {vaults.length} vault(s) currently in your account
                       </p>
                     </div>
-
                     <span className="text-lg font-semibold text-gray-950">
-                      {vaults.length}/{includedVaultCount}
+                      {vaults.length}
                     </span>
                   </div>
 
-                  <div className="mt-3 h-1.5 overflow-hidden bg-gray-100">
-                    <div
-                      className="h-full bg-emerald-700"
-                      style={{
-                        width: `${Math.min(
-                          (vaults.length / includedVaultCount) * 100,
-                          100
-                        )}%`,
-                      }}
-                    />
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {vaults.map((vault) => (
+                      <button
+                        key={vault.id}
+                        type="button"
+                        onClick={() => setSelectedVaultId(vault.id)}
+                        className={`border px-3 py-2 text-xs ${
+                          vault.id === activeVault.id
+                            ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
+                            : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                        }`}
+                      >
+                        {vault.name} · {vault.currency}
+                      </button>
+                    ))}
                   </div>
+
+                  <p className="mt-3 text-xs text-gray-500">
+                    Unused additional vault entitlements:{' '}
+                    <span className="font-semibold text-gray-900">
+                      {availableAdditionalVaults}
+                    </span>
+                  </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => reviewPurchase('vault')}
-                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
+                  onClick={() => {
+                    if (availableAdditionalVaults > 0) {
+                      setVaultCurrency('NGN');
+                      setVaultName('');
+                      setVaultModalOpen(true);
+                    } else {
+                      setAdditionalVaultQuantity(1);
+                      reviewPurchase('vault');
+                    }
+                  }}
+                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800"
                 >
                   <Plus size={16} />
-                  Get another vault
+                  {availableAdditionalVaults > 0
+                    ? 'Create purchased vault'
+                    : 'Get another vault'}
                 </button>
               </div>
             </section>
 
-            {/* Main Content */}
+            {/* Activity and side panels */}
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-              {/* Recent Activity */}
               <section className="border border-gray-200 bg-white">
                 <div className="flex flex-col gap-4 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -1329,10 +1723,10 @@ export default function CashVaultPage() {
                       Recent cash activity
                     </h2>
                     <p className="mt-1 text-xs text-gray-500">
-                      A record of the cash you've received and spent.
+                      A record of the cash you've received and spent in this
+                      vault.
                     </p>
                   </div>
-
                   <button
                     type="button"
                     onClick={viewAll}
@@ -1344,24 +1738,20 @@ export default function CashVaultPage() {
 
                 <div className="px-5">
                   {loading ? (
-                    <div className="py-16 text-center">
-                      <p className="text-sm text-gray-500">
-                        Loading cash activity...
-                      </p>
+                    <div className="py-16 text-center text-sm text-gray-500">
+                      Loading cash activity...
                     </div>
                   ) : recentTransactions.length === 0 ? (
                     <div className="py-16 text-center">
                       <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
-                        <Receipt size={17} strokeWidth={1.7} />
+                        <Receipt size={17} />
                       </div>
-
                       <p className="mt-3 text-sm font-medium text-gray-900">
                         No cash movements yet
                       </p>
-
                       <p className="mt-1 text-xs text-gray-400">
-                        Record cash received or cash spent to start keeping
-                        track of your cash.
+                        Record cash received or cash spent to start tracking
+                        this vault.
                       </p>
                     </div>
                   ) : (
@@ -1375,15 +1765,12 @@ export default function CashVaultPage() {
                 </div>
               </section>
 
-              {/* Right Column */}
               <div className="space-y-6">
-                {/* Vault Status */}
                 <section className="border border-gray-200 bg-white p-5">
                   <div className="mb-5 flex items-center gap-3">
                     <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-[#f8f8f8]">
                       <LockKeyhole size={17} className="text-emerald-900" />
                     </div>
-
                     <div>
                       <h2 className="text-sm font-semibold text-gray-950">
                         Cash tracking
@@ -1400,15 +1787,14 @@ export default function CashVaultPage() {
                         size={18}
                         className="mt-0.5 shrink-0 text-emerald-700"
                       />
-
                       <div>
                         <p className="text-sm font-medium text-emerald-900">
                           Your cash is being tracked
                         </p>
                         <p className="mt-1 text-xs leading-5 text-emerald-800">
                           {activeVault.name} is kept separate from your bank
-                          accounts, so you can see exactly how much physical
-                          cash you have.
+                          accounts, so you can see how much physical cash you
+                          have.
                         </p>
                       </div>
                     </div>
@@ -1416,19 +1802,17 @@ export default function CashVaultPage() {
 
                   <div className="mt-5 space-y-3">
                     <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-500">Starting balance</span>
-                      <span className="font-medium text-gray-900">
-                        {formatCurrency(0, activeCurrency)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-500">Money in / out</span>
+                      <span className="text-gray-500">Money in</span>
                       <span className="font-medium text-emerald-800">
-                        {formatCurrency(netMovement, activeCurrency)}
+                        {formatCurrency(totalMoneyIn, activeCurrency)}
                       </span>
                     </div>
-
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-gray-500">Money out</span>
+                      <span className="font-medium text-red-700">
+                        {formatCurrency(totalMoneyOut, activeCurrency)}
+                      </span>
+                    </div>
                     <div className="border-t border-gray-200 pt-3">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900">
@@ -1442,13 +1826,11 @@ export default function CashVaultPage() {
                   </div>
                 </section>
 
-                {/* Cash Insight */}
                 <section className="border border-gray-200 bg-white p-5">
                   <div className="mb-4 flex items-center gap-2">
                     <div className="flex h-8 w-8 items-center justify-center bg-emerald-900 text-white">
                       <TrendingUp size={15} />
                     </div>
-
                     <p className="text-sm font-semibold text-gray-950">
                       Monietar insight
                     </p>
@@ -1467,26 +1849,24 @@ export default function CashVaultPage() {
                           )} during this period.`
                         : 'The cash you received and spent is currently balanced for this period.'}
                   </p>
-
                   <p className="mt-3 text-xs leading-5 text-gray-400">
-                    This is based on the cash movements you've recorded.
+                    This insight is based on the cash movements recorded for
+                    the selected vault.
                   </p>
                 </section>
 
-                {/* Quick Actions */}
                 <section className="border border-gray-200 bg-white">
                   <div className="border-b border-gray-200 p-5">
                     <h2 className="text-sm font-semibold text-gray-950">
                       Quick actions
                     </h2>
                   </div>
-
                   <div className="divide-y divide-gray-100">
                     <button
                       type="button"
                       onClick={() => openCashModal('income')}
-                      disabled={!activeVault || saving}
-                      className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={saving}
+                      className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-gray-50 disabled:opacity-50"
                     >
                       <span className="flex items-center gap-3">
                         <Plus size={16} className="text-emerald-900" />
@@ -1499,18 +1879,14 @@ export default function CashVaultPage() {
                         className="-rotate-90 text-gray-400"
                       />
                     </button>
-
                     <button
                       type="button"
                       onClick={() => openCashModal('expense')}
-                      disabled={!activeVault || saving}
-                      className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={saving}
+                      className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-gray-50 disabled:opacity-50"
                     >
                       <span className="flex items-center gap-3">
-                        <ArrowUpRight
-                          size={16}
-                          className="text-emerald-900"
-                        />
+                        <ArrowUpRight size={16} className="text-emerald-900" />
                         <span className="text-sm text-gray-700">
                           Cash spent
                         </span>
@@ -1520,11 +1896,10 @@ export default function CashVaultPage() {
                         className="-rotate-90 text-gray-400"
                       />
                     </button>
-
                     <button
                       type="button"
                       onClick={viewAll}
-                      className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-gray-50"
+                      className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-gray-50"
                     >
                       <span className="flex items-center gap-3">
                         <Clock3 size={16} className="text-emerald-900" />
@@ -1542,16 +1917,13 @@ export default function CashVaultPage() {
               </div>
             </div>
 
-            {/* Bottom Note */}
             <div className="mt-6 border-t border-gray-200 pt-5">
               <div className="flex flex-col gap-2 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
                 <p>
                   Your cash on hand is tracked separately from your bank
                   accounts.
                 </p>
-                <p className="text-gray-400">
-                  Based on the cash you've recorded
-                </p>
+                <p className="text-gray-400">Based on recorded cash movements</p>
               </div>
             </div>
           </>
@@ -1561,32 +1933,38 @@ export default function CashVaultPage() {
               <div className="flex h-16 w-16 items-center justify-center border border-emerald-100 bg-emerald-50 text-emerald-900">
                 <Banknote size={28} strokeWidth={1.6} />
               </div>
-
               <p className="mt-6 text-xs font-medium uppercase tracking-[0.14em] text-emerald-900">
                 Cash Vault
               </p>
-
               <h2 className="mt-2 text-2xl font-semibold tracking-tight text-gray-950 sm:text-3xl">
                 Start tracking your cash
               </h2>
-
               <p className="mt-3 max-w-md text-sm leading-6 text-gray-500">
-                You don’t have a Cash Vault yet. Create one to keep track of
-                the cash you have on hand, separate from your bank accounts.
+                Create your first Cash Vault to keep track of physical cash,
+                separate from your bank accounts.
               </p>
 
               <div className="mt-6 w-full max-w-sm text-left">
                 <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Cash Vault name
+                </label>
+                <input
+                  value={vaultName}
+                  onChange={(event) => setVaultName(event.target.value)}
+                  placeholder="Main Cash Vault"
+                  className="mb-4 h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                />
+
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
                   Cash Vault currency
                 </label>
-
                 <div className="flex h-11 overflow-hidden border border-gray-300 bg-white">
                   {SUPPORTED_CURRENCIES.map((currency) => (
                     <button
                       key={currency}
                       type="button"
                       onClick={() => setVaultCurrency(currency)}
-                      className={`flex-1 text-sm font-medium transition-colors ${
+                      className={`flex-1 text-sm font-medium ${
                         vaultCurrency === currency
                           ? 'bg-emerald-900 text-white'
                           : 'text-gray-700 hover:bg-gray-50'
@@ -1596,22 +1974,15 @@ export default function CashVaultPage() {
                     </button>
                   ))}
                 </div>
-
-                <p className="mt-2 text-[11px] text-gray-400">
-                  Your Cash Vault holds one currency. Additional vaults can be
-                  purchased separately.
-                </p>
               </div>
 
               <button
                 type="button"
                 onClick={createVault}
                 disabled={saving}
-                className="mt-7 inline-flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-7 inline-flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
               >
-                {saving && (
-                  <Loader2 size={16} className="animate-spin" />
-                )}
+                {saving && <Loader2 size={16} className="animate-spin" />}
                 Create Cash Vault
               </button>
 
@@ -1623,16 +1994,13 @@ export default function CashVaultPage() {
           </section>
         ) : (
           <div className="flex min-h-[400px] items-center justify-center">
-            <Loader2
-              size={25}
-              className="animate-spin text-emerald-900"
-            />
+            <Loader2 size={25} className="animate-spin text-emerald-900" />
           </div>
         )}
       </div>
 
-      {/* Record Cash Modal */}
-      {cashModalOpen && (
+      {/* Record cash movement modal */}
+      {cashModalOpen && activeVault && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-5 py-6">
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
@@ -1641,10 +2009,9 @@ export default function CashVaultPage() {
                   {cashType === 'income' ? 'Cash received' : 'Cash spent'}
                 </h2>
                 <p className="mt-1 text-xs text-gray-500">
-                  {activeVault?.name || 'Cash Vault'} · {activeCurrency}
+                  {activeVault.name} · {activeCurrency}
                 </p>
               </div>
-
               <button
                 type="button"
                 onClick={() => setCashModalOpen(false)}
@@ -1661,7 +2028,6 @@ export default function CashVaultPage() {
                 <label className="mb-1.5 block text-xs font-medium text-gray-600">
                   Amount
                 </label>
-
                 <div className="flex h-11 items-center border border-gray-300 bg-white px-3">
                   <span className="mr-2 text-sm text-gray-400">
                     {activeCurrency}
@@ -1695,9 +2061,7 @@ export default function CashVaultPage() {
                 <input
                   required
                   value={cashDescription}
-                  onChange={(event) =>
-                    setCashDescription(event.target.value)
-                  }
+                  onChange={(event) => setCashDescription(event.target.value)}
                   className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
                   placeholder={
                     cashType === 'income'
@@ -1705,9 +2069,6 @@ export default function CashVaultPage() {
                       : 'What did you spend the cash on?'
                   }
                 />
-                <p className="mt-1.5 text-[11px] text-gray-400">
-                  A short description helps you understand this movement later.
-                </p>
               </div>
 
               <div>
@@ -1722,20 +2083,19 @@ export default function CashVaultPage() {
                 />
               </div>
 
-              {cashType === 'expense' && activeVault && (
+              {cashType === 'expense' && (
                 <p className="text-xs text-gray-500">
-                  You have{' '}
+                  Available:{' '}
                   <span className="font-medium text-gray-900">
                     {formatCurrency(currentBalance, activeCurrency)}
-                  </span>{' '}
-                  available.
+                  </span>
                 </p>
               )}
 
               <div className="border border-emerald-100 bg-emerald-50 px-3 py-2.5">
                 <p className="text-[11px] leading-5 text-emerald-800">
-                  This cash movement is recorded manually and does not use your
-                  automatic bank transaction allowance.
+                  This movement is recorded in your Cash Vault ledger. The
+                  balance and transaction record are saved together.
                 </p>
               </div>
             </div>
@@ -1745,20 +2105,17 @@ export default function CashVaultPage() {
                 type="button"
                 onClick={() => setCashModalOpen(false)}
                 disabled={saving}
-                className="h-10 border border-gray-300 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                className="h-10 border border-gray-300 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"
               >
                 Cancel
               </button>
-
               <button
                 type="button"
                 onClick={recordCash}
                 disabled={saving}
-                className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
               >
-                {saving && (
-                  <Loader2 size={15} className="animate-spin" />
-                )}
+                {saving && <Loader2 size={15} className="animate-spin" />}
                 Save
               </button>
             </div>
@@ -1766,8 +2123,97 @@ export default function CashVaultPage() {
         </div>
       )}
 
-      {/* PAYG Purchase Review Modal */}
-      {purchaseType && (
+      {/* Create vault modal */}
+      {vaultModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-5 py-6">
+          <div className="w-full max-w-md border border-gray-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-semibold text-gray-950">
+                  Create Cash Vault
+                </h2>
+                <p className="mt-1 text-xs text-gray-500">
+                  Set up a separate physical cash balance.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVaultModalOpen(false)}
+                disabled={saving}
+                aria-label="Close"
+                className="text-gray-400 hover:text-gray-700"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Vault name
+                </label>
+                <input
+                  value={vaultName}
+                  onChange={(event) => setVaultName(event.target.value)}
+                  placeholder="e.g. Shop Cash"
+                  className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Currency
+                </label>
+                <div className="flex h-11 overflow-hidden border border-gray-300">
+                  {SUPPORTED_CURRENCIES.map((currency) => (
+                    <button
+                      key={currency}
+                      type="button"
+                      onClick={() => setVaultCurrency(currency)}
+                      className={`flex-1 text-sm font-medium ${
+                        vaultCurrency === currency
+                          ? 'bg-emerald-900 text-white'
+                          : 'text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      {currency === 'XOF' ? 'XOF · CFA' : 'NGN · Naira'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <p className="text-xs leading-5 text-gray-500">
+                {vaults.length === 0
+                  ? 'Your first Cash Vault is included.'
+                  : 'This creation will consume one unused additional Cash Vault entitlement.'}
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-gray-200 px-5 py-4">
+              <button
+                type="button"
+                onClick={() => setVaultModalOpen(false)}
+                disabled={saving}
+                className="h-10 border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={createVault}
+                disabled={saving}
+                className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                {saving && <Loader2 size={15} className="animate-spin" />}
+                Create vault
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PAYG purchase review */}
+      {purchaseType && !checkoutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-5 py-6">
           <div className="w-full max-w-md border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
@@ -1781,7 +2227,6 @@ export default function CashVaultPage() {
                   Pay-as-you-go add-on
                 </p>
               </div>
-
               <button
                 type="button"
                 onClick={closePurchaseReview}
@@ -1822,7 +2267,7 @@ export default function CashVaultPage() {
                             : 1
                         );
                       }}
-                      className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                     />
                   </div>
 
@@ -1832,10 +2277,7 @@ export default function CashVaultPage() {
                         Additional capacity
                       </span>
                       <span className="font-medium text-gray-900">
-                        {formatCurrency(
-                          capacityUpgradeAmount,
-                          activeCurrency
-                        )}
+                        {formatCurrency(capacityUpgradeAmount, activeCurrency)}
                       </span>
                     </div>
                     <div className="mt-3 flex justify-between gap-3 text-sm">
@@ -1845,6 +2287,14 @@ export default function CashVaultPage() {
                       </span>
                     </div>
                   </div>
+
+                  {capacityStepsAvailable > 0 && (
+                    <p className="text-xs text-emerald-800">
+                      You already have {capacityStepsAvailable} unused
+                      increment(s). Selecting an amount within your available
+                      entitlement applies it without another payment.
+                    </p>
+                  )}
                 </>
               ) : (
                 <>
@@ -1853,8 +2303,8 @@ export default function CashVaultPage() {
                       Additional Cash Vaults
                     </p>
                     <p className="mt-1 text-xs leading-5 text-gray-500">
-                      Each additional vault costs ₦500. Each vault will have
-                      its own currency and balance.
+                      Each additional vault costs ₦500. Each vault has its own
+                      currency and balance.
                     </p>
                   </div>
 
@@ -1876,7 +2326,7 @@ export default function CashVaultPage() {
                             : 1
                         );
                       }}
-                      className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                     />
                   </div>
 
@@ -1903,9 +2353,8 @@ export default function CashVaultPage() {
                 <div className="flex items-start gap-2">
                   <Info size={16} className="mt-0.5 shrink-0 text-blue-700" />
                   <p className="text-xs leading-5 text-blue-800">
-                    This is a purchase preview. You will not be charged and
-                    your account will not be changed until payment is
-                    implemented and verified.
+                    Your account is updated only after the payment provider
+                    verifies payment and the server grants the entitlement.
                   </p>
                 </div>
               </div>
@@ -1919,13 +2368,203 @@ export default function CashVaultPage() {
               >
                 Cancel
               </button>
-
               <button
                 type="button"
-                onClick={confirmPurchaseReview}
-                className="h-10 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800"
+                onClick={handlePurchaseContinue}
+                disabled={saving}
+                className="h-10 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
               >
-                Review purchase
+                {purchaseType === 'capacity' &&
+                capacityStepsAvailable >= capacitySteps
+                  ? 'Apply purchased capacity'
+                  : purchaseType === 'vault' &&
+                      availableAdditionalVaults >= additionalVaultQuantity
+                    ? 'Create purchased vault'
+                    : 'Continue to checkout'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Checkout customer details */}
+      {checkoutOpen && purchaseType && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-5 py-6">
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto border border-gray-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-semibold text-gray-950">
+                  Payment details
+                </h2>
+                <p className="mt-1 text-xs text-gray-500">
+                  Enter your details for the Flutterwave bank transfer.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(false)}
+                disabled={saving}
+                aria-label="Close checkout"
+                className="text-gray-400 hover:text-gray-700"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                    First name *
+                  </label>
+                  <input
+                    value={customer.firstName}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        firstName: event.target.value,
+                      }))
+                    }
+                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                    Last name *
+                  </label>
+                  <input
+                    value={customer.lastName}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        lastName: event.target.value,
+                      }))
+                    }
+                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Address *
+                </label>
+                <input
+                  value={customer.address}
+                  onChange={(event) =>
+                    setCustomer((current) => ({
+                      ...current,
+                      address: event.target.value,
+                    }))
+                  }
+                  className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                    City *
+                  </label>
+                  <input
+                    value={customer.city}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        city: event.target.value,
+                      }))
+                    }
+                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                    State *
+                  </label>
+                  <input
+                    value={customer.state}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        state: event.target.value,
+                      }))
+                    }
+                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Postal code
+                </label>
+                <input
+                  value={customer.postalCode}
+                  onChange={(event) =>
+                    setCustomer((current) => ({
+                      ...current,
+                      postalCode: event.target.value,
+                    }))
+                  }
+                  className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                  Phone number *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={customer.countryCode}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        countryCode: event.target.value,
+                      }))
+                    }
+                    className="h-11 w-24 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                  <input
+                    value={customer.phone}
+                    onChange={(event) =>
+                      setCustomer((current) => ({
+                        ...current,
+                        phone: event.target.value,
+                      }))
+                    }
+                    placeholder="Phone number"
+                    className="h-11 min-w-0 flex-1 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                  />
+                </div>
+              </div>
+
+              <div className="border border-emerald-100 bg-emerald-50 p-3">
+                <p className="text-xs leading-5 text-emerald-800">
+                  Payment method: NGN bank transfer. The server calculates the
+                  final amount and the payment is confirmed by the payment
+                  webhook.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-gray-200 px-5 py-4">
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(false)}
+                disabled={saving}
+                className="h-10 border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={startPaygCheckout}
+                disabled={saving}
+                className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                {saving && <Loader2 size={15} className="animate-spin" />}
+                Continue to payment
               </button>
             </div>
           </div>

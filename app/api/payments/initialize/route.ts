@@ -1,0 +1,1129 @@
+
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@/lib/supabase/server';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { flutterwaveRequest } from '@/lib/payments/flutterwave';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type Currency = 'NGN' | 'XOF';
+type BillingCycle = 'monthly' | 'yearly';
+type PaymentMethodType = 'card' | 'bank_transfer';
+
+type ProductType =
+  | 'subscription'
+  | 'cash_vault'
+  | 'capacity_upgrade';
+
+type CustomerInput = {
+  name: {
+    first: string;
+    middle?: string;
+    last: string;
+  };
+  address: {
+    line1: string;
+    line2?: string;
+    city: string;
+    state: string;
+    postal_code?: string;
+    country: string;
+  };
+  phone: {
+    country_code?: string;
+    number: string;
+  };
+};
+
+type InitializeInput = {
+  productType: ProductType;
+  productCode: string;
+  currency: Currency;
+  billingCycle?: BillingCycle;
+  quantity?: number;
+  customer: CustomerInput;
+  paymentMethod: {
+    type: PaymentMethodType;
+    card?: {
+      nonce: string;
+      encrypted_card_number: string;
+      encrypted_expiry_month: string;
+      encrypted_expiry_year: string;
+      encrypted_cvv: string;
+    };
+  };
+};
+
+type ProductPrice = {
+  amount: number;
+  currency: Currency;
+  productType: ProductType;
+  productCode: string;
+  description: string;
+  metadata: Record<string, unknown>;
+};
+
+type FlutterwaveCustomerResponse = {
+  status?: string;
+  message?: string;
+  data?: {
+    id?: string;
+    email?: string;
+  };
+};
+
+type FlutterwaveCustomerSearchResponse = {
+  status?: string;
+  message?: string;
+  data?: Array<{
+    id?: string;
+    email?: string;
+  }>;
+};
+
+const SUBSCRIPTION_PRICES = {
+  growing_merchant: {
+    monthly: { NGN: 3500, XOF: 2800 },
+    yearly: { NGN: 35000, XOF: 28000 },
+  },
+  borderless_pro: {
+    monthly: { NGN: 15000, XOF: 8500 },
+    yearly: { NGN: 150000, XOF: 85000 },
+  },
+} as const;
+
+const ADDITIONAL_VAULT_PRICE = 500;
+const CAPACITY_INCREMENT = 10000;
+const CAPACITY_INCREMENT_PRICE = 10;
+
+const MAX_ADDITIONAL_VAULTS = 20;
+const MAX_CAPACITY_INCREMENTS = 1000;
+
+const VIRTUAL_ACCOUNT_EXPIRY_SECONDS = 1800;
+const FLUTTERWAVE_NIGERIAN_BANK_CODE = '090567';
+
+function jsonError(message: string, status = 400) {
+  return NextResponse.json(
+    { success: false, message },
+    { status }
+  );
+}
+
+function isObject(value: unknown): value is Record<string, any> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0
+  );
+}
+
+function normalizeCountry(value: unknown): string {
+  const country = String(value ?? '')
+    .trim()
+    .toUpperCase();
+
+  const countryAliases: Record<string, string> = {
+    NIGERIA: 'NG',
+    GHANA: 'GH',
+    SENEGAL: 'SN',
+    'COTE D IVOIRE': 'CI',
+    "CÔTE D'IVOIRE": 'CI',
+    CAMEROON: 'CM',
+    KENYA: 'KE',
+    'SOUTH AFRICA': 'ZA',
+  };
+
+  return countryAliases[country] || country;
+}
+
+function normalizePhone(
+  phone: unknown,
+  country: string
+): { country_code: string; number: string } {
+  if (!isObject(phone)) {
+    throw new Error('Enter a valid phone number.');
+  }
+
+  const rawCountryCode = String(
+    phone.country_code ?? ''
+  ).trim();
+
+  const rawNumber = String(phone.number ?? '').trim();
+
+  if (!rawNumber) {
+    throw new Error('Enter your phone number.');
+  }
+
+  let countryCode = rawCountryCode.replace(/\D/g, '');
+
+  if (!countryCode && country === 'NG') {
+    countryCode = '234';
+  }
+
+  if (
+    !countryCode ||
+    countryCode.length < 1 ||
+    countryCode.length > 3
+  ) {
+    throw new Error(
+      'Enter a valid phone country code, e.g. +234.'
+    );
+  }
+
+  let number = rawNumber.replace(/\D/g, '');
+
+  if (!number) {
+    throw new Error('Enter a valid phone number.');
+  }
+
+  if (number.startsWith('00')) {
+    number = number.slice(2);
+  }
+
+  if (number.startsWith(countryCode)) {
+    number = number.slice(countryCode.length);
+  }
+
+  if (countryCode === '234' && number.startsWith('0')) {
+    number = number.slice(1);
+  }
+
+  if (!/^\d{7,10}$/.test(number)) {
+    throw new Error(
+      'Enter a valid phone number without the country code.'
+    );
+  }
+
+  return {
+    country_code: countryCode,
+    number,
+  };
+}
+
+function validateFlutterwaveName(
+  value: unknown,
+  field: string
+): string {
+  if (!isNonEmptyString(value)) {
+    throw new Error(`Customer ${field} is required.`);
+  }
+
+  const name = value.trim();
+
+  if (
+    name.length < 2 ||
+    name.length > 50 ||
+    !/^(?![ ,.'-]*$)[A-Za-z ,.'-]{2,50}$/.test(name)
+  ) {
+    throw new Error(
+      `Customer ${field} must contain 2–50 valid characters. Use English letters, spaces, hyphens or apostrophes.`
+    );
+  }
+
+  return name;
+}
+
+function getProductPrice(input: InitializeInput): ProductPrice {
+  const { productType, productCode, currency } = input;
+
+  if (productType === 'subscription') {
+    if (
+      productCode !== 'growing_merchant' &&
+      productCode !== 'borderless_pro'
+    ) {
+      throw new Error('Invalid subscription plan.');
+    }
+
+    if (
+      input.billingCycle !== 'monthly' &&
+      input.billingCycle !== 'yearly'
+    ) {
+      throw new Error('Select a valid billing cycle.');
+    }
+
+    const billingCycle = input.billingCycle;
+
+    const amount =
+      SUBSCRIPTION_PRICES[productCode][billingCycle][currency];
+
+    return {
+      amount,
+      currency,
+      productType: 'subscription',
+      productCode,
+      description:
+        productCode === 'growing_merchant'
+          ? 'Monietar Growing Merchant subscription'
+          : 'Monietar Borderless Pro subscription',
+      metadata: {
+        plan: productCode,
+        billing_cycle: billingCycle,
+      },
+    };
+  }
+
+  if (productType === 'cash_vault') {
+    if (productCode !== 'additional_vault') {
+      throw new Error('Invalid Cash Vault purchase.');
+    }
+
+    if (currency !== 'NGN') {
+      throw new Error(
+        'Additional Cash Vault purchases are currently charged in NGN.'
+      );
+    }
+
+    const quantity = input.quantity ?? 1;
+
+    if (
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > MAX_ADDITIONAL_VAULTS
+    ) {
+      throw new Error(
+        `Choose between 1 and ${MAX_ADDITIONAL_VAULTS} additional vaults.`
+      );
+    }
+
+    return {
+      amount: ADDITIONAL_VAULT_PRICE * quantity,
+      currency: 'NGN',
+      productType: 'cash_vault',
+      productCode,
+      description: `Monietar additional Cash Vault purchase (${quantity})`,
+      metadata: {
+        quantity,
+        unit_price: ADDITIONAL_VAULT_PRICE,
+      },
+    };
+  }
+
+  if (productType === 'capacity_upgrade') {
+    if (productCode !== 'capacity_upgrade') {
+      throw new Error('Invalid Cash Vault capacity upgrade.');
+    }
+
+    if (currency !== 'NGN') {
+      throw new Error(
+        'Cash Vault capacity upgrades are currently charged in NGN.'
+      );
+    }
+
+    const quantity = input.quantity ?? 1;
+
+    if (
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > MAX_CAPACITY_INCREMENTS
+    ) {
+      throw new Error(
+        `Choose between 1 and ${MAX_CAPACITY_INCREMENTS} capacity increments.`
+      );
+    }
+
+    return {
+      amount: CAPACITY_INCREMENT_PRICE * quantity,
+      currency: 'NGN',
+      productType: 'capacity_upgrade',
+      productCode,
+      description: `Monietar Cash Vault capacity upgrade (${quantity} increments)`,
+      metadata: {
+        quantity,
+        capacity_increment: CAPACITY_INCREMENT,
+        total_capacity: quantity * CAPACITY_INCREMENT,
+        unit_price: CAPACITY_INCREMENT_PRICE,
+      },
+    };
+  }
+
+  throw new Error('Unsupported payment product.');
+}
+
+function validateCustomer(
+  customer: unknown,
+  authenticatedEmail: string
+) {
+  if (!isObject(customer)) {
+    throw new Error('Customer billing information is required.');
+  }
+
+  const name = customer.name;
+  const address = customer.address;
+  const phone = customer.phone;
+
+  if (!isObject(name) || !isObject(address) || !isObject(phone)) {
+    throw new Error(
+      'Complete your name, billing address and phone number.'
+    );
+  }
+
+  const firstName = validateFlutterwaveName(
+    name.first,
+    'first name'
+  );
+
+  const lastName = validateFlutterwaveName(
+    name.last,
+    'last name'
+  );
+
+  let middleName: string | undefined;
+
+  if (isNonEmptyString(name.middle)) {
+    middleName = validateFlutterwaveName(
+      name.middle,
+      'middle name'
+    );
+  }
+
+  const requiredAddressFields = [
+    'line1',
+    'city',
+    'state',
+    'country',
+  ];
+
+  for (const field of requiredAddressFields) {
+    if (!isNonEmptyString(address[field])) {
+      throw new Error(`Billing address ${field} is required.`);
+    }
+  }
+
+  const country = normalizeCountry(address.country);
+
+  if (!/^[A-Z]{2}$/.test(country)) {
+    throw new Error(
+      'Enter a valid two-letter country code, e.g. NG for Nigeria.'
+    );
+  }
+
+  const normalizedPhone = normalizePhone(phone, country);
+
+  const postalCode = isNonEmptyString(address.postal_code)
+    ? address.postal_code.trim()
+    : '';
+
+  const email = authenticatedEmail.trim().toLowerCase();
+
+  if (
+    !/^[a-zA-Z0-9_+&*-]+(?:\.[a-zA-Z0-9_+&*-]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/.test(
+      email
+    )
+  ) {
+    throw new Error(
+      'Your account email address is not valid for payment.'
+    );
+  }
+
+  return {
+    email,
+
+    name: {
+      first: firstName,
+      ...(middleName ? { middle: middleName } : {}),
+      last: lastName,
+    },
+
+    address: {
+      line1: String(address.line1).trim(),
+      ...(isNonEmptyString(address.line2)
+        ? { line2: address.line2.trim() }
+        : {}),
+      city: String(address.city).trim(),
+      state: String(address.state).trim(),
+      postal_code: postalCode || '000000',
+      country,
+    },
+
+    phone: normalizedPhone,
+  };
+}
+
+function validatePaymentMethod(
+  paymentMethod: unknown,
+  currency: Currency
+) {
+  if (!isObject(paymentMethod)) {
+    throw new Error('Select a payment method.');
+  }
+
+  if (
+    paymentMethod.type !== 'card' &&
+    paymentMethod.type !== 'bank_transfer'
+  ) {
+    throw new Error('Unsupported payment method.');
+  }
+
+  if (
+    paymentMethod.type === 'bank_transfer' &&
+    currency !== 'NGN'
+  ) {
+    throw new Error(
+      'Bank transfer is currently available for NGN payments only.'
+    );
+  }
+
+  if (paymentMethod.type === 'bank_transfer') {
+    return { type: 'bank_transfer' as const };
+  }
+
+  const card = paymentMethod.card;
+
+  if (!isObject(card)) {
+    throw new Error('Card payment details are missing.');
+  }
+
+  const requiredCardFields = [
+    'nonce',
+    'encrypted_card_number',
+    'encrypted_expiry_month',
+    'encrypted_expiry_year',
+    'encrypted_cvv',
+  ];
+
+  for (const field of requiredCardFields) {
+    if (!isNonEmptyString(card[field])) {
+      throw new Error(`Missing encrypted card field: ${field}.`);
+    }
+  }
+
+  return {
+    type: 'card' as const,
+    card: {
+      nonce: card.nonce,
+      encrypted_card_number: card.encrypted_card_number,
+      encrypted_expiry_month: card.encrypted_expiry_month,
+      encrypted_expiry_year: card.encrypted_expiry_year,
+      encrypted_cvv: card.encrypted_cvv,
+    },
+  };
+}
+
+/*
+ * FLUTTERWAVE CUSTOMER MANAGEMENT
+ *
+ * Search by authenticated email first.
+ * Reuse an existing customer when found.
+ * Create a customer only when no match exists.
+ *
+ * If creation returns 409 because another request created
+ * the customer concurrently, search again and reuse it.
+ */
+
+async function findFlutterwaveCustomer(
+  email: string,
+  traceId: string
+): Promise<string | null> {
+  const response =
+    await flutterwaveRequest<FlutterwaveCustomerSearchResponse>(
+      '/customers/search?page=1&size=10',
+      {
+        method: 'POST',
+        headers: {
+          'X-Trace-Id': `${traceId}-customer-search`,
+        },
+        body: JSON.stringify({ email }),
+      }
+    );
+
+  const matchingCustomer = response.data?.find(
+    (item) =>
+      item.id &&
+      item.email?.trim().toLowerCase() === email.toLowerCase()
+  );
+
+  return matchingCustomer?.id || null;
+}
+
+async function getOrCreateFlutterwaveCustomer(args: {
+  customer: ReturnType<typeof validateCustomer>;
+  traceId: string;
+}) {
+  const { customer, traceId } = args;
+
+  // First, check whether Flutterwave already has this customer.
+  const existingCustomerId = await findFlutterwaveCustomer(
+    customer.email,
+    traceId
+  );
+
+  if (existingCustomerId) {
+    console.log('FLUTTERWAVE CUSTOMER REUSED:', {
+      customerId: existingCustomerId,
+    });
+
+    return existingCustomerId;
+  }
+
+  const customerPayload = {
+    email: customer.email,
+    name: customer.name,
+    address: customer.address,
+    phone: customer.phone,
+  };
+
+  console.log('FLUTTERWAVE CUSTOMER CREATE CHECK:', {
+    emailPresent: Boolean(customerPayload.email),
+    firstNamePresent: Boolean(customerPayload.name.first),
+    lastNamePresent: Boolean(customerPayload.name.last),
+    country: customerPayload.address.country,
+  });
+
+  try {
+    const customerResponse =
+      await flutterwaveRequest<FlutterwaveCustomerResponse>(
+        '/customers',
+        {
+          method: 'POST',
+          headers: {
+            'X-Trace-Id': `${traceId}-customer-create`,
+          },
+          body: JSON.stringify(customerPayload),
+        },
+        crypto.randomUUID()
+      );
+
+    const customerId = customerResponse.data?.id;
+
+    if (!customerId) {
+      console.error(
+        'Flutterwave customer response:',
+        customerResponse
+      );
+
+      throw new Error(
+        'Flutterwave did not return a customer ID.'
+      );
+    }
+
+    console.log('FLUTTERWAVE CUSTOMER CREATED:', {
+      customerId,
+    });
+
+    return customerId;
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : String(error);
+
+    // Handle a customer created by another concurrent request.
+    if (errorMessage.includes('Flutterwave API (409)')) {
+      console.log(
+        'Customer creation returned 409. Searching again.'
+      );
+
+      const customerId = await findFlutterwaveCustomer(
+        customer.email,
+        `${traceId}-customer-retry`
+      );
+
+      if (customerId) {
+        console.log('FLUTTERWAVE CUSTOMER RECOVERED:', {
+          customerId,
+        });
+
+        return customerId;
+      }
+    }
+
+    throw error;
+  }
+}
+
+/*
+ * BANK TRANSFER: VIRTUAL ACCOUNT
+ */
+
+async function createFlutterwaveVirtualAccount(args: {
+  customer: ReturnType<typeof validateCustomer>;
+  reference: string;
+  amount: number;
+  idempotencyKey: string;
+  traceId: string;
+}) {
+  const {
+    customer,
+    reference,
+    amount,
+    idempotencyKey,
+    traceId,
+  } = args;
+
+  const flutterwaveCustomerId =
+    await getOrCreateFlutterwaveCustomer({
+      customer,
+      traceId,
+    });
+
+  const virtualAccountPayload = {
+    reference,
+    customer_id: flutterwaveCustomerId,
+    amount,
+    expiry: VIRTUAL_ACCOUNT_EXPIRY_SECONDS,
+    currency: 'NGN',
+    account_type: 'dynamic',
+    narration: 'Monietar Cash Vault purchase',
+    bank_code: FLUTTERWAVE_NIGERIAN_BANK_CODE,
+    meta: {
+      monietar_reference: reference,
+    },
+  };
+
+  const virtualAccountResponse =
+    await flutterwaveRequest<{
+      status?: string;
+      message?: string;
+      data?: {
+        id?: string;
+        amount?: number;
+        account_number?: string;
+        reference?: string;
+        account_bank_name?: string;
+        account_type?: string;
+        status?: string;
+        account_expiration_datetime?: string;
+        note?: string;
+        customer_id?: string;
+        customer_reference?: string;
+        currency?: string;
+        narration?: string;
+      };
+    }>(
+      '/virtual-accounts',
+      {
+        method: 'POST',
+        headers: {
+          'X-Trace-Id': `${traceId}-virtual-account`,
+        },
+        body: JSON.stringify(virtualAccountPayload),
+      },
+      idempotencyKey
+    );
+
+  const virtualAccount = virtualAccountResponse.data;
+
+  if (
+    !virtualAccount?.account_number ||
+    !virtualAccount?.account_bank_name
+  ) {
+    console.error(
+      'Flutterwave virtual account response:',
+      virtualAccountResponse
+    );
+
+    throw new Error(
+      'Flutterwave did not return complete bank account details.'
+    );
+  }
+
+  return {
+    customerId: flutterwaveCustomerId,
+    response: virtualAccountResponse,
+    account: virtualAccount,
+  };
+}
+
+/*
+ * MAIN PAYMENT INITIALIZATION
+ */
+
+export async function POST(request: NextRequest) {
+  let paymentOrderId: string | null = null;
+  let paymentReference: string | null = null;
+
+  try {
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return jsonError('Please sign in to continue.', 401);
+    }
+
+    if (!user.email) {
+      return jsonError(
+        'Your account needs a verified email address before payment.',
+        400
+      );
+    }
+
+    const body = await request.json();
+
+    if (!isObject(body)) {
+      return jsonError('Invalid payment request.');
+    }
+
+    const input = body as unknown as InitializeInput;
+
+    if (
+      input.currency !== 'NGN' &&
+      input.currency !== 'XOF'
+    ) {
+      return jsonError('Unsupported payment currency.');
+    }
+
+    const product = getProductPrice(input);
+
+    if (
+      !Number.isFinite(product.amount) ||
+      product.amount <= 0
+    ) {
+      return jsonError('Invalid payment amount.');
+    }
+
+    const customer = validateCustomer(
+      input.customer,
+      user.email
+    );
+
+    const paymentMethod = validatePaymentMethod(
+      input.paymentMethod,
+      product.currency
+    );
+
+    const reference = `MON-${crypto.randomUUID().replace(/-/g, '')}`;
+
+    paymentReference = reference;
+
+    const idempotencyKey = crypto.randomUUID();
+    const traceId = crypto.randomUUID();
+
+    const expiresAt = new Date(
+      Date.now() + 30 * 60 * 1000
+    ).toISOString();
+
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+    if (!appUrl) {
+      throw new Error(
+        'NEXT_PUBLIC_APP_URL is not configured.'
+      );
+    }
+
+    const redirectUrl = new URL(
+      '/dashboard/billing/payment-result',
+      appUrl
+    );
+
+    redirectUrl.searchParams.set('reference', reference);
+
+    /*
+     * CREATE MONIETAR PAYMENT ORDER
+     *
+     * The order remains pending until payment is verified.
+     */
+
+    const { data: paymentOrder, error: insertError } =
+      await supabaseAdmin
+        .from('payment_orders')
+        .insert({
+          user_id: user.id,
+          reference,
+          provider: 'flutterwave',
+          product_type: product.productType,
+          product_code: product.productCode,
+          amount: product.amount,
+          currency: product.currency,
+          status: 'pending',
+          metadata: {
+            ...product.metadata,
+            description: product.description,
+            payment_method: paymentMethod.type,
+            initiated_at: new Date().toISOString(),
+          },
+          expires_at: expiresAt,
+        })
+        .select('id, reference, amount, currency')
+        .single();
+
+    if (insertError || !paymentOrder) {
+      console.error(
+        'Payment order creation failed:',
+        insertError
+      );
+
+      return jsonError(
+        'Unable to create your payment order. Please try again.',
+        500
+      );
+    }
+
+    paymentOrderId = paymentOrder.id;
+
+    /*
+     * BANK TRANSFER FLOW
+     *
+     * Step 1: Find or create Flutterwave customer.
+     * Step 2: Generate dynamic virtual account.
+     * Step 3: Save details.
+     * Step 4: Return bank transfer as the next checkout step.
+     */
+
+    if (paymentMethod.type === 'bank_transfer') {
+      const {
+        customerId,
+        response: virtualAccountResponse,
+        account: virtualAccount,
+      } = await createFlutterwaveVirtualAccount({
+        customer,
+        reference,
+        amount: product.amount,
+        idempotencyKey,
+        traceId,
+      });
+
+      const accountExpiry =
+        virtualAccount.account_expiration_datetime ||
+        expiresAt;
+
+      const bankTransfer = {
+        account_number: virtualAccount.account_number,
+        account_bank_name: virtualAccount.account_bank_name,
+        account_expiration_datetime: accountExpiry,
+        note: virtualAccount.note || null,
+        customer_reference:
+          virtualAccount.customer_reference || null,
+      };
+
+      const { error: updateError } = await supabaseAdmin
+        .from('payment_orders')
+        .update({
+          provider_response: {
+            customer_id: customerId,
+            virtual_account: virtualAccountResponse,
+            payment_flow: 'virtual_account',
+            bank_transfer: bankTransfer,
+          },
+        })
+        .eq('id', paymentOrder.id)
+        .eq('user_id', user.id);
+
+      if (updateError) {
+        console.error(
+          'Unable to save Flutterwave virtual account:',
+          updateError
+        );
+
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              'Your transfer account was generated, but we could not save its details. Contact support with your payment reference.',
+            reference,
+            paymentOrderId: paymentOrder.id,
+          },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: 'Bank transfer account generated.',
+
+        // The frontend should now show the bank transfer step.
+        nextStep: 'bank_transfer',
+
+        payment: {
+          id: paymentOrder.id,
+          reference,
+          amount: product.amount,
+          currency: 'NGN',
+          productType: product.productType,
+          productCode: product.productCode,
+          status: 'pending',
+
+          nextStep: 'bank_transfer',
+
+          nextAction: {
+            type: 'bank_transfer',
+            paymentInstruction:
+              virtualAccount.note ||
+              'Transfer the exact amount to the bank account below.',
+            bankTransfer,
+            expiresAt: accountExpiry,
+          },
+
+          providerChargeId: null,
+          redirectUrl: null,
+
+          paymentInstruction:
+            virtualAccount.note ||
+            'Transfer the exact amount to the bank account below.',
+
+          bankTransfer,
+
+          additionalFields: [],
+          expiresAt: accountExpiry,
+        },
+      });
+    }
+
+    /*
+     * CARD PAYMENT FLOW
+     *
+     * Card payments continue through V4 direct-charges.
+     * Flutterwave may return a next_action requiring
+     * an additional authentication or redirect.
+     */
+
+    const flutterwaveResponse = await flutterwaveRequest<{
+      status?: string;
+      message?: string;
+      data?: {
+        id?: string;
+        status?: string;
+        reference?: string;
+        amount?: number;
+        currency?: string;
+        next_action?: {
+          type?: string;
+          redirect_url?: {
+            url?: string;
+          };
+          payment_instruction?: {
+            note?: string;
+          };
+          requires_bank_transfer?: {
+            account_number?: string;
+            account_bank_name?: string;
+            account_expiration_datetime?: string;
+            note?: string;
+          };
+          requires_additional_fields?: {
+            fields?: string[];
+          };
+        };
+      };
+    }>(
+      '/orchestration/direct-charges',
+      {
+        method: 'POST',
+        headers: {
+          'X-Trace-Id': `${traceId}-card`,
+        },
+        body: JSON.stringify({
+          amount: product.amount,
+          currency: product.currency,
+          reference,
+          customer,
+          payment_method: paymentMethod,
+          redirect_url: redirectUrl.toString(),
+          meta: {
+            monietar_user_id: user.id,
+            monietar_payment_order_id: paymentOrder.id,
+            product_type: product.productType,
+            product_code: product.productCode,
+          },
+        }),
+      },
+      idempotencyKey
+    );
+
+    const charge = flutterwaveResponse.data;
+
+    if (!charge?.id) {
+      console.error(
+        'Flutterwave card charge response:',
+        flutterwaveResponse
+      );
+
+      throw new Error(
+        'Flutterwave did not return a valid charge identifier.'
+      );
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from('payment_orders')
+      .update({
+        provider_charge_id: charge.id,
+        provider_response: flutterwaveResponse,
+      })
+      .eq('id', paymentOrder.id)
+      .eq('user_id', user.id);
+
+    if (updateError) {
+      console.error(
+        'Unable to save Flutterwave charge:',
+        updateError
+      );
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            'Your payment was initiated, but we could not finish preparing the payment screen. Please contact support with your payment reference.',
+          reference,
+          paymentOrderId: paymentOrder.id,
+        },
+        { status: 502 }
+      );
+    }
+
+    const cardNextAction = charge.next_action || null;
+
+    return NextResponse.json({
+      success: true,
+      message: 'Card payment initiated.',
+
+      // The frontend should handle the card action separately.
+      nextStep: 'card_payment',
+
+      payment: {
+        id: paymentOrder.id,
+        reference,
+        amount: product.amount,
+        currency: product.currency,
+        productType: product.productType,
+        productCode: product.productCode,
+        status: charge.status || 'pending',
+
+        nextStep: 'card_payment',
+        nextAction: cardNextAction,
+
+        providerChargeId: charge.id,
+
+        redirectUrl:
+          cardNextAction?.redirect_url?.url || null,
+
+        paymentInstruction:
+          cardNextAction?.payment_instruction?.note || null,
+
+        bankTransfer:
+          cardNextAction?.requires_bank_transfer || null,
+
+        additionalFields:
+          cardNextAction?.requires_additional_fields?.fields || [],
+
+        expiresAt,
+      },
+    });
+  } catch (error) {
+    console.error('Payment initialization error:', error);
+
+    // Do not automatically mark the order failed.
+    // Flutterwave may have accepted a request before a timeout.
+
+    return NextResponse.json(
+      {
+        success: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Unable to initialize payment.',
+        ...(paymentOrderId ? { paymentOrderId } : {}),
+        ...(paymentReference ? { reference: paymentReference } : {}),
+      },
+      { status: 500 }
+    );
+  }
+}
