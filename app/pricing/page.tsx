@@ -1,11 +1,18 @@
-
 'use client';
 
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { motion } from 'framer-motion';
-import { FormEvent, useState } from 'react';
-import { ArrowUpRight, Check, X, Loader2, Copy, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  X,
+  Loader2,
+  Copy,
+  ShieldCheck,
+} from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
 type BillingPeriod = 'monthly' | 'yearly';
@@ -37,23 +44,33 @@ type CheckoutForm = {
   phoneNumber: string;
 };
 
+type PaymentInstructionsValue = unknown;
+
 type PaymentResponse = {
   success?: boolean;
   message?: string;
   payment?: {
     id?: string;
     reference?: string;
-    amount?: number;
+    amount?: number | string;
     currency?: string;
     status?: string;
     nextAction?: {
       redirect_url?: string;
       [key: string]: unknown;
     } | null;
+    next_action?: {
+      redirect_url?: string;
+      [key: string]: unknown;
+    } | null;
     redirectUrl?: string | null;
-    paymentInstruction?: unknown;
-    bankTransfer?: unknown;
+    redirect_url?: string | null;
+    paymentInstruction?: PaymentInstructionsValue;
+    payment_instruction?: PaymentInstructionsValue;
+    bankTransfer?: PaymentInstructionsValue;
+    bank_transfer?: PaymentInstructionsValue;
     expiresAt?: string | null;
+    expires_at?: string | null;
   };
 };
 
@@ -89,7 +106,7 @@ const plans: Record<PlanKey, Plan> = {
     originalPrice: { NGN: 7000, XOF: 5600 },
     features: [
       'Everything in Retail Starter, plus:',
-      'Team access for shop assistants to help manage daily business activity',
+      'Team access for shop assistants to help manage daily business activity, even when you are away',
       'Live, instant Profit & Loss (P&L) dashboard views',
       'Automated inventory tracking & running-low stock alerts',
       '500,000 Cash Vault capacity',
@@ -133,24 +150,114 @@ const comparisonRows: Array<{
   pro: string | boolean;
   premium: string | boolean;
 }> = [
-  { feature: 'Bank statement imports', free: 'Unlimited PDF / CSV', pro: 'Unlimited', premium: 'Unlimited' },
-  { feature: 'Manual bookkeeping', free: 'Unlimited', pro: 'Unlimited', premium: 'Unlimited' },
-  { feature: 'Physical Cash Vaults', free: '1 included', pro: 'Included', premium: 'Included' },
-  { feature: 'Cash Vault capacity', free: '100,000', pro: '500,000', premium: 'Unlimited' },
-  { feature: 'Additional Cash Vaults', free: '₦500 each', pro: '₦500 each', premium: '₦500 each' },
-  { feature: 'Optional capacity upgrades', free: '₦10 per 10,000', pro: '₦10 per 10,000', premium: 'Not required' },
-  { feature: 'Profit & Loss dashboard', free: 'Basic', pro: 'Live & instant', premium: 'Advanced' },
-  { feature: 'Cash-flow visibility', free: 'Basic', pro: 'Detailed', premium: 'Advanced' },
-  { feature: 'Product catalog & sales summaries', free: 'Basic', pro: 'Advanced', premium: 'Advanced' },
-  { feature: 'Team access for shop assistants', free: false, pro: true, premium: true },
-  { feature: 'Automated inventory tracking', free: false, pro: true, premium: true },
-  { feature: 'Running-low stock alerts', free: false, pro: true, premium: true },
-  { feature: 'Financial statement exports', free: false, pro: false, premium: 'PDF / Excel' },
-  { feature: 'Dual-Currency Ledger', free: false, pro: false, premium: 'Naira ⇄ CFA Franc' },
-  { feature: 'Exchange rate history', free: false, pro: false, premium: 'User-entered rates with date and time history' },
-  { feature: 'AI Accounting Assistant', free: false, pro: false, premium: true },
-  { feature: 'AI Voice Reports', free: false, pro: false, premium: 'Pidgin / English' },
-  { feature: 'Support', free: 'Standard email', pro: 'Priority email & chat', premium: 'Dedicated priority' },
+  {
+    feature: 'Bank statement imports',
+    free: 'Unlimited PDF / CSV',
+    pro: 'Unlimited',
+    premium: 'Unlimited',
+  },
+  {
+    feature: 'Manual bookkeeping',
+    free: 'Unlimited',
+    pro: 'Unlimited',
+    premium: 'Unlimited',
+  },
+  {
+    feature: 'Physical Cash Vaults',
+    free: '1 included',
+    pro: 'Included',
+    premium: 'Included',
+  },
+  {
+    feature: 'Cash Vault capacity',
+    free: '100,000',
+    pro: '500,000',
+    premium: 'Unlimited',
+  },
+  {
+    feature: 'Additional Cash Vaults',
+    free: '₦500 each',
+    pro: '₦500 each',
+    premium: '₦500 each',
+  },
+  {
+    feature: 'Optional capacity upgrades',
+    free: '₦10 per 10,000',
+    pro: '₦10 per 10,000',
+    premium: 'Not required',
+  },
+  {
+    feature: 'Profit & Loss dashboard',
+    free: 'Basic',
+    pro: 'Live & instant',
+    premium: 'Advanced',
+  },
+  {
+    feature: 'Cash-flow visibility',
+    free: 'Basic',
+    pro: 'Detailed',
+    premium: 'Advanced',
+  },
+  {
+    feature: 'Product catalog & sales summaries',
+    free: 'Basic',
+    pro: 'Advanced',
+    premium: 'Advanced',
+  },
+  {
+    feature: 'Team access for shop assistants',
+    free: false,
+    pro: true,
+    premium: true,
+  },
+  {
+    feature: 'Automated inventory tracking',
+    free: false,
+    pro: true,
+    premium: true,
+  },
+  {
+    feature: 'Running-low stock alerts',
+    free: false,
+    pro: true,
+    premium: true,
+  },
+  {
+    feature: 'Financial statement exports',
+    free: false,
+    pro: false,
+    premium: 'PDF / Excel',
+  },
+  {
+    feature: 'Dual-Currency Ledger',
+    free: false,
+    pro: false,
+    premium: 'Naira ⇄ CFA Franc',
+  },
+  {
+    feature: 'Exchange rate history',
+    free: false,
+    pro: false,
+    premium: 'User-entered rates with date and time history',
+  },
+  {
+    feature: 'AI Accounting Assistant',
+    free: false,
+    pro: false,
+    premium: true,
+  },
+  {
+    feature: 'AI Voice Reports',
+    free: false,
+    pro: false,
+    premium: 'Pidgin / English',
+  },
+  {
+    feature: 'Support',
+    free: 'Standard email',
+    pro: 'Priority email & chat',
+    premium: 'Dedicated priority',
+  },
 ];
 
 const initialCheckoutForm: CheckoutForm = {
@@ -167,14 +274,18 @@ const initialCheckoutForm: CheckoutForm = {
 
 export default function PricingPage() {
   const [currency, setCurrency] = useState<Currency>('NGN');
-  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('monthly');
+  const [billingPeriod, setBillingPeriod] =
+    useState<BillingPeriod>('monthly');
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<PaidPlanKey | null>(null);
-  const [checkoutForm, setCheckoutForm] = useState<CheckoutForm>(initialCheckoutForm);
+  const [selectedPlan, setSelectedPlan] =
+    useState<PaidPlanKey | null>(null);
+  const [checkoutForm, setCheckoutForm] =
+    useState<CheckoutForm>(initialCheckoutForm);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
-  const [paymentResult, setPaymentResult] = useState<PaymentResponse['payment'] | null>(null);
+  const [paymentResult, setPaymentResult] =
+    useState<PaymentResponse['payment'] | null>(null);
   const [paymentMessage, setPaymentMessage] = useState('');
 
   const getPrice = (plan: Plan) => {
@@ -217,15 +328,21 @@ export default function PricingPage() {
     setPaymentResult(null);
   };
 
-  const updateCheckoutField = (field: keyof CheckoutForm, value: string) => {
+  const updateCheckoutField = (
+    field: keyof CheckoutForm,
+    value: string
+  ) => {
     setCheckoutForm((current) => ({
       ...current,
       [field]: value,
     }));
   };
 
-  const handleCheckout = async (event: FormEvent<HTMLFormElement>) => {
+  const handleCheckout = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
+
     setCheckoutError('');
     setPaymentMessage('');
     setPaymentResult(null);
@@ -298,11 +415,13 @@ export default function PricingPage() {
 
       if (!response.ok || !result.success || !result.payment) {
         throw new Error(
-          result.message || 'Unable to initialise your payment. Please try again.'
+          result.message ||
+            'Unable to initialise your payment. Please try again.'
         );
       }
 
       const payment = result.payment;
+
       setPaymentResult(payment);
       setPaymentMessage(
         result.message ||
@@ -310,7 +429,10 @@ export default function PricingPage() {
       );
 
       const redirectUrl =
-        payment.redirectUrl || payment.nextAction?.redirect_url;
+        payment.redirectUrl ||
+        payment.redirect_url ||
+        payment.nextAction?.redirect_url ||
+        payment.next_action?.redirect_url;
 
       if (redirectUrl) {
         window.location.assign(redirectUrl);
@@ -327,7 +449,7 @@ export default function PricingPage() {
     }
   };
 
-  const formatInstructions = (value: unknown) => {
+  const formatInstructions = (value: unknown): string | null => {
     if (value === null || value === undefined) return null;
 
     if (typeof value === 'string') return value;
@@ -340,10 +462,16 @@ export default function PricingPage() {
   };
 
   const paymentInstructions = paymentResult
-    ? paymentResult.paymentInstruction ?? paymentResult.bankTransfer
+    ? paymentResult.paymentInstruction ??
+      paymentResult.payment_instruction ??
+      paymentResult.bankTransfer ??
+      paymentResult.bank_transfer
     : null;
 
   const formattedInstructions = formatInstructions(paymentInstructions);
+
+  const paymentExpiry =
+    paymentResult?.expiresAt ?? paymentResult?.expires_at;
 
   const copyReference = async () => {
     if (!paymentResult?.reference) return;
@@ -352,7 +480,9 @@ export default function PricingPage() {
       await navigator.clipboard.writeText(paymentResult.reference);
       setPaymentMessage('Payment reference copied.');
     } catch {
-      setPaymentMessage('Unable to copy the reference. Please copy it manually.');
+      setPaymentMessage(
+        'Unable to copy the reference. Please copy it manually.'
+      );
     }
   };
 
@@ -591,7 +721,9 @@ export default function PricingPage() {
                     {isPaidPlan ? (
                       <motion.button
                         type="button"
-                        onClick={() => openCheckout(key as PaidPlanKey)}
+                        onClick={() =>
+                          openCheckout(key as PaidPlanKey)
+                        }
                         whileHover={{ x: 3 }}
                         className={`mt-8 flex w-full items-center justify-between border-t pt-4 text-left text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
                           plan.popular
@@ -739,7 +871,10 @@ export default function PricingPage() {
                       initial={{ opacity: 0 }}
                       whileInView={{ opacity: 1 }}
                       viewport={{ once: true }}
-                      transition={{ duration: 0.35, delay: index * 0.025 }}
+                      transition={{
+                        duration: 0.35,
+                        delay: index * 0.025,
+                      }}
                     >
                       <td className="px-4 py-5 text-xs font-semibold text-gray-900 sm:px-6">
                         {row.feature}
@@ -752,7 +887,9 @@ export default function PricingPage() {
                           ) : (
                             <span className="text-gray-300">—</span>
                           )
-                        ) : row.free}
+                        ) : (
+                          row.free
+                        )}
                       </td>
 
                       <td className="bg-emerald-900/[0.025] px-4 py-5 text-center text-xs font-medium text-gray-700 sm:px-6">
@@ -762,7 +899,9 @@ export default function PricingPage() {
                           ) : (
                             <span className="text-gray-300">—</span>
                           )
-                        ) : row.pro}
+                        ) : (
+                          row.pro
+                        )}
                       </td>
 
                       <td className="px-4 py-5 text-center text-xs text-gray-500 sm:px-6">
@@ -772,7 +911,9 @@ export default function PricingPage() {
                           ) : (
                             <span className="text-gray-300">—</span>
                           )
-                        ) : row.premium}
+                        ) : (
+                          row.premium
+                        )}
                       </td>
                     </motion.tr>
                   ))}
@@ -828,8 +969,9 @@ export default function PricingPage() {
                   </h3>
 
                   <p className="mt-3 max-w-sm text-sm leading-6 text-gray-500">
-                    Bring your team into daily operations, keep track of stock,
-                    and manage up to 500,000 Cash Vault capacity as your
+                    Bring your team into daily operations, delegate activity
+                    to shop assistants even when you are away, keep track of
+                    stock, and manage up to 500,000 Cash Vault capacity as your
                     business grows.
                   </p>
                 </div>
@@ -903,12 +1045,16 @@ export default function PricingPage() {
                   id="checkout-title"
                   className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-gray-950"
                 >
-                  {paymentResult ? 'Payment instructions' : 'Complete your details'}
+                  {paymentResult
+                    ? 'Payment instructions'
+                    : 'Complete your details'}
                 </h2>
 
                 <p className="mt-1 text-xs leading-5 text-gray-500">
                   {plans[selectedPlan].name} ·{' '}
-                  {billingPeriod === 'monthly' ? 'Monthly billing' : 'Yearly billing'}
+                  {billingPeriod === 'monthly'
+                    ? 'Monthly billing'
+                    : 'Yearly billing'}
                 </p>
               </div>
 
@@ -928,10 +1074,12 @@ export default function PricingPage() {
                 <div>
                   <div className="flex items-start gap-3 border border-emerald-900/15 bg-emerald-900/[0.035] p-4">
                     <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+
                     <div>
                       <p className="text-sm font-semibold text-gray-900">
                         Payment request created
                       </p>
+
                       <p className="mt-1 text-xs leading-5 text-gray-600">
                         {paymentMessage}
                       </p>
@@ -966,6 +1114,7 @@ export default function PricingPage() {
                       <span className="text-xs text-gray-500">
                         Payment amount
                       </span>
+
                       <span className="text-lg font-semibold text-gray-950">
                         {paymentResult.currency === 'NGN' ? '₦' : ''}
                         {Number(paymentResult.amount).toLocaleString()}
@@ -1001,9 +1150,10 @@ export default function PricingPage() {
                     the payment fulfilment process completes.
                   </p>
 
-                  {paymentResult.expiresAt && (
+                  {paymentExpiry && (
                     <p className="mt-3 text-[10px] text-gray-400">
-                      Payment request expiry: {new Date(paymentResult.expiresAt).toLocaleString()}
+                      Payment request expiry:{' '}
+                      {new Date(paymentExpiry).toLocaleString()}
                     </p>
                   )}
                 </div>
@@ -1014,6 +1164,7 @@ export default function PricingPage() {
                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">
                         Selected plan
                       </p>
+
                       <p className="mt-1 text-sm font-semibold text-gray-950">
                         {plans[selectedPlan].name}
                       </p>
@@ -1023,6 +1174,7 @@ export default function PricingPage() {
                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">
                         Amount due
                       </p>
+
                       <p className="mt-1 text-lg font-semibold text-gray-950">
                         ₦
                         {getPrice(plans[selectedPlan]).amount.toLocaleString()}
@@ -1053,12 +1205,16 @@ export default function PricingPage() {
                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
                             First name
                           </span>
+
                           <input
                             required
                             autoComplete="given-name"
                             value={checkoutForm.firstName}
                             onChange={(event) =>
-                              updateCheckoutField('firstName', event.target.value)
+                              updateCheckoutField(
+                                'firstName',
+                                event.target.value
+                              )
                             }
                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                             placeholder="First name"
@@ -1069,12 +1225,16 @@ export default function PricingPage() {
                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
                             Last name
                           </span>
+
                           <input
                             required
                             autoComplete="family-name"
                             value={checkoutForm.lastName}
                             onChange={(event) =>
-                              updateCheckoutField('lastName', event.target.value)
+                              updateCheckoutField(
+                                'lastName',
+                                event.target.value
+                              )
                             }
                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                             placeholder="Last name"
@@ -1093,12 +1253,16 @@ export default function PricingPage() {
                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
                             Address line
                           </span>
+
                           <input
                             required
                             autoComplete="address-line1"
                             value={checkoutForm.addressLine1}
                             onChange={(event) =>
-                              updateCheckoutField('addressLine1', event.target.value)
+                              updateCheckoutField(
+                                'addressLine1',
+                                event.target.value
+                              )
                             }
                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                             placeholder="Street address"
@@ -1110,12 +1274,16 @@ export default function PricingPage() {
                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
                               City
                             </span>
+
                             <input
                               required
                               autoComplete="address-level2"
                               value={checkoutForm.city}
                               onChange={(event) =>
-                                updateCheckoutField('city', event.target.value)
+                                updateCheckoutField(
+                                  'city',
+                                  event.target.value
+                                )
                               }
                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                               placeholder="City"
@@ -1126,12 +1294,16 @@ export default function PricingPage() {
                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
                               State / Province
                             </span>
+
                             <input
                               required
                               autoComplete="address-level1"
                               value={checkoutForm.state}
                               onChange={(event) =>
-                                updateCheckoutField('state', event.target.value)
+                                updateCheckoutField(
+                                  'state',
+                                  event.target.value
+                                )
                               }
                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                               placeholder="State"
@@ -1142,13 +1314,20 @@ export default function PricingPage() {
                         <div className="grid gap-4 sm:grid-cols-2">
                           <label className="block">
                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
-                              Postal code <span className="font-normal text-gray-400">(optional)</span>
+                              Postal code{' '}
+                              <span className="font-normal text-gray-400">
+                                (optional)
+                              </span>
                             </span>
+
                             <input
                               autoComplete="postal-code"
                               value={checkoutForm.postalCode}
                               onChange={(event) =>
-                                updateCheckoutField('postalCode', event.target.value)
+                                updateCheckoutField(
+                                  'postalCode',
+                                  event.target.value
+                                )
                               }
                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                               placeholder="Postal code (optional)"
@@ -1159,13 +1338,17 @@ export default function PricingPage() {
                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
                               Country code
                             </span>
+
                             <input
                               required
                               maxLength={2}
                               autoComplete="country"
                               value={checkoutForm.country}
                               onChange={(event) =>
-                                updateCheckoutField('country', event.target.value.toUpperCase())
+                                updateCheckoutField(
+                                  'country',
+                                  event.target.value.toUpperCase()
+                                )
                               }
                               className="w-full border border-gray-300 px-3 py-3 text-sm uppercase outline-none transition focus:border-emerald-900"
                               placeholder="NG"
@@ -1185,12 +1368,16 @@ export default function PricingPage() {
                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
                             Dial code
                           </span>
+
                           <input
                             required
                             inputMode="numeric"
                             value={checkoutForm.phoneCountryCode}
                             onChange={(event) =>
-                              updateCheckoutField('phoneCountryCode', event.target.value)
+                              updateCheckoutField(
+                                'phoneCountryCode',
+                                event.target.value
+                              )
                             }
                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                             placeholder="234"
@@ -1201,13 +1388,17 @@ export default function PricingPage() {
                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
                             Phone number
                           </span>
+
                           <input
                             required
                             inputMode="numeric"
                             autoComplete="tel-national"
                             value={checkoutForm.phoneNumber}
                             onChange={(event) =>
-                              updateCheckoutField('phoneNumber', event.target.value)
+                              updateCheckoutField(
+                                'phoneNumber',
+                                event.target.value
+                              )
                             }
                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
                             placeholder="8012345678"
@@ -1220,12 +1411,15 @@ export default function PricingPage() {
                       <p className="text-xs font-semibold text-gray-900">
                         Payment method
                       </p>
+
                       <p className="mt-1 text-xs leading-5 text-gray-500">
                         Bank transfer · NGN
                       </p>
+
                       <p className="mt-2 text-[10px] leading-5 text-gray-400">
-                        Your account email will be used for the payment request.
-                        We do not ask for your card details in this form.
+                        Your account email will be used for the payment
+                        request. We do not ask for your card details in this
+                        form.
                       </p>
                     </div>
 
@@ -1257,9 +1451,9 @@ export default function PricingPage() {
                     </button>
 
                     <p className="text-center text-[10px] leading-5 text-gray-400">
-                      Payment confirmation is handled securely by Flutterwave.
-                      Your subscription is activated only after payment
-                      verification and successful fulfilment.
+                      Payment confirmation is handled securely by
+                      Flutterwave. Your subscription is activated only after
+                      payment verification and successful fulfilment.
                     </p>
                   </form>
                 </>
