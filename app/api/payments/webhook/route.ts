@@ -91,19 +91,20 @@ export async function POST(request: NextRequest) {
     }
 
     eventId = String(
-      payload.id || `${eventType}:${chargeId}:${payload.data?.status || 'unknown'}`
+      payload.id ||
+        `${eventType}:${chargeId}:${payload.data?.status || 'unknown'}`
     );
 
     // Verify the charge directly with Flutterwave.
-    const providerResponse = await flutterwaveRequest<Charge>(
+    const charge = await flutterwaveRequest<Charge>(
       `/charges/${encodeURIComponent(String(chargeId))}`,
       {
         method: 'GET',
-        traceId: `monietar-webhook-${String(chargeId)}`,
+        headers: {
+          'X-Trace-Id': `monietar-webhook-${String(chargeId)}`,
+        },
       }
     );
-
-    const charge = providerResponse.data;
 
     if (!charge?.id || !charge.reference) {
       throw new Error('Flutterwave returned an incomplete charge.');
@@ -136,7 +137,9 @@ export async function POST(request: NextRequest) {
       Number(order.amount) !== Number(charge.amount) ||
       order.currency !== charge.currency
     ) {
-      throw new Error('Webhook charge does not match the payment order.');
+      throw new Error(
+        'Webhook charge does not match the payment order.'
+      );
     }
 
     // Record the event. A duplicate that was already processed is harmless.
@@ -172,7 +175,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const providerStatus = String(charge.status || '').toLowerCase();
+    const providerStatus = String(
+      charge.status || ''
+    ).toLowerCase();
 
     if (providerStatus === 'succeeded') {
       const { error: updateError } = await supabaseAdmin
@@ -180,7 +185,7 @@ export async function POST(request: NextRequest) {
         .update({
           status: 'succeeded',
           paid_at: new Date().toISOString(),
-          provider_response: providerResponse,
+          provider_response: charge,
         })
         .eq('id', order.id)
         .eq('status', 'pending');
@@ -194,7 +199,7 @@ export async function POST(request: NextRequest) {
         .from('payment_orders')
         .update({
           status: 'failed',
-          provider_response: providerResponse,
+          provider_response: charge,
         })
         .eq('id', order.id)
         .eq('status', 'pending');
