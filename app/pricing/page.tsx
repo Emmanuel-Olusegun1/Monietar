@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   CreditCard,
   Building2,
+  LockKeyhole,
 } from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
@@ -22,6 +23,7 @@ type BillingPeriod = 'monthly' | 'yearly';
 type PlanKey = 'free' | 'pro' | 'premium';
 type PaidPlanKey = 'pro' | 'premium';
 type PaymentMethod = 'bank_transfer' | 'card';
+type AuthorizationType = 'pin' | 'otp' | null;
 
 type Plan = {
   name: string;
@@ -63,6 +65,11 @@ type EncryptedCardDetails = {
   encrypted_cvv: string;
 };
 
+type EncryptedPin = {
+  nonce: string;
+  encrypted_pin: string;
+};
+
 type BankTransferDetails = {
   account_number?: string;
   account_bank_name?: string;
@@ -96,6 +103,7 @@ type PaymentData = {
   amount?: number | string;
   currency?: string;
   status?: string;
+  providerStatus?: string;
   nextStep?: string;
   nextAction?: PaymentNextAction | null;
   next_action?: PaymentNextAction | null;
@@ -329,23 +337,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   );
 }
 
-/**
- * Copies a Uint8Array into a standalone ArrayBuffer.
- *
- * This avoids TypeScript's ArrayBufferLike / SharedArrayBuffer
- * incompatibility with the Web Crypto BufferSource type.
- */
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
   return buffer;
 }
 
-/**
- * Generates a 12-character nonce for Flutterwave V4 encryption.
- * The same nonce is used for the four encrypted card fields,
- * following the Flutterwave V4 encryption format.
- */
 function generateNonce(): string {
   const characters =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -370,10 +367,52 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-/**
- * Encrypts one card field with AES-256-GCM.
- */
-async function encryptCardField(
+async function getFlutterwaveEncryptionKey(): Promise<CryptoKey> {
+  const encryptionKey =
+    process.env.NEXT_PUBLIC_FLUTTERWAVE_ENCRYPTION_KEY;
+
+  if (!encryptionKey) {
+    throw new Error(
+      'Card payments are not configured. Please contact support or use bank transfer.'
+    );
+  }
+
+  if (!window.crypto?.subtle) {
+    throw new Error(
+      'Secure encryption is unavailable in this browser. Please use a supported browser or bank transfer.'
+    );
+  }
+
+  let rawKey: Uint8Array;
+
+  try {
+    const binaryKey = atob(encryptionKey.trim());
+
+    rawKey = Uint8Array.from(binaryKey, (character) =>
+      character.charCodeAt(0)
+    );
+  } catch {
+    throw new Error(
+      'The Flutterwave encryption key is not in a valid Base64 format.'
+    );
+  }
+
+  if (rawKey.length !== 32) {
+    throw new Error(
+      'The Flutterwave encryption key must be a valid 256-bit key.'
+    );
+  }
+
+  return crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(rawKey),
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+}
+
+async function encryptField(
   value: string,
   key: CryptoKey,
   nonce: string
@@ -392,58 +431,11 @@ async function encryptCardField(
   return arrayBufferToBase64(encrypted);
 }
 
-/**
- * Encrypts the card details before they are sent to the server.
- * Raw card details are never included in the API request.
- */
 async function encryptCardDetails(
   card: CardForm
 ): Promise<EncryptedCardDetails> {
-  const encryptionKey =
-    process.env.NEXT_PUBLIC_FLUTTERWAVE_ENCRYPTION_KEY;
-
-  if (!encryptionKey) {
-    throw new Error(
-      'Card payments are not configured. Please contact support or use bank transfer.'
-    );
-  }
-
-  if (!window.crypto?.subtle) {
-    throw new Error(
-      'Secure card encryption is unavailable in this browser. Please use a supported browser or bank transfer.'
-    );
-  }
-
-  let rawKey: Uint8Array;
-
-  try {
-    const binaryKey = atob(encryptionKey.trim());
-    rawKey = Uint8Array.from(binaryKey, (character) =>
-      character.charCodeAt(0)
-    );
-  } catch {
-    throw new Error(
-      'The Flutterwave encryption key is not in a valid Base64 format.'
-    );
-  }
-
-  if (rawKey.length !== 32) {
-    throw new Error(
-      'The Flutterwave encryption key must be a valid 256-bit key.'
-    );
-  }
-
+  const key = await getFlutterwaveEncryptionKey();
   const nonce = generateNonce();
-
-  const key = await crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(rawKey),
-    {
-      name: 'AES-GCM',
-    },
-    false,
-    ['encrypt']
-  );
 
   const cardNumber = card.number.replace(/\D/g, '');
   const expiryMonth = card.expiryMonth.padStart(2, '0');
@@ -456,10 +448,10 @@ async function encryptCardDetails(
     encryptedExpiryYear,
     encryptedCvv,
   ] = await Promise.all([
-    encryptCardField(cardNumber, key, nonce),
-    encryptCardField(expiryMonth, key, nonce),
-    encryptCardField(expiryYear, key, nonce),
-    encryptCardField(cvv, key, nonce),
+    encryptField(cardNumber, key, nonce),
+    encryptField(expiryMonth, key, nonce),
+    encryptField(expiryYear, key, nonce),
+    encryptField(cvv, key, nonce),
   ]);
 
   return {
@@ -471,10 +463,38 @@ async function encryptCardDetails(
   };
 }
 
+async function encryptPin(pin: string): Promise<EncryptedPin> {
+  const key = await getFlutterwaveEncryptionKey();
+  const nonce = generateNonce();
+
+  const encryptedPin = await encryptField(pin, key, nonce);
+
+  return {
+    nonce,
+    encrypted_pin: encryptedPin,
+  };
+}
+
+function getNextAction(payment: PaymentData): PaymentNextAction | null {
+  return payment.nextAction || payment.next_action || null;
+}
+
+function getAuthorizationType(
+  payment: PaymentData
+): AuthorizationType {
+  const action = getNextAction(payment);
+  const type = action?.type?.toLowerCase();
+
+  if (type === 'requires_pin') return 'pin';
+  if (type === 'requires_otp') return 'otp';
+
+  return null;
+}
+
 function getBankTransferDetails(
   payment: PaymentData
 ): BankTransferDetails | null {
-  const nextAction = payment.nextAction || payment.next_action;
+  const nextAction = getNextAction(payment);
 
   const candidates = [
     payment.bankTransfer,
@@ -553,7 +573,7 @@ function getBankTransferDetails(
 }
 
 function getPaymentInstruction(payment: PaymentData): string | null {
-  const nextAction = payment.nextAction || payment.next_action;
+  const nextAction = getNextAction(payment);
 
   const candidates = [
     payment.paymentInstruction,
@@ -580,7 +600,7 @@ function getPaymentInstruction(payment: PaymentData): string | null {
 }
 
 function getPaymentExpiry(payment: PaymentData): string | null {
-  const nextAction = payment.nextAction || payment.next_action;
+  const nextAction = getNextAction(payment);
 
   return (
     payment.expiresAt ||
@@ -592,7 +612,7 @@ function getPaymentExpiry(payment: PaymentData): string | null {
 }
 
 function getRedirectUrl(payment: PaymentData): string | null {
-  const nextAction = payment.nextAction || payment.next_action;
+  const nextAction = getNextAction(payment);
 
   const redirectValue =
     payment.redirectUrl ||
@@ -632,7 +652,11 @@ export default function PricingPage() {
     useState<CardForm>(initialCardForm);
 
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [authorizationLoading, setAuthorizationLoading] =
+    useState(false);
+
   const [checkoutError, setCheckoutError] = useState('');
+  const [authorizationError, setAuthorizationError] = useState('');
 
   const [paymentResult, setPaymentResult] =
     useState<PaymentData | null>(null);
@@ -642,6 +666,9 @@ export default function PricingPage() {
 
   const [paymentMessage, setPaymentMessage] = useState('');
   const [copiedField, setCopiedField] = useState('');
+
+  const [pin, setPin] = useState('');
+  const [otp, setOtp] = useState('');
 
   const getPrice = (plan: Plan) => {
     const amount =
@@ -672,20 +699,26 @@ export default function PricingPage() {
     setPaymentMethod('bank_transfer');
     setPaymentMethodUsed('bank_transfer');
     setCheckoutError('');
+    setAuthorizationError('');
     setPaymentMessage('');
     setPaymentResult(null);
     setCopiedField('');
+    setPin('');
+    setOtp('');
     setCheckoutOpen(true);
   };
 
   const closeCheckout = () => {
-    if (checkoutLoading) return;
+    if (checkoutLoading || authorizationLoading) return;
 
     setCheckoutOpen(false);
     setCheckoutError('');
+    setAuthorizationError('');
     setPaymentMessage('');
     setPaymentResult(null);
     setCardForm(initialCardForm);
+    setPin('');
+    setOtp('');
     setCopiedField('');
   };
 
@@ -768,6 +801,7 @@ export default function PricingPage() {
     event.preventDefault();
 
     setCheckoutError('');
+    setAuthorizationError('');
     setPaymentMessage('');
     setPaymentResult(null);
 
@@ -884,17 +918,17 @@ export default function PricingPage() {
         result.message ||
           (paymentMethod === 'bank_transfer'
             ? 'Your payment request has been created. Follow the transfer instructions below.'
-            : 'Your card payment has been initiated. Complete any additional authentication requested by your bank.')
+            : 'Your card payment has been initiated.')
       );
 
-      // Do not retain card information after the payment request.
       setCardForm(initialCardForm);
+
+      // If Flutterwave requires a PIN or OTP, remain in the modal.
+      const authorizationType = getAuthorizationType(payment);
 
       const redirectUrl = getRedirectUrl(payment);
 
-      // Card authentication may require a redirect.
-      // Bank transfer requests should normally remain in this modal.
-      if (redirectUrl) {
+      if (redirectUrl && !authorizationType) {
         window.location.assign(redirectUrl);
         return;
       }
@@ -906,6 +940,115 @@ export default function PricingPage() {
       );
     } finally {
       setCheckoutLoading(false);
+    }
+  };
+
+  const handleAuthorization = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+
+    if (!paymentResult?.reference) {
+      setAuthorizationError(
+        'The payment reference is missing. Please restart checkout.'
+      );
+      return;
+    }
+
+    const authorizationType = getAuthorizationType(paymentResult);
+
+    if (!authorizationType) {
+      setAuthorizationError(
+        'No additional card authorization is currently required.'
+      );
+      return;
+    }
+
+    setAuthorizationError('');
+    setAuthorizationLoading(true);
+
+    try {
+      let authorization:
+        | {
+            type: 'pin';
+            pin: EncryptedPin;
+          }
+        | {
+            type: 'otp';
+            otp: { code: string };
+          };
+
+      if (authorizationType === 'pin') {
+        if (!/^\d{4,6}$/.test(pin)) {
+          throw new Error('Enter a valid card PIN.');
+        }
+
+        const encryptedPin = await encryptPin(pin);
+
+        authorization = {
+          type: 'pin',
+          pin: encryptedPin,
+        };
+      } else {
+        if (!/^\d{4,8}$/.test(otp)) {
+          throw new Error('Enter a valid OTP (4–8 digits).');
+        }
+
+        authorization = {
+          type: 'otp',
+          otp: { code: otp },
+        };
+      }
+
+      const response = await fetch('/api/payments/authorize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          reference: paymentResult.reference,
+          authorization,
+        }),
+      });
+
+      const result = (await response.json()) as PaymentResponse;
+
+      if (!response.ok || !result.success || !result.payment) {
+        throw new Error(
+          result.message ||
+            'Unable to complete card authorization. Please try again.'
+        );
+      }
+
+      const updatedPayment = {
+        ...paymentResult,
+        ...result.payment,
+      };
+
+      setPaymentResult(updatedPayment);
+      setPaymentMessage(
+        result.message ||
+          'Your authorization has been submitted successfully.'
+      );
+
+      setPin('');
+      setOtp('');
+
+      // A redirect may be required after an authorization step.
+      const nextAuthorization = getAuthorizationType(updatedPayment);
+      const redirectUrl = getRedirectUrl(updatedPayment);
+
+      if (redirectUrl && !nextAuthorization) {
+        window.location.assign(redirectUrl);
+      }
+    } catch (error) {
+      setAuthorizationError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to complete authorization. Please try again.'
+      );
+    } finally {
+      setAuthorizationLoading(false);
     }
   };
 
@@ -937,6 +1080,13 @@ export default function PricingPage() {
   const paymentExpiry = paymentResult
     ? getPaymentExpiry(paymentResult)
     : null;
+
+  const authorizationType = paymentResult
+    ? getAuthorizationType(paymentResult)
+    : null;
+
+  const paymentStatus = paymentResult?.status?.toLowerCase();
+  const providerStatus = paymentResult?.providerStatus?.toLowerCase();
 
   return (
     <div className="min-h-screen bg-[#f1f1f1] font-sans text-gray-900 antialiased selection:bg-emerald-900/10 selection:text-emerald-900">
@@ -1498,7 +1648,9 @@ export default function PricingPage() {
                   className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-gray-950"
                 >
                   {paymentResult
-                    ? 'Payment instructions'
+                    ? authorizationType
+                      ? 'Card authentication'
+                      : 'Payment instructions'
                     : 'Complete your details'}
                 </h2>
 
@@ -1513,7 +1665,7 @@ export default function PricingPage() {
               <button
                 type="button"
                 onClick={closeCheckout}
-                disabled={checkoutLoading}
+                disabled={checkoutLoading || authorizationLoading}
                 aria-label="Close checkout"
                 className="flex h-9 w-9 items-center justify-center text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40"
               >
@@ -1529,7 +1681,11 @@ export default function PricingPage() {
 
                     <div>
                       <p className="text-sm font-semibold text-gray-900">
-                        Payment request created
+                        {authorizationType
+                          ? 'Additional authentication required'
+                          : paymentStatus === 'succeeded'
+                            ? 'Payment confirmed'
+                            : 'Payment request created'}
                       </p>
 
                       <p className="mt-1 text-xs leading-5 text-gray-600">
@@ -1574,6 +1730,118 @@ export default function PricingPage() {
                         {Number(paymentResult.amount).toLocaleString()}
                         {paymentResult.currency === 'XOF' ? ' XOF' : ''}
                       </span>
+                    </div>
+                  )}
+
+                  {paymentMethodUsed === 'card' && authorizationType && (
+                    <div className="mt-6 border border-emerald-900/20 p-5">
+                      <div className="flex items-center gap-3">
+                        <LockKeyhole className="h-5 w-5 text-emerald-900" />
+
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-950">
+                            {authorizationType === 'pin'
+                              ? 'Enter your card PIN'
+                              : 'Verify your card with OTP'}
+                          </h3>
+
+                          <p className="mt-1 text-xs leading-5 text-gray-500">
+                            {authorizationType === 'pin'
+                              ? 'Your bank requires your card PIN to continue this payment.'
+                              : 'Enter the one-time password sent by your bank to authorize this payment.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <form
+                        onSubmit={handleAuthorization}
+                        className="mt-5 space-y-4"
+                      >
+                        {authorizationType === 'pin' ? (
+                          <label className="block">
+                            <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                              Card PIN
+                            </span>
+
+                            <input
+                              type="password"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              maxLength={6}
+                              required
+                              value={pin}
+                              onChange={(event) =>
+                                setPin(
+                                  event.target.value.replace(/\D/g, '')
+                                )
+                              }
+                              placeholder="Enter card PIN"
+                              className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                            />
+                          </label>
+                        ) : (
+                          <label className="block">
+                            <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                              One-time password
+                            </span>
+
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={8}
+                              required
+                              value={otp}
+                              onChange={(event) =>
+                                setOtp(
+                                  event.target.value.replace(/\D/g, '')
+                                )
+                              }
+                              placeholder="Enter OTP"
+                              className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                            />
+                          </label>
+                        )}
+
+                        {authorizationError && (
+                          <div
+                            role="alert"
+                            className="border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
+                          >
+                            {authorizationError}
+                          </div>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={
+                            authorizationLoading ||
+                            (authorizationType === 'pin' &&
+                              !/^\d{4,6}$/.test(pin)) ||
+                            (authorizationType === 'otp' &&
+                              !/^\d{4,8}$/.test(otp))
+                          }
+                          className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {authorizationLoading ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              Verifying...
+                            </>
+                          ) : (
+                            <>
+                              Verify and continue
+                              <ArrowUpRight className="h-4 w-4" />
+                            </>
+                          )}
+                        </button>
+
+                        <p className="text-[10px] leading-5 text-gray-400">
+                          Your authorization details are sent securely for
+                          payment processing. Monietar does not save your
+                          card PIN or OTP.
+                        </p>
+                      </form>
                     </div>
                   )}
 
@@ -1687,22 +1955,22 @@ export default function PricingPage() {
                     </div>
                   )}
 
-                  {paymentMethodUsed === 'card' && (
+                  {paymentMethodUsed === 'card' && !authorizationType && (
                     <div className="mt-6 border border-gray-200 bg-gray-50 p-4">
                       <div className="flex items-start gap-3">
                         <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
 
                         <div>
                           <p className="text-xs font-semibold text-gray-900">
-                            Card payment initiated
+                            {paymentStatus === 'succeeded'
+                              ? 'Payment verified'
+                              : 'Card payment submitted'}
                           </p>
 
                           <p className="mt-2 text-xs leading-5 text-gray-600">
-                            Your card payment request has been submitted.
-                            If your bank requires additional authentication,
-                            follow the instructions provided by Flutterwave.
-                            Your subscription will only be activated after
-                            payment verification.
+                            {paymentStatus === 'succeeded'
+                              ? 'Your payment has been verified. Your subscription fulfilment is being handled.'
+                              : 'Your card payment request has been submitted. Your subscription will only be activated after payment verification.'}
                           </p>
                         </div>
                       </div>
@@ -1723,10 +1991,18 @@ export default function PricingPage() {
                     </div>
                   )}
 
+                  {paymentMethodUsed === 'card' && (
+                    <div className="mt-4 text-[10px] leading-5 text-gray-400">
+                      Application status: {paymentStatus || 'pending'}
+                      {providerStatus && (
+                        <> · Flutterwave status: {providerStatus}</>
+                      )}
+                    </div>
+                  )}
+
                   <p className="mt-6 text-xs leading-6 text-gray-500">
-                    Your subscription is not active yet. Monietar will
-                    activate the plan only after Flutterwave confirms the
-                    payment and the payment fulfilment process completes.
+                    Your subscription is not active yet unless payment
+                    verification and fulfilment have completed successfully.
                   </p>
 
                   {paymentExpiry && (
@@ -2235,11 +2511,12 @@ export default function PricingPage() {
                 </div>
               )}
 
-              {paymentResult && (
+              {paymentResult && !authorizationType && (
                 <button
                   type="button"
                   onClick={closeCheckout}
-                  className="mt-6 w-full border border-gray-300 px-5 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-gray-700 transition hover:border-gray-500 hover:text-gray-950"
+                  disabled={authorizationLoading}
+                  className="mt-6 w-full border border-gray-300 px-5 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-gray-700 transition hover:border-gray-500 hover:text-gray-950 disabled:opacity-50"
                 >
                   Close
                 </button>
