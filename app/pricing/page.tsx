@@ -1,4 +1,3 @@
-
 'use client';
 
 import Header from '@/components/Header';
@@ -16,6 +15,8 @@ import {
   CreditCard,
   Building2,
   LockKeyhole,
+  AlertCircle,
+  Clock3,
 } from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
@@ -115,6 +116,10 @@ type PaymentData = {
   bank_transfer?: unknown;
   expiresAt?: string | null;
   expires_at?: string | null;
+  message?: string;
+  failureReason?: string;
+  failure_reason?: string;
+  code?: string;
 };
 
 type PaymentResponse = {
@@ -329,6 +334,16 @@ const initialCardForm: CardForm = {
   cvv: '',
 };
 
+const FAILED_STATUSES = [
+  'failed',
+  'declined',
+  'cancelled',
+  'canceled',
+  'voided',
+  'expired',
+  'reversed',
+];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === 'object' &&
@@ -393,13 +408,13 @@ async function getFlutterwaveEncryptionKey(): Promise<CryptoKey> {
     );
   } catch {
     throw new Error(
-      'The Flutterwave encryption key is not in a valid Base64 format.'
+      'The card payment security configuration is invalid. Please use bank transfer or contact support.'
     );
   }
 
   if (rawKey.length !== 32) {
     throw new Error(
-      'The Flutterwave encryption key must be a valid 256-bit key.'
+      'The card payment security configuration is invalid. Please use bank transfer or contact support.'
     );
   }
 
@@ -631,6 +646,155 @@ function getRedirectUrl(payment: PaymentData): string | null {
   }
 
   return null;
+}
+
+/**
+ * Converts common Flutterwave/bank response descriptions into
+ * messages that make sense to a customer.
+ */
+function getCustomerPaymentError(
+  message: string | undefined | null
+): string | null {
+  if (!message) return null;
+
+  const normalized = message.toLowerCase();
+
+  if (
+    normalized.includes('insufficient fund') ||
+    normalized.includes('insufficient balance') ||
+    normalized.includes('not enough fund')
+  ) {
+    return 'Your card has insufficient funds. Please make sure you have enough money in your account and try again, or use another card.';
+  }
+
+  if (
+    normalized.includes('incorrect pin') ||
+    normalized.includes('invalid pin') ||
+    normalized.includes('wrong pin')
+  ) {
+    return 'The card PIN you entered could not be verified. Please check your PIN and try again.';
+  }
+
+  if (
+    normalized.includes('incorrect otp') ||
+    normalized.includes('invalid otp') ||
+    normalized.includes('wrong otp') ||
+    normalized.includes('expired otp') ||
+    normalized.includes('invalid one time password')
+  ) {
+    return 'The verification code could not be verified. Check that you entered the latest code sent by your bank and try again.';
+  }
+
+  if (
+    normalized.includes('expired card') ||
+    normalized.includes('card expired')
+  ) {
+    return 'This card has expired. Please use a card that is still valid.';
+  }
+
+  if (
+    normalized.includes('invalid card') ||
+    normalized.includes('card number is invalid') ||
+    normalized.includes('invalid card details')
+  ) {
+    return 'The card details could not be verified. Please check your card number, expiry date and CVV.';
+  }
+
+  if (
+    normalized.includes('do not honor') ||
+    normalized.includes('do not honour') ||
+    normalized.includes('card declined') ||
+    normalized.includes('transaction declined') ||
+    normalized.includes('issuer declined') ||
+    normalized.includes('issuer rejected')
+  ) {
+    return 'Your bank declined this payment. Please contact your bank for more information or try another card.';
+  }
+
+  if (
+    normalized.includes('restricted card') ||
+    normalized.includes('card not permitted') ||
+    normalized.includes('transaction not permitted')
+  ) {
+    return 'Your card cannot be used for this transaction. Please contact your bank or try another card.';
+  }
+
+  if (
+    normalized.includes('suspected fraud') ||
+    normalized.includes('fraudulent')
+  ) {
+    return 'Your bank could not approve this transaction for security reasons. Please contact your bank before trying again.';
+  }
+
+  return null;
+}
+
+function isFailedPayment(payment: PaymentData): boolean {
+  const status = payment.status?.toLowerCase().trim();
+  const providerStatus = payment.providerStatus?.toLowerCase().trim();
+
+  return (
+    FAILED_STATUSES.includes(status || '') ||
+    FAILED_STATUSES.includes(providerStatus || '')
+  );
+}
+
+function isSuccessfulPayment(payment: PaymentData): boolean {
+  return (
+    payment.status?.toLowerCase() === 'succeeded' ||
+    payment.status?.toLowerCase() === 'successful'
+  );
+}
+
+function getPaymentStatusLabel(payment: PaymentData): string {
+  if (isFailedPayment(payment)) return 'Payment failed';
+  if (isSuccessfulPayment(payment)) return 'Payment successful';
+
+  const status = payment.status?.toLowerCase();
+
+  if (
+    status === 'processing' ||
+    status === 'pending' ||
+    status === 'initiated'
+  ) {
+    return 'Payment pending';
+  }
+
+  if (getAuthorizationType(payment)) {
+    return 'Action required';
+  }
+
+  return 'Payment processing';
+}
+
+function getPaymentStatusMessage(payment: PaymentData): string {
+  const rawMessage =
+    payment.failureReason ||
+    payment.failure_reason ||
+    payment.message ||
+    '';
+
+  const friendlyError = getCustomerPaymentError(rawMessage);
+
+  if (friendlyError) return friendlyError;
+
+  if (isFailedPayment(payment)) {
+    return 'We could not complete this payment. No subscription has been activated. Please try another payment method or contact support if you need assistance.';
+  }
+
+  if (isSuccessfulPayment(payment)) {
+    return 'Your payment has been confirmed. Your subscription activation is being processed.';
+  }
+
+  if (getAuthorizationType(payment) === 'pin') {
+    return 'Your bank requires your card PIN to continue. Enter the PIN for the card you are using for this payment.';
+  }
+
+  if (getAuthorizationType(payment) === 'otp') {
+    return 'Your bank has requested an additional verification code. Enter the one-time password sent to the phone number registered with your bank card.';
+  }
+
+  return 'Your payment request has been received. We are waiting for confirmation from the payment provider. Your subscription will be activated after payment is verified.';
 }
 
 export default function PricingPage() {
@@ -903,9 +1067,51 @@ export default function PricingPage() {
       const result = (await response.json()) as PaymentResponse;
 
       if (!response.ok || !result.success || !result.payment) {
+        /*
+         * Some payment providers return a payment object even when
+         * a transaction has failed. Preserve that status so the
+         * customer sees the actual payment outcome.
+         */
+        if (result.payment) {
+          setPaymentResult(result.payment);
+          setPaymentMethodUsed(paymentMethod);
+
+          setPaymentMessage(
+            getPaymentStatusMessage(result.payment)
+          );
+
+          setCardForm(initialCardForm);
+          return;
+        }
+
+        const friendlyError = getCustomerPaymentError(result.message);
+
+        if (
+          paymentMethod === 'card' &&
+          friendlyError &&
+          (
+            friendlyError.includes('insufficient funds') ||
+            friendlyError.includes('declined') ||
+            friendlyError.includes('expired') ||
+            friendlyError.includes('cannot be used')
+          )
+        ) {
+          setPaymentResult({
+            status: 'failed',
+            providerStatus: 'failed',
+            message: result.message,
+          });
+
+          setPaymentMethodUsed('card');
+          setPaymentMessage(friendlyError);
+          setCardForm(initialCardForm);
+          return;
+        }
+
         throw new Error(
-          result.message ||
-            'Unable to initialise your payment. Please try again.'
+          friendlyError ||
+            result.message ||
+            'Unable to start your payment. Please check your details and try again.'
         );
       }
 
@@ -915,17 +1121,16 @@ export default function PricingPage() {
       setPaymentMethodUsed(paymentMethod);
 
       setPaymentMessage(
-        result.message ||
-          (paymentMethod === 'bank_transfer'
-            ? 'Your payment request has been created. Follow the transfer instructions below.'
-            : 'Your card payment has been initiated.')
+        getPaymentStatusMessage(payment)
       );
 
       setCardForm(initialCardForm);
 
-      // If Flutterwave requires a PIN or OTP, remain in the modal.
-      const authorizationType = getAuthorizationType(payment);
+      if (isFailedPayment(payment)) {
+        return;
+      }
 
+      const authorizationType = getAuthorizationType(payment);
       const redirectUrl = getRedirectUrl(payment);
 
       if (redirectUrl && !authorizationType) {
@@ -950,7 +1155,7 @@ export default function PricingPage() {
 
     if (!paymentResult?.reference) {
       setAuthorizationError(
-        'The payment reference is missing. Please restart checkout.'
+        'We could not find your payment reference. Please restart checkout.'
       );
       return;
     }
@@ -959,7 +1164,7 @@ export default function PricingPage() {
 
     if (!authorizationType) {
       setAuthorizationError(
-        'No additional card authorization is currently required.'
+        'No additional card verification is currently required.'
       );
       return;
     }
@@ -991,7 +1196,7 @@ export default function PricingPage() {
         };
       } else {
         if (!/^\d{4,8}$/.test(otp)) {
-          throw new Error('Enter a valid OTP (4–8 digits).');
+          throw new Error('Enter a valid verification code.');
         }
 
         authorization = {
@@ -1013,39 +1218,109 @@ export default function PricingPage() {
 
       const result = (await response.json()) as PaymentResponse;
 
-      if (!response.ok || !result.success || !result.payment) {
+      /*
+       * If the authorization endpoint returns a payment object,
+       * always update the screen with its latest status.
+       */
+      if (result.payment) {
+        const updatedPayment = {
+          ...paymentResult,
+          ...result.payment,
+        };
+
+        setPaymentResult(updatedPayment);
+        setPaymentMessage(
+          getPaymentStatusMessage(updatedPayment)
+        );
+
+        setPin('');
+        setOtp('');
+
+        if (isFailedPayment(updatedPayment)) {
+          setAuthorizationError('');
+          return;
+        }
+
+        if (isSuccessfulPayment(updatedPayment)) {
+          setAuthorizationError('');
+          return;
+        }
+
+        const nextAuthorization =
+          getAuthorizationType(updatedPayment);
+
+        const redirectUrl = getRedirectUrl(updatedPayment);
+
+        if (redirectUrl && !nextAuthorization) {
+          window.location.assign(redirectUrl);
+        }
+
+        if (!response.ok || !result.success) {
+          const friendlyError = getCustomerPaymentError(
+            result.message
+          );
+
+          if (friendlyError) {
+            setAuthorizationError(friendlyError);
+          } else if (result.message) {
+            setAuthorizationError(result.message);
+          }
+        }
+
+        return;
+      }
+
+      if (!response.ok || !result.success) {
+        const friendlyError = getCustomerPaymentError(
+          result.message
+        );
+
+        /*
+         * An insufficient-funds or declined-card response is
+         * a payment failure, not an authorization retry prompt.
+         */
+        if (
+          friendlyError &&
+          (
+            friendlyError.includes('insufficient funds') ||
+            friendlyError.includes('declined') ||
+            friendlyError.includes('expired') ||
+            friendlyError.includes('cannot be used') ||
+            friendlyError.includes('security reasons')
+          )
+        ) {
+          setPaymentResult({
+            ...paymentResult,
+            status: 'failed',
+            providerStatus: 'failed',
+            message: result.message,
+          });
+
+          setPaymentMessage(friendlyError);
+          setPin('');
+          setOtp('');
+          return;
+        }
+
         throw new Error(
-          result.message ||
-            'Unable to complete card authorization. Please try again.'
+          friendlyError ||
+            result.message ||
+            'We could not verify your card. Please try again.'
         );
       }
 
-      const updatedPayment = {
-        ...paymentResult,
-        ...result.payment,
-      };
-
-      setPaymentResult(updatedPayment);
       setPaymentMessage(
         result.message ||
-          'Your authorization has been submitted successfully.'
+          'Your verification details have been submitted. We are checking your payment.'
       );
 
       setPin('');
       setOtp('');
-
-      // A redirect may be required after an authorization step.
-      const nextAuthorization = getAuthorizationType(updatedPayment);
-      const redirectUrl = getRedirectUrl(updatedPayment);
-
-      if (redirectUrl && !nextAuthorization) {
-        window.location.assign(redirectUrl);
-      }
     } catch (error) {
       setAuthorizationError(
         error instanceof Error
           ? error.message
-          : 'Unable to complete authorization. Please try again.'
+          : 'We could not verify your card. Please try again.'
       );
     } finally {
       setAuthorizationLoading(false);
@@ -1087,6 +1362,22 @@ export default function PricingPage() {
 
   const paymentStatus = paymentResult?.status?.toLowerCase();
   const providerStatus = paymentResult?.providerStatus?.toLowerCase();
+
+  const paymentFailed = paymentResult
+    ? isFailedPayment(paymentResult)
+    : false;
+
+  const paymentSucceeded = paymentResult
+    ? isSuccessfulPayment(paymentResult)
+    : false;
+
+  const paymentStatusLabel = paymentResult
+    ? getPaymentStatusLabel(paymentResult)
+    : '';
+
+  const customerStatusMessage = paymentResult
+    ? getPaymentStatusMessage(paymentResult)
+    : '';
 
   return (
     <div className="min-h-screen bg-[#f1f1f1] font-sans text-gray-900 antialiased selection:bg-emerald-900/10 selection:text-emerald-900">
@@ -1649,8 +1940,10 @@ export default function PricingPage() {
                 >
                   {paymentResult
                     ? authorizationType
-                      ? 'Card authentication'
-                      : 'Payment instructions'
+                      ? 'Verify your card'
+                      : paymentFailed
+                        ? 'Payment status'
+                        : 'Payment instructions'
                     : 'Complete your details'}
                 </h2>
 
@@ -1676,20 +1969,45 @@ export default function PricingPage() {
             <div className="max-h-[75vh] overflow-y-auto px-6 py-6 sm:px-8">
               {paymentResult ? (
                 <div>
-                  <div className="flex items-start gap-3 border border-emerald-900/15 bg-emerald-900/[0.035] p-4">
-                    <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                  {/* Customer-facing payment status */}
+                  <div
+                    className={`flex items-start gap-3 border p-4 ${
+                      paymentFailed
+                        ? 'border-red-200 bg-red-50'
+                        : paymentSucceeded
+                          ? 'border-emerald-900/15 bg-emerald-900/[0.035]'
+                          : 'border-amber-200 bg-amber-50'
+                    }`}
+                  >
+                    {paymentFailed ? (
+                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+                    ) : paymentSucceeded ? (
+                      <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                    ) : (
+                      <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                    )}
 
                     <div>
-                      <p className="text-sm font-semibold text-gray-900">
-                        {authorizationType
-                          ? 'Additional authentication required'
-                          : paymentStatus === 'succeeded'
-                            ? 'Payment confirmed'
-                            : 'Payment request created'}
+                      <p
+                        className={`text-sm font-semibold ${
+                          paymentFailed
+                            ? 'text-red-900'
+                            : paymentSucceeded
+                              ? 'text-emerald-900'
+                              : 'text-amber-900'
+                        }`}
+                      >
+                        {paymentStatusLabel}
                       </p>
 
-                      <p className="mt-1 text-xs leading-5 text-gray-600">
-                        {paymentMessage}
+                      <p className="mt-1 text-xs leading-5 text-gray-700">
+                        {paymentFailed
+                          ? customerStatusMessage
+                          : paymentSucceeded
+                            ? customerStatusMessage
+                            : authorizationType
+                              ? customerStatusMessage
+                              : paymentMessage || customerStatusMessage}
                       </p>
                     </div>
                   </div>
@@ -1733,251 +2051,315 @@ export default function PricingPage() {
                     </div>
                   )}
 
-                  {paymentMethodUsed === 'card' && authorizationType && (
-                    <div className="mt-6 border border-emerald-900/20 p-5">
-                      <div className="flex items-center gap-3">
-                        <LockKeyhole className="h-5 w-5 text-emerald-900" />
+                  {/* Card PIN / OTP authorization */}
+                  {paymentMethodUsed === 'card' &&
+                    authorizationType &&
+                    !paymentFailed && (
+                      <div className="mt-6 border border-emerald-900/20 p-5">
+                        <div className="flex items-center gap-3">
+                          <LockKeyhole className="h-5 w-5 text-emerald-900" />
 
-                        <div>
-                          <h3 className="text-sm font-semibold text-gray-950">
-                            {authorizationType === 'pin'
-                              ? 'Enter your card PIN'
-                              : 'Verify your card with OTP'}
+                          <div>
+                            <h3 className="text-sm font-semibold text-gray-950">
+                              {authorizationType === 'pin'
+                                ? 'Enter your card PIN'
+                                : 'Enter your bank verification code'}
+                            </h3>
+
+                            <p className="mt-1 text-xs leading-5 text-gray-500">
+                              {authorizationType === 'pin'
+                                ? 'Your bank requires your card PIN to approve this payment. Enter the PIN associated with the card you are using.'
+                                : 'Your bank has sent a one-time password (OTP) to the mobile number registered with your bank card. Enter that code below to approve this payment.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <form
+                          onSubmit={handleAuthorization}
+                          className="mt-5 space-y-4"
+                        >
+                          {authorizationType === 'pin' ? (
+                            <label className="block">
+                              <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                Card PIN
+                              </span>
+
+                              <input
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                maxLength={6}
+                                required
+                                value={pin}
+                                onChange={(event) =>
+                                  setPin(
+                                    event.target.value.replace(/\D/g, '')
+                                  )
+                                }
+                                placeholder="Enter your 4–6 digit card PIN"
+                                className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                              />
+
+                              <span className="mt-2 block text-[10px] leading-5 text-gray-400">
+                                Enter your card PIN, not your Monietar
+                                password or mobile banking app password.
+                              </span>
+                            </label>
+                          ) : (
+                            <label className="block">
+                              <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                One-time password (OTP)
+                              </span>
+
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={8}
+                                required
+                                value={otp}
+                                onChange={(event) =>
+                                  setOtp(
+                                    event.target.value.replace(/\D/g, '')
+                                  )
+                                }
+                                placeholder="Enter the OTP sent by your bank"
+                                className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                              />
+
+                              <span className="mt-2 block text-[10px] leading-5 text-gray-400">
+                                Check SMS messages on the phone number
+                                registered with your bank card. The code
+                                may expire, so use the latest OTP received.
+                              </span>
+                            </label>
+                          )}
+
+                          {authorizationError && (
+                            <div
+                              role="alert"
+                              className="border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
+                            >
+                              {authorizationError}
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={
+                              authorizationLoading ||
+                              (authorizationType === 'pin' &&
+                                !/^\d{4,6}$/.test(pin)) ||
+                              (authorizationType === 'otp' &&
+                                !/^\d{4,8}$/.test(otp))
+                            }
+                            className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {authorizationLoading ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                Verifying your payment...
+                              </>
+                            ) : (
+                              <>
+                                Confirm and continue
+                                <ArrowUpRight className="h-4 w-4" />
+                              </>
+                            )}
+                          </button>
+
+                          <p className="text-[10px] leading-5 text-gray-400">
+                            Your authorization details are encrypted and
+                            submitted securely for payment processing.
+                            Monietar does not save your card PIN or OTP.
+                          </p>
+                        </form>
+                      </div>
+                    )}
+
+                  {/* Failed card payment guidance */}
+                  {paymentMethodUsed === 'card' && paymentFailed && (
+                    <div className="mt-6 border border-red-200 bg-red-50 p-5">
+                      <h3 className="text-sm font-semibold text-red-900">
+                        What can you do next?
+                      </h3>
+
+                      <ul className="mt-3 space-y-2 text-xs leading-5 text-red-800">
+                        <li>
+                          • Check that your card details are correct.
+                        </li>
+                        <li>
+                          • Make sure your account has enough funds.
+                        </li>
+                        <li>
+                          • Contact your bank if your card was declined.
+                        </li>
+                        <li>
+                          • You can restart checkout using another card or
+                          an available payment method.
+                        </li>
+                      </ul>
+
+                      <p className="mt-4 text-[10px] leading-5 text-red-700">
+                        Your subscription has not been activated because this
+                        payment was unsuccessful. If your account was debited,
+                        contact your bank and share the payment reference
+                        above with Monietar support.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Bank transfer instructions */}
+                  {paymentMethodUsed === 'bank_transfer' &&
+                    bankTransfer &&
+                    !paymentFailed && (
+                      <div className="mt-6 border border-emerald-900/20">
+                        <div className="border-b border-emerald-900/15 bg-emerald-900/[0.035] px-4 py-4">
+                          <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
+                            Bank transfer
+                          </p>
+
+                          <h3 className="mt-1 text-base font-semibold text-gray-950">
+                            Transfer to this account
                           </h3>
 
                           <p className="mt-1 text-xs leading-5 text-gray-500">
-                            {authorizationType === 'pin'
-                              ? 'Your bank requires your card PIN to continue this payment.'
-                              : 'Enter the one-time password sent by your bank to authorize this payment.'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <form
-                        onSubmit={handleAuthorization}
-                        className="mt-5 space-y-4"
-                      >
-                        {authorizationType === 'pin' ? (
-                          <label className="block">
-                            <span className="mb-1.5 block text-xs font-medium text-gray-700">
-                              Card PIN
-                            </span>
-
-                            <input
-                              type="password"
-                              inputMode="numeric"
-                              autoComplete="off"
-                              maxLength={6}
-                              required
-                              value={pin}
-                              onChange={(event) =>
-                                setPin(
-                                  event.target.value.replace(/\D/g, '')
-                                )
-                              }
-                              placeholder="Enter card PIN"
-                              className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
-                            />
-                          </label>
-                        ) : (
-                          <label className="block">
-                            <span className="mb-1.5 block text-xs font-medium text-gray-700">
-                              One-time password
-                            </span>
-
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={8}
-                              required
-                              value={otp}
-                              onChange={(event) =>
-                                setOtp(
-                                  event.target.value.replace(/\D/g, '')
-                                )
-                              }
-                              placeholder="Enter OTP"
-                              className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
-                            />
-                          </label>
-                        )}
-
-                        {authorizationError && (
-                          <div
-                            role="alert"
-                            className="border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
-                          >
-                            {authorizationError}
-                          </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={
-                            authorizationLoading ||
-                            (authorizationType === 'pin' &&
-                              !/^\d{4,6}$/.test(pin)) ||
-                            (authorizationType === 'otp' &&
-                              !/^\d{4,8}$/.test(otp))
-                          }
-                          className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {authorizationLoading ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              Verifying...
-                            </>
-                          ) : (
-                            <>
-                              Verify and continue
-                              <ArrowUpRight className="h-4 w-4" />
-                            </>
-                          )}
-                        </button>
-
-                        <p className="text-[10px] leading-5 text-gray-400">
-                          Your authorization details are sent securely for
-                          payment processing. Monietar does not save your
-                          card PIN or OTP.
-                        </p>
-                      </form>
-                    </div>
-                  )}
-
-                  {paymentMethodUsed === 'bank_transfer' && bankTransfer && (
-                    <div className="mt-6 border border-emerald-900/20">
-                      <div className="border-b border-emerald-900/15 bg-emerald-900/[0.035] px-4 py-4">
-                        <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
-                          Bank transfer
-                        </p>
-
-                        <h3 className="mt-1 text-base font-semibold text-gray-950">
-                          Transfer to this account
-                        </h3>
-
-                        <p className="mt-1 text-xs leading-5 text-gray-500">
-                          Use the account details below to complete your
-                          payment.
-                        </p>
-                      </div>
-
-                      <div className="space-y-5 p-4">
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                            Bank name
-                          </p>
-
-                          <p className="mt-1 text-sm font-semibold text-gray-950">
-                            {bankTransfer.account_bank_name}
+                            Use the account details below to complete your
+                            payment.
                           </p>
                         </div>
 
-                        <div className="border-y border-gray-200 py-4">
-                          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                            Account number
-                          </p>
-
-                          <div className="mt-2 flex items-center justify-between gap-3">
-                            <p className="break-all font-mono text-2xl font-bold tracking-[0.06em] text-gray-950">
-                              {bankTransfer.account_number}
-                            </p>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                copyValue(
-                                  bankTransfer.account_number!,
-                                  'Account number'
-                                )
-                              }
-                              className="flex shrink-0 items-center gap-2 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
-                            >
-                              <Copy className="h-4 w-4" />
-                              {copiedField === 'Account number'
-                                ? 'Copied'
-                                : 'Copy'}
-                            </button>
-                          </div>
-                        </div>
-
-                        {bankTransfer.account_name && (
+                        <div className="space-y-5 p-4">
                           <div>
                             <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                              Account name
+                              Bank name
                             </p>
 
                             <p className="mt-1 text-sm font-semibold text-gray-950">
-                              {bankTransfer.account_name}
+                              {bankTransfer.account_bank_name}
                             </p>
                           </div>
-                        )}
 
-                        {bankTransfer.customer_reference && (
-                          <div>
+                          <div className="border-y border-gray-200 py-4">
                             <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                              Customer reference
+                              Account number
                             </p>
 
-                            <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
-                              {bankTransfer.customer_reference}
-                            </p>
+                            <div className="mt-2 flex items-center justify-between gap-3">
+                              <p className="break-all font-mono text-2xl font-bold tracking-[0.06em] text-gray-950">
+                                {bankTransfer.account_number}
+                              </p>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyValue(
+                                    bankTransfer.account_number!,
+                                    'Account number'
+                                  )
+                                }
+                                className="flex shrink-0 items-center gap-2 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+                              >
+                                <Copy className="h-4 w-4" />
+                                {copiedField === 'Account number'
+                                  ? 'Copied'
+                                  : 'Copy'}
+                              </button>
+                            </div>
                           </div>
-                        )}
 
-                        {bankTransfer.reference && (
-                          <div>
-                            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                              Transfer reference
-                            </p>
+                          {bankTransfer.account_name && (
+                            <div>
+                              <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                Account name
+                              </p>
 
-                            <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
-                              {bankTransfer.reference}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                              <p className="mt-1 text-sm font-semibold text-gray-950">
+                                {bankTransfer.account_name}
+                              </p>
+                            </div>
+                          )}
 
-                  {paymentMethodUsed === 'bank_transfer' && !bankTransfer && (
-                    <div className="mt-6 border border-amber-200 bg-amber-50 p-4">
-                      <p className="text-xs font-semibold text-amber-900">
-                        Bank account details were not returned
-                      </p>
+                          {bankTransfer.customer_reference && (
+                            <div>
+                              <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                Customer reference
+                              </p>
 
-                      <p className="mt-2 text-xs leading-5 text-amber-800">
-                        Flutterwave has returned a payment response, but the
-                        account number and bank name are missing. Do not make
-                        a transfer until the actual account details are
-                        available. Keep your payment reference for support.
-                      </p>
-                    </div>
-                  )}
+                              <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                                {bankTransfer.customer_reference}
+                              </p>
+                            </div>
+                          )}
 
-                  {paymentMethodUsed === 'card' && !authorizationType && (
-                    <div className="mt-6 border border-gray-200 bg-gray-50 p-4">
-                      <div className="flex items-start gap-3">
-                        <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                          {bankTransfer.reference && (
+                            <div>
+                              <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                Transfer reference
+                              </p>
 
-                        <div>
-                          <p className="text-xs font-semibold text-gray-900">
-                            {paymentStatus === 'succeeded'
-                              ? 'Payment verified'
-                              : 'Card payment submitted'}
-                          </p>
-
-                          <p className="mt-2 text-xs leading-5 text-gray-600">
-                            {paymentStatus === 'succeeded'
-                              ? 'Your payment has been verified. Your subscription fulfilment is being handled.'
-                              : 'Your card payment request has been submitted. Your subscription will only be activated after payment verification.'}
-                          </p>
+                              <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                                {bankTransfer.reference}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {paymentInstruction && (
+                  {paymentMethodUsed === 'bank_transfer' &&
+                    !bankTransfer &&
+                    !paymentFailed &&
+                    !paymentSucceeded && (
+                      <div className="mt-6 border border-amber-200 bg-amber-50 p-4">
+                        <p className="text-xs font-semibold text-amber-900">
+                          Bank account details are not available yet
+                        </p>
+
+                        <p className="mt-2 text-xs leading-5 text-amber-800">
+                          We have received your payment request, but the
+                          account number and bank name were not returned.
+                          Do not make a transfer until the actual account
+                          details are available. Keep your payment reference
+                          for support.
+                        </p>
+                      </div>
+                    )}
+
+                  {/* Card status when no additional authorization is required */}
+                  {paymentMethodUsed === 'card' &&
+                    !authorizationType &&
+                    !paymentFailed && (
+                      <div
+                        className={`mt-6 border p-4 ${
+                          paymentSucceeded
+                            ? 'border-emerald-900/15 bg-emerald-900/[0.035]'
+                            : 'border-gray-200 bg-gray-50'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          {paymentSucceeded ? (
+                            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                          ) : (
+                            <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                          )}
+
+                          <div>
+                            <p className="text-xs font-semibold text-gray-900">
+                              {paymentSucceeded
+                                ? 'Payment verified'
+                                : 'Awaiting payment confirmation'}
+                            </p>
+
+                            <p className="mt-2 text-xs leading-5 text-gray-600">
+                              {customerStatusMessage}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                  {paymentInstruction && !paymentFailed && (
                     <div className="mt-5 border border-gray-200 bg-gray-50 p-4">
                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500">
                         {paymentMethodUsed === 'card'
@@ -1993,16 +2375,16 @@ export default function PricingPage() {
 
                   {paymentMethodUsed === 'card' && (
                     <div className="mt-4 text-[10px] leading-5 text-gray-400">
-                      Application status: {paymentStatus || 'pending'}
-                      {providerStatus && (
-                        <> · Flutterwave status: {providerStatus}</>
-                      )}
+                      Payment status: {paymentStatusLabel}
                     </div>
                   )}
 
                   <p className="mt-6 text-xs leading-6 text-gray-500">
-                    Your subscription is not active yet unless payment
-                    verification and fulfilment have completed successfully.
+                    {paymentSucceeded
+                      ? 'Your payment has been verified. Subscription activation will be completed after fulfilment.'
+                      : paymentFailed
+                        ? 'This payment was unsuccessful. Your subscription has not been activated.'
+                        : 'Your subscription is not active until your payment has been verified and fulfilment has completed successfully.'}
                   </p>
 
                   {paymentExpiry && (
@@ -2511,14 +2893,14 @@ export default function PricingPage() {
                 </div>
               )}
 
-              {paymentResult && !authorizationType && (
+              {paymentResult && (
                 <button
                   type="button"
                   onClick={closeCheckout}
                   disabled={authorizationLoading}
                   className="mt-6 w-full border border-gray-300 px-5 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-gray-700 transition hover:border-gray-500 hover:text-gray-950 disabled:opacity-50"
                 >
-                  Close
+                  {paymentFailed ? 'Close' : 'Close'}
                 </button>
               )}
             </div>
