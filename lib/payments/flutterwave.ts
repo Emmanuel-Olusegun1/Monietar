@@ -8,6 +8,34 @@ const TOKEN_URL =
 const SANDBOX_BASE_URL =
   'https://developersandbox-api.flutterwave.com';
 
+export type FlutterwaveErrorDetails = {
+  httpStatus: number;
+  message: string;
+  code?: string;
+  processorResponse?: string;
+  providerStatus?: string;
+  validationErrors?: unknown[];
+  responseData: Record<string, unknown>;
+};
+
+export class FlutterwaveApiError extends Error {
+  readonly details: FlutterwaveErrorDetails;
+
+  constructor(details: FlutterwaveErrorDetails) {
+    super(details.message);
+    this.name = 'FlutterwaveApiError';
+    this.details = details;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
 function getBaseUrl(): string {
   return (
     process.env.FLW_BASE_URL?.replace(/\/$/, '') ||
@@ -28,8 +56,153 @@ function getCredentials() {
   return { clientId, clientSecret };
 }
 
+function firstString(
+  source: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  for (const key of keys) {
+    const value = source[key];
+
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return undefined;
+}
+
+function getProviderMessage(
+  result: Record<string, unknown>,
+  rawBody: string
+): string {
+  const data = isRecord(result.data) ? result.data : {};
+  const error = isRecord(result.error) ? result.error : {};
+
+  const candidates = [
+    firstString(result, [
+      'processor_response',
+      'processorResponse',
+      'provider_message',
+      'providerMessage',
+      'decline_reason',
+      'declineReason',
+      'failure_reason',
+      'failureReason',
+      'message',
+      'error_description',
+    ]),
+    firstString(data, [
+      'processor_response',
+      'processorResponse',
+      'provider_message',
+      'providerMessage',
+      'decline_reason',
+      'declineReason',
+      'failure_reason',
+      'failureReason',
+      'message',
+    ]),
+    firstString(error, ['message', 'description', 'detail']),
+    typeof result.error === 'string' ? result.error : undefined,
+  ];
+
+  const message = candidates.find(Boolean);
+
+  if (message) return message;
+
+  if (Array.isArray(result.validation_errors)) {
+    const messages = result.validation_errors
+      .map((item) => {
+        if (typeof item === 'string') return item;
+
+        if (isRecord(item)) {
+          const field = firstString(item, ['field', 'name']);
+          const description = firstString(item, [
+            'message',
+            'error',
+            'detail',
+          ]);
+
+          return [field, description].filter(Boolean).join(': ');
+        }
+
+        return undefined;
+      })
+      .filter(Boolean);
+
+    if (messages.length) return messages.join('; ');
+  }
+
+  return rawBody.slice(0, 500) || 'Unknown Flutterwave API error';
+}
+
+function getSafeErrorDetails(
+  result: Record<string, unknown>,
+  httpStatus: number,
+  rawBody: string
+): FlutterwaveErrorDetails {
+  const data = isRecord(result.data) ? result.data : {};
+  const error = isRecord(result.error) ? result.error : {};
+
+  const responseData: Record<string, unknown> = {};
+
+  // Preserve diagnostic fields only. Do not return or persist arbitrary
+  // provider response objects that could contain sensitive information.
+  const safeKeys = [
+    'status',
+    'code',
+    'message',
+    'processor_response',
+    'processorResponse',
+    'provider_message',
+    'providerMessage',
+    'decline_reason',
+    'declineReason',
+    'failure_reason',
+    'failureReason',
+    'next_action',
+    'redirect_url',
+  ];
+
+  for (const key of safeKeys) {
+    if (result[key] !== undefined) {
+      responseData[key] = result[key];
+    }
+
+    if (data[key] !== undefined) {
+      responseData[key] = data[key];
+    }
+
+    if (error[key] !== undefined) {
+      responseData[`error_${key}`] = error[key];
+    }
+  }
+
+  if (Array.isArray(result.validation_errors)) {
+    responseData.validation_errors = result.validation_errors;
+  }
+
+  return {
+    httpStatus,
+    message: getProviderMessage(result, rawBody),
+    code:
+      firstString(result, ['code', 'error_code']) ||
+      firstString(data, ['code', 'error_code']) ||
+      firstString(error, ['code', 'error_code']),
+    processorResponse:
+      firstString(result, ['processor_response', 'processorResponse']) ||
+      firstString(data, ['processor_response', 'processorResponse']),
+    providerStatus:
+      firstString(data, ['status']) ||
+      firstString(result, ['status']),
+    validationErrors: Array.isArray(result.validation_errors)
+      ? result.validation_errors
+      : undefined,
+    responseData,
+  };
+}
+
 export async function getFlutterwaveAccessToken(): Promise<string> {
-  // Reuse the cached token while it is still valid.
   if (cachedToken && Date.now() < tokenExpiresAt) {
     return cachedToken;
   }
@@ -52,38 +225,39 @@ export async function getFlutterwaveAccessToken(): Promise<string> {
 
   const rawBody = await response.text();
 
-  let result: any;
+  let result: unknown;
 
   try {
     result = rawBody ? JSON.parse(rawBody) : {};
   } catch {
-    result = { raw: rawBody };
+    result = {};
   }
 
   if (!response.ok) {
-    console.error('FLUTTERWAVE TOKEN ERROR:', {
-      status: response.status,
-      statusText: response.statusText,
-      responseBody: result,
+    const parsed = isRecord(result) ? result : {};
+
+    console.error('Flutterwave token request failed:', {
+      httpStatus: response.status,
+      message: getProviderMessage(parsed, rawBody),
     });
 
     throw new Error(
       `Flutterwave authentication failed (${response.status}): ${
-        result?.error_description ||
-        result?.message ||
-        result?.error ||
-        rawBody ||
-        response.statusText
+        getProviderMessage(parsed, rawBody)
       }`
     );
   }
 
-  const accessToken: unknown = result?.access_token;
-  const expiresIn = Number(result?.expires_in || 3600);
+  if (!isRecord(result)) {
+    throw new Error('Flutterwave returned an invalid token response.');
+  }
+
+  const accessToken = result.access_token;
+  const expiresIn = Number(result.expires_in || 3600);
 
   if (
     typeof accessToken !== 'string' ||
-    accessToken.trim().length === 0
+    !accessToken.trim()
   ) {
     throw new Error(
       'Flutterwave authentication succeeded but no valid access token was returned.'
@@ -91,47 +265,13 @@ export async function getFlutterwaveAccessToken(): Promise<string> {
   }
 
   cachedToken = accessToken;
-
-  // Refresh 60 seconds before the token expires.
   tokenExpiresAt =
     Date.now() + Math.max(expiresIn - 60, 60) * 1000;
 
-  // Return the validated local string, not the nullable cache.
   return accessToken;
 }
 
-function getErrorMessage(result: any, rawBody: string): string {
-  if (typeof result?.error === 'string') {
-    return result.error;
-  }
-
-  if (result?.error?.message) {
-    return result.error.message;
-  }
-
-  if (result?.message) {
-    return result.message;
-  }
-
-  if (Array.isArray(result?.validation_errors)) {
-    return result.validation_errors
-      .map((item: any) => {
-        if (typeof item === 'string') return item;
-
-        return [
-          item?.field,
-          item?.message || item?.error,
-        ]
-          .filter(Boolean)
-          .join(': ');
-      })
-      .join('; ');
-  }
-
-  return rawBody || 'Unknown Flutterwave API error';
-}
-
-export async function flutterwaveRequest<T = any>(
+export async function flutterwaveRequest<T = unknown>(
   endpoint: string,
   options: RequestInit = {},
   idempotencyKey?: string
@@ -162,34 +302,32 @@ export async function flutterwaveRequest<T = any>(
 
   const rawBody = await response.text();
 
-  let result: any;
+  let result: unknown;
 
   try {
     result = rawBody ? JSON.parse(rawBody) : {};
   } catch {
-    result = { raw: rawBody };
+    result = { message: rawBody.slice(0, 500) };
   }
 
-  /*
-   * FLUTTERWAVE DIAGNOSTICS
-   *
-   * Logs the endpoint, HTTP status and response body.
-   * Never logs access tokens or secrets.
-   */
+  const parsed = isRecord(result) ? result : {};
+
   if (!response.ok) {
-    console.error('FLUTTERWAVE API DEBUG:', {
+    const details = getSafeErrorDetails(
+      parsed,
+      response.status,
+      rawBody
+    );
+
+    console.error('Flutterwave API request failed:', {
       endpoint,
-      url,
-      status: response.status,
-      statusText: response.statusText,
-      responseBody: result,
+      httpStatus: response.status,
+      providerMessage: details.message,
+      providerCode: details.code,
+      processorResponse: details.processorResponse,
     });
 
-    const message = getErrorMessage(result, rawBody);
-
-    throw new Error(
-      `Flutterwave API (${response.status}): ${message}`
-    );
+    throw new FlutterwaveApiError(details);
   }
 
   return result as T;

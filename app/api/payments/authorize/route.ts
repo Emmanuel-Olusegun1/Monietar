@@ -4,7 +4,10 @@ import { randomUUID } from 'crypto';
 
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { flutterwaveRequest } from '@/lib/payments/flutterwave';
+import {
+  flutterwaveRequest,
+  FlutterwaveApiError,
+} from '@/lib/payments/flutterwave';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,6 +36,13 @@ type FlutterwaveChargeResponse = {
     status?: string;
     next_action?: Record<string, unknown> | null;
     redirect_url?: unknown;
+    processor_response?: string;
+    processorResponse?: string;
+    decline_reason?: string;
+    declineReason?: string;
+    failure_reason?: string;
+    failureReason?: string;
+    code?: string;
     [key: string]: unknown;
   };
 };
@@ -43,6 +53,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     value !== null &&
     !Array.isArray(value)
   );
+}
+
+function firstString(
+  source: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  for (const key of keys) {
+    const value = source[key];
+
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return undefined;
 }
 
 function validateAuthorization(
@@ -118,6 +143,107 @@ function getRedirectUrl(
     : null;
 }
 
+function getChargeDiagnostics(
+  response: FlutterwaveChargeResponse
+) {
+  const charge = isRecord(response.data) ? response.data : {};
+
+  const processorResponse = firstString(charge, [
+    'processor_response',
+    'processorResponse',
+  ]);
+
+  const failureReason = firstString(charge, [
+    'decline_reason',
+    'declineReason',
+    'failure_reason',
+    'failureReason',
+  ]);
+
+  const code = firstString(charge, [
+    'code',
+    'error_code',
+  ]);
+
+  return {
+    processorResponse: processorResponse ?? null,
+    failureReason: failureReason ?? null,
+    code: code ?? null,
+    providerMessage:
+      firstString(charge, ['message']) ||
+      response.message ||
+      null,
+  };
+}
+
+function getSafeProviderError(error: unknown) {
+  if (error instanceof FlutterwaveApiError) {
+    return {
+      message: error.details.message,
+      httpStatus: error.details.httpStatus,
+      code: error.details.code ?? null,
+      processorResponse:
+        error.details.processorResponse ?? null,
+      providerStatus:
+        error.details.providerStatus ?? null,
+      validationErrors:
+        error.details.validationErrors ?? null,
+      responseData: error.details.responseData,
+    };
+  }
+
+  return {
+    message:
+      error instanceof Error
+        ? error.message
+        : 'Unknown Flutterwave authorization error.',
+    httpStatus: null,
+    code: null,
+    processorResponse: null,
+    providerStatus: null,
+    validationErrors: null,
+    responseData: {},
+  };
+}
+
+async function saveAuthorizationDiagnostics(
+  paymentOrder: {
+    id: string;
+    user_id: string;
+    provider_response: unknown;
+  },
+  diagnostics: Record<string, unknown>,
+  authorizationType: 'pin' | 'otp'
+) {
+  const previousProviderResponse = isRecord(
+    paymentOrder.provider_response
+  )
+    ? paymentOrder.provider_response
+    : {};
+
+  const updatedProviderResponse = {
+    ...previousProviderResponse,
+    latest_authorization_response: diagnostics,
+    last_authorization_type: authorizationType,
+    last_authorization_at: new Date().toISOString(),
+  };
+
+  const { error } = await supabaseAdmin
+    .from('payment_orders')
+    .update({
+      provider_response: updatedProviderResponse,
+    })
+    .eq('id', paymentOrder.id)
+    .eq('user_id', paymentOrder.user_id)
+    .eq('status', 'pending');
+
+  if (error) {
+    console.error('Failed to save authorization diagnostics:', {
+      message: error.message,
+    });
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     // 1. Authenticate the current user.
@@ -191,7 +317,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 3. Retrieve the payment order and verify ownership.
-    // Use a literal select string so Supabase can infer the row type.
     const { data: paymentOrder, error: orderError } =
       await supabaseAdmin
         .from('payment_orders')
@@ -256,12 +381,15 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           message: 'This payment session has expired. Please start a new payment.',
+          failureReason: 'Payment session expired.',
         },
         { status: 410 }
       );
     }
 
-    const currentStatus = String(paymentOrder.status || '').toLowerCase();
+    const currentStatus = String(
+      paymentOrder.status || ''
+    ).toLowerCase();
 
     if (currentStatus !== 'pending') {
       return NextResponse.json(
@@ -277,22 +405,73 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 5. Submit authorization to Flutterwave.
-    // Never log or persist the submitted PIN or OTP.
-    const flutterwaveResponse =
-      await flutterwaveRequest<FlutterwaveChargeResponse>(
-        `/charges/${encodeURIComponent(paymentOrder.provider_charge_id)}`,
-        {
-          method: 'PUT',
-          headers: {
-            'X-Trace-Id': randomUUID(),
+    // 5. Submit the authorization to Flutterwave.
+    // The provider/card issuer validates the PIN or OTP.
+    // Never log or persist the submitted authorization payload.
+    let flutterwaveResponse: FlutterwaveChargeResponse;
+
+    try {
+      flutterwaveResponse =
+        await flutterwaveRequest<FlutterwaveChargeResponse>(
+          `/charges/${encodeURIComponent(
+            paymentOrder.provider_charge_id
+          )}`,
+          {
+            method: 'PUT',
+            headers: {
+              'X-Trace-Id': randomUUID(),
+            },
+            body: JSON.stringify({
+              authorization,
+            }),
           },
-          body: JSON.stringify({
-            authorization,
-          }),
+          `${reference}-authorization-${randomUUID()}`
+        );
+    } catch (providerError) {
+      const providerDetails = getSafeProviderError(providerError);
+
+      const failureMessage =
+        providerDetails.message ||
+        'Flutterwave could not authorize this payment.';
+
+      await saveAuthorizationDiagnostics(
+        paymentOrder,
+        {
+          http_status: providerDetails.httpStatus,
+          message: failureMessage,
+          code: providerDetails.code,
+          processor_response: providerDetails.processorResponse,
+          provider_status: providerDetails.providerStatus,
+          validation_errors: providerDetails.validationErrors,
+          response_data: providerDetails.responseData,
+          authorization_type: authorization.type,
+          recorded_at: new Date().toISOString(),
         },
-        `${reference}-authorization-${randomUUID()}`
+        authorization.type
       );
+
+      // Do not mark the order failed here. A rejected PIN/OTP attempt
+      // does not necessarily mean the underlying charge is terminal.
+      return NextResponse.json({
+        success: false,
+        message: failureMessage,
+        failureReason: failureMessage,
+        code: providerDetails.code,
+        processorResponse: providerDetails.processorResponse,
+        providerStatus: providerDetails.providerStatus,
+        providerHttpStatus: providerDetails.httpStatus,
+        validationErrors: providerDetails.validationErrors,
+        payment: {
+          reference: paymentOrder.reference,
+          status: 'pending',
+          providerStatus:
+            providerDetails.providerStatus || 'authorization_failed',
+          failureReason: failureMessage,
+          processorResponse: providerDetails.processorResponse,
+          code: providerDetails.code,
+        },
+      });
+    }
 
     const charge = flutterwaveResponse?.data;
 
@@ -312,97 +491,96 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 6. Store only useful response fields.
-    // Do not replace the original initialization response.
-    const previousProviderResponse = isRecord(
-      paymentOrder.provider_response
-    )
-      ? paymentOrder.provider_response
-      : {};
+    // 6. Extract useful provider diagnostics.
+    const diagnostics = getChargeDiagnostics(flutterwaveResponse);
 
-    const updatedProviderResponse = {
-      ...previousProviderResponse,
-      latest_authorization_response: {
-        status: charge.status ?? null,
-        next_action: charge.next_action ?? null,
-        redirect_url: charge.redirect_url ?? null,
-        message: flutterwaveResponse.message ?? null,
-      },
-      last_authorization_type: authorization.type,
-      last_authorization_at: new Date().toISOString(),
+    const nextAction = charge.next_action ?? null;
+    const redirectUrl = getRedirectUrl(charge);
+
+    const providerStatus = String(
+      charge.status || flutterwaveResponse.status || 'pending'
+    ).toLowerCase();
+
+    const providerFailed = [
+      'failed',
+      'declined',
+      'cancelled',
+      'canceled',
+      'rejected',
+      'error',
+    ].includes(providerStatus);
+
+    const providerMessage =
+      diagnostics.failureReason ||
+      diagnostics.processorResponse ||
+      diagnostics.providerMessage ||
+      (providerFailed
+        ? 'The card issuer declined this payment.'
+        : 'Payment authorization submitted.');
+
+    const safeDiagnostics = {
+      status: charge.status ?? null,
+      next_action: nextAction,
+      redirect_url: redirectUrl,
+      message: diagnostics.providerMessage,
+      processor_response: diagnostics.processorResponse,
+      failure_reason: diagnostics.failureReason,
+      code: diagnostics.code,
     };
 
-    // Only update while the order is still pending.
-    // This prevents a concurrent webhook from having its verified
-    // payment response overwritten by this authorization request.
-    const { data: updatedOrder, error: updateError } =
+    await saveAuthorizationDiagnostics(
+      paymentOrder,
+      safeDiagnostics,
+      authorization.type
+    );
+
+    // 7. Re-read the order status.
+    // Only the webhook/verified fulfilment process can complete payment.
+    const { data: latestOrder, error: latestOrderError } =
       await supabaseAdmin
         .from('payment_orders')
-        .update({
-          provider_response: updatedProviderResponse,
-        })
+        .select('status')
         .eq('id', paymentOrder.id)
         .eq('user_id', user.id)
-        .eq('status', 'pending')
-        .select('status')
         .maybeSingle();
 
-    if (updateError) {
-      console.error('Failed to save authorization response:', {
+    if (latestOrderError) {
+      console.error('Unable to retrieve latest payment status:', {
         reference,
-        message: updateError.message,
+        message: latestOrderError.message,
       });
 
       return NextResponse.json(
         {
           success: false,
           message:
-            'Authorization was submitted, but we could not save its latest status. Please check your payment status before trying again.',
+            'Authorization was submitted, but we could not retrieve the latest payment status. Please check your payment status.',
+          failureReason: providerFailed ? providerMessage : null,
         },
         { status: 500 }
       );
     }
 
-    // If no row was updated, the webhook or another request may
-    // have changed the order while Flutterwave was processing.
-    let finalStatus = updatedOrder?.status;
-
-    if (!finalStatus) {
-      const { data: latestOrder, error: latestOrderError } =
-        await supabaseAdmin
-          .from('payment_orders')
-          .select('status')
-          .eq('id', paymentOrder.id)
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-      if (latestOrderError) throw latestOrderError;
-
-      finalStatus = latestOrder?.status;
-    }
-
-    if (!finalStatus) {
-      throw new Error('Unable to retrieve the latest payment status.');
-    }
-
-    // 7. Return the charge state to the checkout page.
-    const nextAction = charge.next_action ?? null;
-    const redirectUrl = getRedirectUrl(charge);
+    const finalStatus = String(
+      latestOrder?.status || paymentOrder.status
+    ).toLowerCase();
 
     return NextResponse.json({
-      success: true,
-      message:
-        flutterwaveResponse.message ||
-        'Payment authorization submitted successfully.',
+      success: !providerFailed,
+      message: providerMessage,
+      failureReason: providerFailed
+        ? providerMessage
+        : diagnostics.failureReason,
+      processorResponse: diagnostics.processorResponse,
+      code: diagnostics.code,
       payment: {
         id: charge.id || paymentOrder.provider_charge_id,
         reference: charge.reference || paymentOrder.reference,
 
-        // Database status is authoritative.
-        // Only the webhook can verify and record payment completion.
+        // Database status remains authoritative.
         status: finalStatus,
 
-        // Flutterwave's charge status is exposed separately.
+        // Flutterwave status is reported separately.
         providerStatus: charge.status || 'pending',
 
         nextAction,
@@ -410,10 +588,14 @@ export async function POST(request: NextRequest) {
         redirectUrl,
         redirect_url: redirectUrl,
         providerChargeId: paymentOrder.provider_charge_id,
+
+        processorResponse: diagnostics.processorResponse,
+        failureReason: diagnostics.failureReason,
+        code: diagnostics.code,
       },
     });
   } catch (error) {
-    // Do not log request bodies, PINs, OTPs, or authorization payloads.
+    // Never log request bodies, PINs, OTPs, or authorization payloads.
     console.error('Payment authorization error:', {
       message:
         error instanceof Error

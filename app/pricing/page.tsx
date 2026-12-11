@@ -119,6 +119,12 @@ type PaymentData = {
   message?: string;
   failureReason?: string;
   failure_reason?: string;
+  processorResponse?: string;
+  processor_response?: string;
+  providerStatusCode?: string;
+  providerHttpStatus?: number | null;
+  provider_status?: string;
+  validationErrors?: unknown;
   code?: string;
 };
 
@@ -127,6 +133,14 @@ type PaymentResponse = {
   message?: string;
   nextStep?: string;
   payment?: PaymentData;
+  failureReason?: string;
+  failure_reason?: string;
+  processorResponse?: string;
+  processor_response?: string;
+  providerStatus?: string;
+  providerHttpStatus?: number | null;
+  validationErrors?: unknown;
+  code?: string;
 };
 
 const plans: Record<PlanKey, Plan> = {
@@ -729,14 +743,95 @@ function getCustomerPaymentError(
   return null;
 }
 
+/**
+ * Extracts the most useful diagnostic message returned by
+ * Flutterwave or the payment processor.
+ */
+function getExactPaymentFailureReason(
+  payment?: PaymentData | null,
+  response?: PaymentResponse | null
+): string | null {
+  const candidates = [
+    payment?.processorResponse,
+    payment?.processor_response,
+    payment?.failureReason,
+    payment?.failure_reason,
+    response?.processorResponse,
+    response?.processor_response,
+    response?.failureReason,
+    response?.failure_reason,
+    payment?.message,
+    response?.message,
+  ];
+
+  for (const candidate of candidates) {
+    if (
+      typeof candidate === 'string' &&
+      candidate.trim() &&
+      candidate.trim().toLowerCase() !== 'success'
+    ) {
+      return candidate.trim();
+    }
+  }
+
+  return null;
+}
+
+function getAuthorizationFailureMessage(
+  payment?: PaymentData | null,
+  response?: PaymentResponse | null,
+  authorizationType?: AuthorizationType
+): string {
+  const exactReason = getExactPaymentFailureReason(
+    payment,
+    response
+  );
+
+  if (!exactReason) {
+    return authorizationType === 'pin'
+      ? 'Your bank could not verify the card PIN. Check the PIN and try again. If the problem continues, contact your bank.'
+      : 'Your bank could not verify the OTP. Check that you entered the latest code and try again.';
+  }
+
+  const friendlyMessage = getCustomerPaymentError(exactReason);
+
+  if (friendlyMessage) {
+    return `${friendlyMessage} Payment provider response: ${exactReason}`;
+  }
+
+  return `Payment verification was unsuccessful. Payment provider response: ${exactReason}`;
+}
+
+function getCheckoutFailureMessage(
+  response: PaymentResponse
+): string {
+  const exactReason = getExactPaymentFailureReason(
+    response.payment,
+    response
+  );
+
+  if (!exactReason) {
+    return 'We could not start your payment. Please check your details and try again.';
+  }
+
+  const friendlyMessage = getCustomerPaymentError(exactReason);
+
+  return friendlyMessage
+    ? `${friendlyMessage} Payment provider response: ${exactReason}`
+    : `Payment could not be started. Payment provider response: ${exactReason}`;
+}
+
+/**
+ * Only the payment status maintained by Monietar determines
+ * whether the payment has reached a terminal failure.
+ *
+ * A failed provider authorization attempt does not automatically
+ * mean the entire payment has failed.
+ */
 function isFailedPayment(payment: PaymentData): boolean {
   const status = payment.status?.toLowerCase().trim();
-  const providerStatus = payment.providerStatus?.toLowerCase().trim();
 
-  return (
-    FAILED_STATUSES.includes(status || '') ||
-    FAILED_STATUSES.includes(providerStatus || '')
-  );
+  return FAILED_STATUSES.includes(status || '');
 }
 
 function isSuccessfulPayment(payment: PaymentData): boolean {
@@ -768,18 +863,16 @@ function getPaymentStatusLabel(payment: PaymentData): string {
 }
 
 function getPaymentStatusMessage(payment: PaymentData): string {
-  const rawMessage =
-    payment.failureReason ||
-    payment.failure_reason ||
-    payment.message ||
-    '';
+  const rawMessage = getExactPaymentFailureReason(payment);
 
   const friendlyError = getCustomerPaymentError(rawMessage);
 
-  if (friendlyError) return friendlyError;
-
   if (isFailedPayment(payment)) {
-    return 'We could not complete this payment. No subscription has been activated. Please try another payment method or contact support if you need assistance.';
+    return friendlyError
+      ? `${friendlyError}${rawMessage ? ` Provider response: ${rawMessage}` : ''}`
+      : rawMessage
+        ? `Payment unsuccessful. Provider response: ${rawMessage}`
+        : 'We could not complete this payment. No subscription has been activated. Please try another payment method or contact support.';
   }
 
   if (isSuccessfulPayment(payment)) {
@@ -792,6 +885,14 @@ function getPaymentStatusMessage(payment: PaymentData): string {
 
   if (getAuthorizationType(payment) === 'otp') {
     return 'Your bank has requested an additional verification code. Enter the one-time password sent to the phone number registered with your bank card.';
+  }
+
+  if (rawMessage && friendlyError) {
+    return `${friendlyError} Provider response: ${rawMessage}`;
+  }
+
+  if (rawMessage) {
+    return `Payment provider response: ${rawMessage}`;
   }
 
   return 'Your payment request has been received. We are waiting for confirmation from the payment provider. Your subscription will be activated after payment is verified.';
@@ -1098,21 +1199,25 @@ export default function PricingPage() {
         ) {
           setPaymentResult({
             status: 'failed',
-            providerStatus: 'failed',
+            providerStatus: result.providerStatus || 'failed',
             message: result.message,
+            failureReason:
+              result.failureReason || result.failure_reason,
+            processorResponse:
+              result.processorResponse || result.processor_response,
+            code: result.code,
+            providerHttpStatus: result.providerHttpStatus,
           });
 
           setPaymentMethodUsed('card');
-          setPaymentMessage(friendlyError);
+          setPaymentMessage(
+            getCheckoutFailureMessage(result)
+          );
           setCardForm(initialCardForm);
           return;
         }
 
-        throw new Error(
-          friendlyError ||
-            result.message ||
-            'Unable to start your payment. Please check your details and try again.'
-        );
+        throw new Error(getCheckoutFailureMessage(result));
       }
 
       const payment = result.payment;
@@ -1160,9 +1265,10 @@ export default function PricingPage() {
       return;
     }
 
-    const authorizationType = getAuthorizationType(paymentResult);
+    const currentAuthorizationType =
+      getAuthorizationType(paymentResult);
 
-    if (!authorizationType) {
+    if (!currentAuthorizationType) {
       setAuthorizationError(
         'No additional card verification is currently required.'
       );
@@ -1183,7 +1289,7 @@ export default function PricingPage() {
             otp: { code: string };
           };
 
-      if (authorizationType === 'pin') {
+      if (currentAuthorizationType === 'pin') {
         if (!/^\d{4,6}$/.test(pin)) {
           throw new Error('Enter a valid card PIN.');
         }
@@ -1219,23 +1325,29 @@ export default function PricingPage() {
       const result = (await response.json()) as PaymentResponse;
 
       /*
-       * If the authorization endpoint returns a payment object,
-       * always update the screen with its latest status.
+       * Clear authorization inputs after every submission.
+       * The customer must re-enter the PIN/OTP if another attempt
+       * is required. Never retain these values after submission.
        */
+      setPin('');
+      setOtp('');
+
       if (result.payment) {
-        const updatedPayment = {
+        const updatedPayment: PaymentData = {
           ...paymentResult,
           ...result.payment,
         };
 
         setPaymentResult(updatedPayment);
+
         setPaymentMessage(
           getPaymentStatusMessage(updatedPayment)
         );
 
-        setPin('');
-        setOtp('');
-
+        /*
+         * A verified terminal payment failure is different from
+         * a rejected authorization attempt.
+         */
         if (isFailedPayment(updatedPayment)) {
           setAuthorizationError('');
           return;
@@ -1253,60 +1365,44 @@ export default function PricingPage() {
 
         if (redirectUrl && !nextAuthorization) {
           window.location.assign(redirectUrl);
-        }
-
-        if (!response.ok || !result.success) {
-          const friendlyError = getCustomerPaymentError(
-            result.message
-          );
-
-          if (friendlyError) {
-            setAuthorizationError(friendlyError);
-          } else if (result.message) {
-            setAuthorizationError(result.message);
-          }
-        }
-
-        return;
-      }
-
-      if (!response.ok || !result.success) {
-        const friendlyError = getCustomerPaymentError(
-          result.message
-        );
-
-        /*
-         * An insufficient-funds or declined-card response is
-         * a payment failure, not an authorization retry prompt.
-         */
-        if (
-          friendlyError &&
-          (
-            friendlyError.includes('insufficient funds') ||
-            friendlyError.includes('declined') ||
-            friendlyError.includes('expired') ||
-            friendlyError.includes('cannot be used') ||
-            friendlyError.includes('security reasons')
-          )
-        ) {
-          setPaymentResult({
-            ...paymentResult,
-            status: 'failed',
-            providerStatus: 'failed',
-            message: result.message,
-          });
-
-          setPaymentMessage(friendlyError);
-          setPin('');
-          setOtp('');
           return;
         }
 
-        throw new Error(
-          friendlyError ||
-            result.message ||
-            'We could not verify your card. Please try again.'
+        /*
+         * The payment may still be pending even when Flutterwave
+         * rejects an authorization attempt. Keep checkout open
+         * and show the exact reason so the customer can retry.
+         */
+        if (!response.ok || !result.success) {
+          setAuthorizationError(
+            getAuthorizationFailureMessage(
+              updatedPayment,
+              result,
+              currentAuthorizationType
+            )
+          );
+
+          return;
+        }
+
+        setAuthorizationError('');
+        return;
+      }
+
+      /*
+       * An error without a payment object is not enough evidence
+       * to mark the payment itself as failed.
+       */
+      if (!response.ok || !result.success) {
+        setAuthorizationError(
+          getAuthorizationFailureMessage(
+            paymentResult,
+            result,
+            currentAuthorizationType
+          )
         );
+
+        return;
       }
 
       setPaymentMessage(
@@ -1314,14 +1410,16 @@ export default function PricingPage() {
           'Your verification details have been submitted. We are checking your payment.'
       );
 
-      setPin('');
-      setOtp('');
+      setAuthorizationError('');
     } catch (error) {
       setAuthorizationError(
         error instanceof Error
           ? error.message
           : 'We could not verify your card. Please try again.'
       );
+
+      setPin('');
+      setOtp('');
     } finally {
       setAuthorizationLoading(false);
     }

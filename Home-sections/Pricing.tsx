@@ -1,3 +1,4 @@
+
 'use client';
 
 import { motion } from 'framer-motion';
@@ -84,6 +85,7 @@ type CheckoutResult = {
   expiresAt?: string | null;
   message?: string;
   failureReason?: string;
+  processorResponse?: string;
 };
 
 type PaymentApiResponse = {
@@ -102,6 +104,12 @@ type PaymentApiResponse = {
   additionalFields?: unknown;
   nextAction?: unknown;
   expiresAt?: string | null;
+  processorResponse?: unknown;
+  processor_response?: unknown;
+  gatewayResponse?: unknown;
+  gateway_response?: unknown;
+  providerMessage?: unknown;
+  provider_message?: unknown;
 };
 
 const plans: Record<PlanKey, Plan> = {
@@ -266,6 +274,75 @@ function getPaymentObject(
     : (result as unknown as Record<string, unknown>);
 }
 
+function getProviderResponseText(value: unknown): string {
+  if (typeof value === 'string' || typeof value === 'number') {
+    return String(value).trim();
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => getProviderResponseText(item))
+      .filter(Boolean)
+      .join('; ');
+  }
+
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+
+    const preferred = getFirstValue(
+      object.processor_response,
+      object.processorResponse,
+      object.gateway_response,
+      object.gatewayResponse,
+      object.message,
+      object.description,
+      object.response_message,
+      object.responseMessage,
+      object.reason,
+      object.error
+    );
+
+    if (preferred !== undefined) {
+      return getProviderResponseText(preferred);
+    }
+
+    return Object.entries(object)
+      .map(([key, entry]) => {
+        const text = getProviderResponseText(entry);
+        return text ? `${key}: ${text}` : '';
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+
+  return '';
+}
+
+function getProcessorResponse(
+  result: PaymentApiResponse
+): string | undefined {
+  const payment = getPaymentObject(result);
+
+  const rawResponse = getFirstValue(
+    getObjectValue(payment, 'processorResponse'),
+    getObjectValue(payment, 'processor_response'),
+    getObjectValue(payment, 'gatewayResponse'),
+    getObjectValue(payment, 'gateway_response'),
+    getObjectValue(payment, 'providerMessage'),
+    getObjectValue(payment, 'provider_message'),
+    result.processorResponse,
+    result.processor_response,
+    result.gatewayResponse,
+    result.gateway_response,
+    result.providerMessage,
+    result.provider_message
+  );
+
+  const responseText = getProviderResponseText(rawResponse);
+
+  return responseText || undefined;
+}
+
 function normalizeCheckoutResponse(
   result: PaymentApiResponse,
   fallbackAmount: number,
@@ -321,6 +398,8 @@ function normalizeCheckoutResponse(
     )
   );
 
+  const processorResponse = getProcessorResponse(result);
+
   return {
     reference,
     amount: Number.isFinite(amount) ? amount : fallbackAmount,
@@ -371,15 +450,17 @@ function normalizeCheckoutResponse(
         )
       ) || undefined,
 
+    processorResponse,
+
     failureReason:
+      processorResponse ||
       getValue(
         getFirstValue(
           getObjectValue(payment, 'failureReason'),
-          getObjectValue(payment, 'failure_reason'),
-          getObjectValue(payment, 'processorResponse'),
-          getObjectValue(payment, 'processor_response')
+          getObjectValue(payment, 'failure_reason')
         )
-      ) || undefined,
+      ) ||
+      undefined,
   };
 }
 
@@ -544,6 +625,34 @@ function getFriendlyPaymentError(message: string): string {
   return message;
 }
 
+function buildAuthorizationError(
+  result: PaymentApiResponse
+): string {
+  const processorResponse = getProcessorResponse(result);
+
+  const generalMessage =
+    getValue(
+      getFirstValue(
+        result.message,
+        result.error,
+        getObjectValue(result.payment, 'message'),
+        getObjectValue(result.payment, 'error')
+      )
+    ) || 'Unable to authorize this payment. Please try again.';
+
+  const exactMessage = processorResponse || generalMessage;
+  const friendlyMessage = getFriendlyPaymentError(exactMessage);
+
+  if (
+    friendlyMessage.toLowerCase() ===
+    exactMessage.toLowerCase()
+  ) {
+    return exactMessage;
+  }
+
+  return `${exactMessage} ${friendlyMessage}`;
+}
+
 function generateNonce(): string {
   const chars =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -554,6 +663,12 @@ function generateNonce(): string {
   return Array.from(random)
     .map((value) => chars[value % chars.length])
     .join('');
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
 }
 
 async function getFlutterwaveEncryptionKey(): Promise<CryptoKey> {
@@ -593,7 +708,7 @@ async function getFlutterwaveEncryptionKey(): Promise<CryptoKey> {
 
   return crypto.subtle.importKey(
     'raw',
-    rawKey,
+    toArrayBuffer(rawKey),
     { name: 'AES-GCM' },
     false,
     ['encrypt']
@@ -607,13 +722,16 @@ async function encryptField(
 ): Promise<string> {
   const encoder = new TextEncoder();
 
+  const iv = toArrayBuffer(encoder.encode(nonce));
+  const data = toArrayBuffer(encoder.encode(value));
+
   const encrypted = await crypto.subtle.encrypt(
     {
       name: 'AES-GCM',
-      iv: encoder.encode(nonce),
+      iv,
     },
     key,
-    encoder.encode(value)
+    data
   );
 
   const bytes = new Uint8Array(encrypted);
@@ -1033,8 +1151,6 @@ export default function Pricing() {
         (await response.json()) as PaymentApiResponse;
 
       if (!response.ok || !result.success) {
-        // Preserve a returned payment object when the provider
-        // returns a payment action alongside an error response.
         if (result.payment) {
           try {
             const partialPayment = normalizeCheckoutResponse(
@@ -1051,7 +1167,8 @@ export default function Pricing() {
         }
 
         throw new Error(
-          result.message ||
+          getProcessorResponse(result) ||
+            result.message ||
             result.error ||
             'Unable to initialize your payment.'
         );
@@ -1072,9 +1189,6 @@ export default function Pricing() {
       if (redirectUrl && !requiresAuthorization) {
         window.location.assign(redirectUrl);
       }
-
-      // Do not clear the payment result or mark the subscription
-      // active here. The verified webhook handles fulfilment.
     } catch (error) {
       console.error(
         'Monietar checkout initialization failed:',
@@ -1088,9 +1202,6 @@ export default function Pricing() {
       );
     } finally {
       setSubmitting(false);
-
-      // Clear card fields after submission. Never retain sensitive
-      // card data in component state after the request.
       setCard(initialCard);
     }
   };
@@ -1164,11 +1275,11 @@ export default function Pricing() {
         (await response.json()) as PaymentApiResponse;
 
       if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-            result.error ||
-            'Unable to authorize this payment.'
+        setAuthorizationError(
+          buildAuthorizationError(result)
         );
+
+        return;
       }
 
       if (result.payment) {
@@ -2423,7 +2534,8 @@ export default function Pricing() {
                           }`}
                         >
                           {paymentFailed
-                            ? checkoutResult.failureReason ||
+                            ? checkoutResult.processorResponse ||
+                              checkoutResult.failureReason ||
                               checkoutResult.message ||
                               'The payment provider could not complete this transaction. You can try again using another payment method.'
                             : paymentSuccessful
@@ -2551,7 +2663,7 @@ export default function Pricing() {
                               size={15}
                               className="mt-0.5 shrink-0"
                             />
-                            {authorizationError}
+                            <span>{authorizationError}</span>
                           </div>
                         )}
 
