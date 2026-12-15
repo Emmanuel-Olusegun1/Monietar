@@ -2804,7 +2804,7 @@ export default function Pricing() {
                             </div>
                           )}
 
-                          {paymentInstruction && (
+                          {Boolean(paymentInstruction) && (
                             <div className="mt-4 border border-gray-200 p-4">
                               <h4 className="mb-2 text-xs font-semibold text-gray-900">
                                 Payment instructions
@@ -2814,7 +2814,7 @@ export default function Pricing() {
                             </div>
                           )}
 
-                          {checkoutResult.additionalFields && (
+                          {Boolean(checkoutResult.additionalFields) && (
                             <div className="mt-4 border border-gray-200 p-4">
                               <h4 className="mb-2 text-xs font-semibold text-gray-900">
                                 Additional payment details
