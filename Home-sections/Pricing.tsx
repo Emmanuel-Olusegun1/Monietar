@@ -274,6 +274,10 @@ function getPaymentObject(
     : (result as unknown as Record<string, unknown>);
 }
 
+/**
+ * Converts provider error objects into readable text without
+ * discarding the original processor response.
+ */
 function getProviderResponseText(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number') {
     return String(value).trim();
@@ -318,6 +322,10 @@ function getProviderResponseText(value: unknown): string {
   return '';
 }
 
+/**
+ * Extracts the most specific processor response available.
+ * This is kept separate from the friendly UI explanation.
+ */
 function getProcessorResponse(
   result: PaymentApiResponse
 ): string | undefined {
@@ -625,6 +633,10 @@ function getFriendlyPaymentError(message: string): string {
   return message;
 }
 
+/**
+ * Keeps the processor's exact response visible while also
+ * providing a user-friendly explanation.
+ */
 function buildAuthorizationError(
   result: PaymentApiResponse
 ): string {
@@ -665,6 +677,13 @@ function generateNonce(): string {
     .join('');
 }
 
+/**
+ * Produces a definite ArrayBuffer rather than an
+ * ArrayBufferLike-backed Uint8Array.
+ *
+ * This avoids TypeScript BufferSource incompatibilities
+ * with newer TypeScript typed-array definitions.
+ */
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
@@ -1202,6 +1221,9 @@ export default function Pricing() {
       );
     } finally {
       setSubmitting(false);
+
+      // Clear card fields after submission. Never retain sensitive
+      // card data in component state after the request.
       setCard(initialCard);
     }
   };
@@ -1275,6 +1297,13 @@ export default function Pricing() {
         (await response.json()) as PaymentApiResponse;
 
       if (!response.ok || !result.success) {
+        /*
+         * Do not overwrite checkoutResult.status here.
+         *
+         * A rejected PIN/OTP is an authorization-attempt failure.
+         * It does not necessarily mean the underlying payment has
+         * reached a terminal failed state.
+         */
         setAuthorizationError(
           buildAuthorizationError(result)
         );

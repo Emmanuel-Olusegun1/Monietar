@@ -21,6 +21,12 @@ type FlutterwaveCharge = {
   created_datetime?: string;
 };
 
+type FlutterwaveChargeResponse = {
+  status: string;
+  message?: string;
+  data: FlutterwaveCharge;
+};
+
 function errorResponse(message: string, status = 400) {
   return NextResponse.json(
     { success: false, message },
@@ -176,6 +182,30 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Do not attempt to reactivate terminal unsuccessful orders.
+    if (
+      order.status === 'failed' ||
+      order.status === 'cancelled' ||
+      order.status === 'refunded'
+    ) {
+      return NextResponse.json({
+        success: false,
+        verified: false,
+        message:
+          order.status === 'refunded'
+            ? 'This payment has been refunded.'
+            : order.status === 'failed'
+              ? 'This payment was unsuccessful.'
+              : 'This payment was cancelled.',
+        payment: {
+          reference: order.reference,
+          amount: order.amount,
+          currency: order.currency,
+          status: order.status,
+        },
+      });
+    }
+
     if (!order.provider_charge_id) {
       return errorResponse(
         'The payment provider has not returned a charge ID yet. Please try again shortly.',
@@ -184,10 +214,12 @@ export async function POST(request: NextRequest) {
     }
 
     // 5. Retrieve the charge directly from Flutterwave V4.
+    // IMPORTANT: flutterwaveRequest returns the full API response,
+    // so the actual charge is inside response.data.
     const traceId = crypto.randomUUID();
 
-    const charge =
-      await flutterwaveRequest<FlutterwaveCharge>(
+    const chargeResponse =
+      await flutterwaveRequest<FlutterwaveChargeResponse>(
         `/charges/${encodeURIComponent(order.provider_charge_id)}`,
         {
           method: 'GET',
@@ -197,11 +229,24 @@ export async function POST(request: NextRequest) {
         }
       );
 
+    const charge = chargeResponse?.data;
+
     if (
-      !charge?.id ||
+      !chargeResponse ||
+      chargeResponse.status !== 'success' ||
+      !charge ||
+      !charge.id ||
       !charge.reference ||
       !isChargeStatus(charge.status)
     ) {
+      console.error('Invalid Flutterwave charge response:', {
+        reference: order.reference,
+        providerChargeId: order.provider_charge_id,
+        responseStatus: chargeResponse?.status,
+        responseMessage: chargeResponse?.message,
+        hasChargeData: Boolean(charge),
+      });
+
       return errorResponse(
         'Flutterwave returned an incomplete or invalid payment response.',
         502
@@ -212,7 +257,7 @@ export async function POST(request: NextRequest) {
 
     // 6. Verify charge identity and financial details.
     const identityMatches =
-      charge.id === order.provider_charge_id &&
+      String(charge.id) === String(order.provider_charge_id) &&
       charge.reference === order.reference;
 
     const financialDetailsMatch =
@@ -220,7 +265,8 @@ export async function POST(request: NextRequest) {
         Number(order.amount),
         Number(charge.amount)
       ) &&
-      charge.currency === order.currency;
+      charge.currency?.toUpperCase() ===
+        order.currency?.toUpperCase();
 
     if (!identityMatches || !financialDetailsMatch) {
       console.error('Payment verification mismatch:', {
@@ -251,7 +297,7 @@ export async function POST(request: NextRequest) {
           })
           .eq('id', order.id)
           .eq('user_id', user.id)
-          .neq('status', 'succeeded');
+          .eq('status', 'pending');
 
       if (refundUpdateError) {
         console.error(
@@ -348,7 +394,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           success: true,
           verified: true,
-          message: 'Payment successfully verified.',
+          message: fulfilment.success
+            ? 'Payment successfully verified.'
+            : 'Payment successfully verified. Product activation is being retried.',
           payment: latestOrder,
           fulfilment: fulfilment.success
             ? {

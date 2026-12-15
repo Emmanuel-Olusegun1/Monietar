@@ -113,7 +113,7 @@ type BankTransferDetails = {
 
 const SUBSCRIPTION_PRICES = {
   growing_merchant: {
-    monthly: { NGN: 3500, XOF: 2800 },
+    monthly: { NGN: 10, XOF: 2800 },
     yearly: { NGN: 35000, XOF: 28000 },
   },
   borderless_pro: {

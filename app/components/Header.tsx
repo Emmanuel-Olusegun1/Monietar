@@ -175,6 +175,10 @@ export default function Header() {
       href: '/about',
     },
     {
+      label: 'Pricing',
+      href: '/pricing',
+    },
+    {
       label: 'Product',
       dropdown: [
         {

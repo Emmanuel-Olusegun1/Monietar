@@ -1,3 +1,4 @@
+
 import type { LucideIcon } from 'lucide-react';
 
 import {
@@ -13,6 +14,7 @@ import {
   Globe2,
   BrainCircuit,
   Boxes,
+  CreditCard,
 } from 'lucide-react';
 
 export type Plan =
@@ -36,7 +38,6 @@ export interface NavigationGroup {
 export const sidebarNavigation: NavigationGroup[] = [
   {
     title: 'MAIN',
-
     items: [
       {
         name: 'Overview',
@@ -53,7 +54,6 @@ export const sidebarNavigation: NavigationGroup[] = [
 
   {
     title: 'FINANCE',
-
     items: [
       {
         name: 'Transactions',
@@ -65,7 +65,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'Cash Vault',
         href: '/dashboard/cash-vault',
@@ -76,7 +75,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'Reports',
         href: '/dashboard/reports',
@@ -87,7 +85,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'Dual Currency',
         href: '/dashboard/dual-currency',
@@ -101,7 +98,6 @@ export const sidebarNavigation: NavigationGroup[] = [
 
   {
     title: 'BUSINESS',
-
     items: [
       {
         name: 'Sales',
@@ -113,7 +109,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'Inventory',
         href: '/dashboard/inventory',
@@ -128,7 +123,6 @@ export const sidebarNavigation: NavigationGroup[] = [
 
   {
     title: 'INSIGHTS',
-
     items: [
       {
         name: 'Analytics',
@@ -139,7 +133,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'AI CFO',
         href: '/dashboard/ai',
@@ -153,8 +146,17 @@ export const sidebarNavigation: NavigationGroup[] = [
 
   {
     title: 'ACCOUNT',
-
     items: [
+      {
+        name: 'Billing',
+        href: '/dashboard/billing',
+        icon: CreditCard,
+        plans: [
+          'retail-starter',
+          'growing-merchant',
+          'borderless-pro',
+        ],
+      },
       {
         name: 'Settings',
         href: '/dashboard/settings',
@@ -165,7 +167,6 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
-
       {
         name: 'Help',
         href: '/help',
