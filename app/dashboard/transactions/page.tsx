@@ -5475,22 +5475,31 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                 </p>
               </div>
 
-              {statementPasswordRequired && (
-                <label className="block">
-                  <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
-                    PDF password
-                  </span>
+              {statementFile &&
+                (statementFile.type === 'application/pdf' ||
+                  statementFile.name.toLowerCase().endsWith('.pdf')) && (
+                  <label className="block">
+                    <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.1em] text-gray-400">
+                      PDF password (if required)
+                    </span>
 
-                  <input
-                    type="password"
-                    value={statementPassword}
-                    onChange={(event) => setStatementPassword(event.target.value)}
-                    placeholder="Enter the statement password"
-                    autoFocus
-                    className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
-                  />
-                </label>
-              )}
+                    <input
+                      type="password"
+                      value={statementPassword}
+                      onChange={(event) => {
+                        setStatementPassword(event.target.value);
+                        if (statementError) setStatementError(null);
+                      }}
+                      placeholder="Enter password if this PDF is protected"
+                      autoComplete="off"
+                      className="h-10 w-full border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-emerald-900"
+                    />
+
+                    <p className="mt-1 text-[10px] text-gray-400">
+                      Leave this empty if your statement does not require a password.
+                    </p>
+                  </label>
+                )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-1">
                 <label className="block">
