@@ -56,7 +56,7 @@ function parseDecimal(value: string | null | undefined): number | null {
 
   const parenthesizedNegative = /^\(.*\)$/.test(cleaned);
   cleaned = cleaned.replace(/[()]/g, '').replace(/,/g, '').replace(/^₦/, '');
-  if (!/^[+-]?\d+(\.\d+)?$/.test(cleaned)) return null;
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return null;
   const parsed = Number(cleaned);
   if (!Number.isFinite(parsed)) return null;
   return parenthesizedNegative ? -Math.abs(parsed) : parsed;
@@ -151,10 +151,10 @@ function createTransaction(
 // Header aliases are deliberately broad, but only explicit direction columns or a clear
 // direction indicator are accepted. A balance column is never treated as a transaction amount.
 const HEADER_ALIASES: Record<ColumnName, string[]> = {
-  date: ['transactiondate', 'dateoftransaction', 'transtime', 'transactiontime', 'date', 'operationdate', 'posteddate', 'dateposted', 'valuedate', 'valuedate', 'bookingdate'],
+  date: ['transactiondate', 'transdate', 'dateoftransaction', 'transtime', 'transactiontime', 'date', 'operationdate', 'posteddate', 'dateposted', 'valuedate', 'bookingdate'],
   description: ['description', 'narration', 'transactiondetails', 'details', 'memo', 'particulars', 'transaction', 'remarks', 'remark', 'paymentdetails', 'beneficiarydetails', 'label'],
-  debit: ['debit', 'debitamount', 'amountdebit', 'withdrawal', 'withdrawals', 'withdrawalamount', 'moneyout', 'outflow', 'dramount', 'dr'],
-  credit: ['credit', 'creditamount', 'amountcredit', 'deposit', 'deposits', 'depositamount', 'moneyin', 'inflow', 'cramount', 'cr'],
+  debit: ['debit', 'debits', 'debitamount', 'debitsamount', 'amountdebit', 'withdrawal', 'withdrawals', 'withdrawalamount', 'moneyout', 'outflow', 'dramount', 'dr'],
+  credit: ['credit', 'credits', 'creditamount', 'creditsamount', 'amountcredit', 'deposit', 'deposits', 'depositamount', 'moneyin', 'inflow', 'cramount', 'cr'],
   amount: ['amount', 'transactionamount', 'netamount', 'value', 'amt'],
   type: ['type', 'transactiontype', 'entrytype', 'direction', 'debitcredit', 'drcr', 'transactioncode'],
   reference: ['reference', 'ref', 'transactionref', 'transactionreference', 'referencenumber', 'transactionid', 'id', 'checknumber', 'chequenumber'],
@@ -168,7 +168,7 @@ function findColumnIndex(headers: string[], name: ColumnName): number {
 
 function findDateColumn(headers: string[]): number {
   // Prefer transaction date; value date is a fallback, not the first choice.
-  const priority = ['transactiondate', 'dateoftransaction', 'transtime', 'transactiontime', 'date', 'operationdate', 'bookingdate', 'posteddate', 'dateposted', 'valuedate'];
+  const priority = ['transactiondate', 'transdate', 'dateoftransaction', 'transtime', 'transactiontime', 'date', 'operationdate', 'bookingdate', 'posteddate', 'dateposted', 'valuedate'];
   for (const candidate of priority) {
     const index = headers.indexOf(candidate);
     if (index >= 0) return index;
