@@ -1374,6 +1374,13 @@ export default function Pricing() {
   const paymentInstruction =
     getPaymentInstruction(checkoutResult);
 
+  // The provider instruction is intentionally unknown; expose a boolean
+  // guard so JSX never evaluates an unknown value as a ReactNode.
+  const hasPaymentInstruction =
+    paymentInstruction !== null &&
+    paymentInstruction !== undefined &&
+    paymentInstruction !== '';
+
   const paymentExpiry =
     getPaymentExpiry(checkoutResult);
 
@@ -2383,7 +2390,7 @@ export default function Pricing() {
                        </div>
                      )}
  
-                   {paymentInstruction && !paymentFailed && (
+                   {hasPaymentInstruction && !paymentFailed && (
                      <div className="mt-5 border border-gray-200 bg-gray-50 p-4">
                        <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500">
                          {paymentMethod === 'card'
