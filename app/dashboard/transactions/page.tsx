@@ -123,6 +123,27 @@ type ChartPoint = {
   moneyOut: number;
 };
 
+type StatementPreviewTransaction = {
+  type: TransactionType;
+  amount: number;
+  date: string;
+  description: string;
+  reference: string | null;
+};
+
+type StatementPreview = {
+  fileName: string;
+  summary: {
+    totalTransactions: number;
+    incomeTransactions: number;
+    expenseTransactions: number;
+    totalIncome: number;
+    totalExpenses: number;
+    netMovement: number;
+  };
+  transactions: StatementPreviewTransaction[];
+};
+
 /*
 |--------------------------------------------------------------------------
 | Constants
@@ -1147,6 +1168,11 @@ export default function TransactionsPage() {
     setUploadingStatement,
   ] = useState(false);
 
+  const [
+    statementPreview,
+    setStatementPreview,
+  ] = useState<StatementPreview | null>(null);
+
   const canSubmitStatement =
     Boolean(statementFile);
 
@@ -2119,6 +2145,7 @@ export default function TransactionsPage() {
     setStatementFile(
       null
     );
+    setStatementPreview(null);
 
     setStatementPassword('');
     setStatementPasswordRequired(false);
@@ -2147,6 +2174,7 @@ export default function TransactionsPage() {
     setStatementFile(
       null
     );
+    setStatementPreview(null);
 
     setStatementError(
       null
@@ -2157,9 +2185,7 @@ export default function TransactionsPage() {
   }
 
   async function handleStatementUpload() {
-    setStatementError(
-      null
-    );
+    setStatementError(null);
 
     if (statementCurrency !== 'NGN') {
       setStatementError(
@@ -2176,26 +2202,16 @@ export default function TransactionsPage() {
     }
 
     const isPdf =
-      statementFile.type ===
-        'application/pdf' ||
-      statementFile.name
-        .toLowerCase()
-        .endsWith('.pdf');
+      statementFile.type === 'application/pdf' ||
+      statementFile.name.toLowerCase().endsWith('.pdf');
 
     const isCsv =
-      statementFile.type ===
-        'text/csv' ||
-      statementFile.name
-        .toLowerCase()
-        .endsWith('.csv');
+      statementFile.type === 'text/csv' ||
+      statementFile.name.toLowerCase().endsWith('.csv');
 
     const isSpreadsheet =
-      statementFile.name
-        .toLowerCase()
-        .endsWith('.xls') ||
-      statementFile.name
-        .toLowerCase()
-        .endsWith('.xlsx') ||
+      statementFile.name.toLowerCase().endsWith('.xls') ||
+      statementFile.name.toLowerCase().endsWith('.xlsx') ||
       statementFile.type.includes('spreadsheet') ||
       statementFile.type.includes('excel');
 
@@ -2206,17 +2222,13 @@ export default function TransactionsPage() {
       return;
     }
 
-    setUploadingStatement(
-      true
-    );
+    const action = statementPreview ? 'commit' : 'preview';
+    setUploadingStatement(true);
 
     try {
       const {
-        data: {
-          user,
-        },
-      } =
-        await supabase.auth.getUser();
+        data: { user },
+      } = await supabase.auth.getUser();
 
       if (!user) {
         throw new Error(
@@ -2224,70 +2236,28 @@ export default function TransactionsPage() {
         );
       }
 
-      const formData =
-        new FormData();
+      const formData = new FormData();
+      formData.append('file', statementFile);
+      formData.append('account_id', statementAccountId);
+      formData.append('currency', statementCurrency);
+      formData.append('user_id', user.id);
+      formData.append('password', statementPassword);
+      formData.append('source', 'statement_import');
+      formData.append('action', action);
 
-      formData.append(
-        'file',
-        statementFile
-      );
+      const response = await fetch(STATEMENT_IMPORT_ENDPOINT, {
+        method: 'POST',
+        body: formData,
+      });
 
-      formData.append(
-        'account_id',
-        statementAccountId
-      );
+      const result = await response.json().catch(() => null);
 
-      formData.append(
-        'currency',
-        statementCurrency
-      );
-
-      formData.append(
-        'user_id',
-        user.id
-      );
-
-      formData.append(
-        'password',
-        statementPassword
-      );
-
-      /*
-      |--------------------------------------------------------------------------
-      | Statement imports must be stored as:
-      | source = statement_import
-      |
-      | They should NOT consume the Starter automatic bank-sync allowance.
-      |--------------------------------------------------------------------------
-      */
-
-      formData.append(
-        'source',
-        'statement_import'
-      );
-
-      const response =
-        await fetch(
-          STATEMENT_IMPORT_ENDPOINT,
-          {
-            method: 'POST',
-            body: formData,
-          }
-        );
-
-      const result =
-        await response
-          .json()
-          .catch(
-            () => null
-          );
-
-      if (
-        !response.ok
-      ) {
+      if (!response.ok) {
         if (result?.code === 'PDF_PASSWORD_REQUIRED') {
           setStatementPasswordRequired(true);
-          setStatementError('This PDF is password protected. Enter its password to continue.');
+          setStatementError(
+            'This PDF is password protected. Enter its password to continue.'
+          );
           return;
         }
 
@@ -2298,39 +2268,47 @@ export default function TransactionsPage() {
         }
 
         throw new Error(
-          result?.error ||
-            'Unable to import this bank statement.'
+          result?.error || 'Unable to process this bank statement.'
         );
       }
 
-      setStatementModalOpen(
-        false
-      );
+      if (action === 'preview') {
+        if (
+          !result?.summary ||
+          !Array.isArray(result?.transactions) ||
+          result.transactions.length === 0
+        ) {
+          throw new Error(
+            'The statement could not be previewed. No transactions were returned.'
+          );
+        }
 
-      setStatementFile(
-        null
-      );
+        setStatementPreview({
+          fileName: result.fileName || statementFile.name,
+          summary: result.summary,
+          transactions: result.transactions,
+        });
+        setStatementPasswordRequired(false);
+        return;
+      }
 
+      setStatementModalOpen(false);
+      setStatementFile(null);
+      setStatementPreview(null);
       setStatementPassword('');
       setStatementPasswordRequired(false);
 
       await loadTransactions();
     } catch (uploadError) {
-      console.error(
-        'Bank statement import failed:',
-        uploadError
-      );
+      console.error('Bank statement import failed:', uploadError);
 
       setStatementError(
-        uploadError instanceof
-          Error
+        uploadError instanceof Error
           ? uploadError.message
-          : 'Unable to import this bank statement.'
+          : 'Unable to process this bank statement.'
       );
     } finally {
-      setUploadingStatement(
-        false
-      );
+      setUploadingStatement(false);
     }
   }
 
@@ -5325,7 +5303,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                 </div>
 
                 <p className="mt-2 max-w-md text-xs leading-5 text-gray-400">
-                  Upload a PDF or CSV bank statement and Monietar will prepare the transactions for your records.
+                  Preview the extracted transactions first. Nothing is saved until you review the totals and confirm the import.
                 </p>
               </div>
 
@@ -5428,6 +5406,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                     setStatementError(
                       null
                     );
+                    setStatementPreview(null);
 
                     setStatementPassword('');
                     setStatementPasswordRequired(false);
@@ -5538,6 +5517,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                         setStatementAccountId(
                           ''
                         );
+                        setStatementPreview(null);
                       }}
                       className="h-10 w-full appearance-none border border-gray-200 bg-white px-3 pr-8 text-sm text-gray-900 outline-none focus:border-emerald-900"
                     >
@@ -5557,6 +5537,109 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                   </div>
                 </label>
               </div>
+
+              {statementPreview && (
+                <div className="space-y-4 border border-gray-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900">
+                        Import preview
+                      </p>
+                      <p className="mt-1 break-all text-[11px] text-gray-400">
+                        {statementPreview.fileName}
+                      </p>
+                    </div>
+                    <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-medium text-emerald-800">
+                      Ready for review
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="bg-gray-50 p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-gray-400">Transactions</p>
+                      <p className="mt-1 text-lg font-semibold text-gray-900">
+                        {statementPreview.summary.totalTransactions.toLocaleString('en-NG')}
+                      </p>
+                    </div>
+                    <div className="bg-gray-50 p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-gray-400">Income</p>
+                      <p className="mt-1 text-sm font-semibold text-emerald-800">
+                        {formatCurrency(statementPreview.summary.totalIncome, 'NGN')}
+                      </p>
+                      <p className="mt-1 text-[10px] text-gray-400">
+                        {statementPreview.summary.incomeTransactions.toLocaleString('en-NG')} entries
+                      </p>
+                    </div>
+                    <div className="bg-gray-50 p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-gray-400">Expenses</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-900">
+                        {formatCurrency(statementPreview.summary.totalExpenses, 'NGN')}
+                      </p>
+                      <p className="mt-1 text-[10px] text-gray-400">
+                        {statementPreview.summary.expenseTransactions.toLocaleString('en-NG')} entries
+                      </p>
+                    </div>
+                    <div className="bg-gray-50 p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-gray-400">Net movement</p>
+                      <p className={`mt-1 text-sm font-semibold ${statementPreview.summary.netMovement >= 0 ? 'text-emerald-800' : 'text-red-700'}`}>
+                        {formatCurrency(statementPreview.summary.netMovement, 'NGN')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <p className="text-xs font-semibold text-gray-700">Extracted transactions</p>
+                      <p className="text-[10px] text-gray-400">Showing up to 8 entries</p>
+                    </div>
+                    <div className="max-h-64 overflow-auto border border-gray-100">
+                      <table className="w-full min-w-[460px] text-left">
+                        <thead className="sticky top-0 bg-gray-50">
+                          <tr className="text-[10px] uppercase tracking-wide text-gray-400">
+                            <th className="px-3 py-2 font-medium">Date</th>
+                            <th className="px-3 py-2 font-medium">Description</th>
+                            <th className="px-3 py-2 text-right font-medium">Type</th>
+                            <th className="px-3 py-2 text-right font-medium">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {statementPreview.transactions.slice(0, 8).map((transaction, index) => (
+                            <tr key={`${transaction.date}-${transaction.reference || index}`} className="border-t border-gray-100 text-[11px]">
+                              <td className="whitespace-nowrap px-3 py-2 text-gray-500">
+                                {formatTransactionDate(transaction.date)}
+                              </td>
+                              <td className="max-w-[180px] truncate px-3 py-2 text-gray-700" title={transaction.description}>
+                                {transaction.description}
+                              </td>
+                              <td className={`whitespace-nowrap px-3 py-2 text-right capitalize ${transaction.type === 'income' ? 'text-emerald-800' : 'text-gray-600'}`}>
+                                {transaction.type}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-medium text-gray-900">
+                                {formatCurrency(transaction.amount, 'NGN')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="border border-amber-200 bg-amber-50 px-3 py-2">
+                    <p className="text-[11px] leading-5 text-amber-900">
+                      Review these totals and sample entries against your original statement. Nothing has been saved yet. Confirm only if the figures are correct.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setStatementPreview(null)}
+                    disabled={uploadingStatement}
+                    className="text-xs font-medium text-gray-500 underline underline-offset-2 hover:text-gray-900 disabled:opacity-50"
+                  >
+                    Discard preview and choose another file
+                  </button>
+                </div>
+              )}
 
               <div className="border border-emerald-100 bg-emerald-50 px-4 py-3">
                 <p className="text-xs font-medium text-emerald-900">Statement import guidance</p>
@@ -5612,19 +5695,16 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                       }
                       className="animate-spin"
                     />
-                    Preparing statement...
+                    {statementPreview ? 'Importing transactions...' : 'Preparing preview...'}
                   </>
                 ) : (
                   <>
-                    <Upload
-                      size={
-                        15
-                      }
-                      strokeWidth={
-                        1.8
-                      }
-                    />
-                    {statementPasswordRequired ? 'Unlock & add statement' : 'Add statement'}
+                    {statementPreview ? (
+                      <Check size={15} strokeWidth={1.8} />
+                    ) : (
+                      <Upload size={15} strokeWidth={1.8} />
+                    )}
+                    {statementPasswordRequired ? 'Unlock & preview statement' : statementPreview ? 'Confirm & import transactions' : 'Preview statement'}
                   </>
                 )}
               </button>

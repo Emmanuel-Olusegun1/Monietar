@@ -253,7 +253,7 @@ export default function Header() {
             duration: 0.45,
             ease: [0.22, 1, 0.36, 1],
           }}
-          className={`fixed left-0 right-0 top-0 z-50 w-full border-b transition-all duration-300 ${
+          className={`fixed left-0 right-0 top-0 z-40 w-full border-b transition-all duration-300 ${
             scrolled
               ? 'border-gray-200/80 bg-[#f1f1f1]/95 backdrop-blur-md'
               : 'border-transparent bg-[#f1f1f1]/80 backdrop-blur-sm'

@@ -1,9 +1,35 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabaseClient } from '@/lib/supabase/server';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import * as XLSX from 'xlsx';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
+type TransactionType = 'income' | 'expense';
+
+type ParsedTransaction = {
+  type: TransactionType;
+  amount: number;
+  date: string;
+  description: string;
+  reference: string | null;
+};
+
+type PdfItem = {
+  str: string;
+  x: number;
+  y: number;
+  width: number;
+};
+
+type PdfRow = {
+  items: PdfItem[];
+  text: string;
+};
 
 const createSupabaseAdmin = () => {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -20,229 +46,453 @@ const createSupabaseAdmin = () => {
   });
 };
 
-function parseCsvLine(line: string) {
-  const cells: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-
-    if (char === '"') {
-      if (inQuotes && line[index + 1] === '"') {
-        current += '"';
-        index += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-      continue;
-    }
-
-    if (char === ',' && !inQuotes) {
-      cells.push(current);
-      current = '';
-      continue;
-    }
-
-    current += char;
-  }
-
-  cells.push(current);
-
-  return cells.map((cell) => cell.trim());
-}
-
 function normalizeHeader(value: string) {
   return value
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '')
+    .replace(/[^a-z0-9]/g, '')
     .trim();
 }
 
-function parseDecimal(value: string | null | undefined) {
-  if (value === null || value === undefined) {
-    return null;
-  }
+function normalizeCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
 
-  const cleaned = value
-    .trim()
-    .replace(/[$,\s]/g, '')
-    .replace(/\(([^)]+)\)/g, '-$1');
-
-  if (!cleaned) {
-    return null;
-  }
-
-  const normalized = cleaned.replace(/[^0-9.\-]/g, '');
-
-  if (!normalized || normalized === '-' || normalized === '.') {
-    return null;
-  }
-
-  const parsed = Number(normalized);
-
-  return Number.isFinite(parsed) ? parsed : null;
+  return String(value)
+    .replace(/\u00a0/g, ' ')
+    .trim();
 }
 
-function parseDateValue(value: string | null | undefined) {
-  if (!value) {
+function isEmptyAmount(value: string) {
+  const normalized = value.trim().toLowerCase();
+
+  return (
+    !normalized ||
+    normalized === '--' ||
+    normalized === '-' ||
+    normalized === '—' ||
+    normalized === '–' ||
+    normalized === 'n/a' ||
+    normalized === 'na'
+  );
+}
+
+function parseDecimal(value: string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+
+  let cleaned = value
+    .trim()
+    .replace(/[\u00a0\s]/g, '')
+    .replace(/[₦$€£]/g, '');
+
+  if (isEmptyAmount(cleaned)) return null;
+
+  const isNegative = /^\(.*\)$/.test(cleaned);
+
+  cleaned = cleaned
+    .replace(/[()]/g, '')
+    .replace(/,/g, '');
+
+  if (!/^[+-]?\d+(\.\d+)?$/.test(cleaned)) {
     return null;
   }
+
+  const parsed = Number(cleaned);
+
+  if (!Number.isFinite(parsed)) return null;
+
+  return isNegative ? -Math.abs(parsed) : parsed;
+}
+
+function parseDateValue(value: string | null | undefined): string | null {
+  if (!value) return null;
 
   const raw = value.trim();
 
-  if (!raw) {
-    return null;
+  if (!raw) return null;
+
+  // ISO dates and timestamps.
+  const isoMatch = raw.match(
+    /^(\d{4})-(\d{1,2})-(\d{1,2})/
+  );
+
+  if (isoMatch) {
+    return makeValidDate(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]),
+      Number(isoMatch[3])
+    );
   }
 
-  const normalized = raw.replace(/\s+/g, ' ');
-  const variants = [
-    normalized,
-    normalized.replace(/\//g, '-'),
-    normalized.replace(/\./g, '-'),
-  ];
+  // DD/MM/YYYY or DD-MM-YYYY.
+  const numericMatch = raw.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/
+  );
 
-  for (const variant of variants) {
-    const candidates = [variant];
+  if (numericMatch) {
+    let year = Number(numericMatch[3]);
 
-    if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(variant)) {
-      const [day, month, year] = variant.split('-').map(Number);
-      candidates.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+    if (year < 100) {
+      year += year < 50 ? 2000 : 1900;
     }
 
-    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(variant)) {
-      const [year, month, day] = variant.split('-').map(Number);
-      candidates.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
-    }
+    return makeValidDate(
+      year,
+      Number(numericMatch[2]),
+      Number(numericMatch[1])
+    );
+  }
 
-    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(variant)) {
-      const [day, month, year] = variant.split('/').map(Number);
-      candidates.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
-    }
+  // DD Mon YYYY, including a date followed by a time.
+  const monthNames: Record<string, number> = {
+    jan: 1,
+    january: 1,
+    feb: 2,
+    february: 2,
+    mar: 3,
+    march: 3,
+    apr: 4,
+    april: 4,
+    may: 5,
+    jun: 6,
+    june: 6,
+    jul: 7,
+    july: 7,
+    aug: 8,
+    august: 8,
+    sep: 9,
+    sept: 9,
+    september: 9,
+    oct: 10,
+    october: 10,
+    nov: 11,
+    november: 11,
+    dec: 12,
+    december: 12,
+  };
 
-    if (/^\d{1,2}\/\d{1,2}\/\d{2}$/.test(variant)) {
-      const [day, month, yearShort] = variant.split('/').map(Number);
-      const fullYear = yearShort < 50 ? 2000 + yearShort : 1900 + yearShort;
-      candidates.push(`${fullYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
-    }
+  const namedMatch = raw.match(
+    /^(\d{1,2})[\s,-]+([A-Za-z]{3,9})[\s,-]+(\d{4})/
+  );
 
-    for (const candidate of candidates) {
-      const parsed = new Date(candidate);
+  if (namedMatch) {
+    const month = monthNames[namedMatch[2].toLowerCase()];
 
-      if (!Number.isNaN(parsed.getTime())) {
-        const iso = parsed.toISOString().slice(0, 10);
+    if (!month) return null;
 
-        if (iso !== '1970-01-01') {
-          return iso;
-        }
-      }
-    }
+    return makeValidDate(
+      Number(namedMatch[3]),
+      month,
+      Number(namedMatch[1])
+    );
   }
 
   return null;
 }
 
-function normalizeStatementText(text: string) {
-  return text
-    .replace(/\r/g, '')
-    .replace(/\u00a0/g, ' ')
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
-    .filter(Boolean)
-    .join('\n');
+function makeValidDate(
+  year: number,
+  month: number,
+  day: number
+): string | null {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return [
+    year,
+    String(month).padStart(2, '0'),
+    String(day).padStart(2, '0'),
+  ].join('-');
 }
 
-function parsePlainTextTransactions(rawText: string) {
-  const lines = normalizeStatementText(rawText)
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+function parseAmountFromColumns(
+  debitValue: string,
+  creditValue: string,
+  amountValue = '',
+  typeValue = ''
+): { amount: number; type: TransactionType } | null {
+  const debit = parseDecimal(debitValue);
+  const credit = parseDecimal(creditValue);
 
-  const parsed: Array<{
-    type: 'income' | 'expense';
-    amount: number;
-    date: string;
-    description: string;
-    reference: string | null;
-  }> = [];
+  // Both columns containing amounts is ambiguous.
+  if (debit !== null && credit !== null) {
+    return null;
+  }
 
-  for (const line of lines) {
-    const match = line.match(
-      /^(\d{1,2}(?:[/-]\d{1,2}[/-]\d{2,4}|\s+[A-Za-z]{3,9}\s+\d{4}))(?:\s+\d{1,2}:\d{2}:\d{2})?\s+(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\s+(.+?)\s+((?:--\s+)?[₦$]?\s*[+-]?\d[\d,]*(?:\.\d{2})?|--)(?:\s+((?:--\s+)?[₦$]?\s*[+-]?\d[\d,]*(?:\.\d{2})?|--))?/
+  if (debit !== null && debit !== 0) {
+    return {
+      amount: Math.abs(debit),
+      type: 'expense',
+    };
+  }
+
+  if (credit !== null && credit !== 0) {
+    return {
+      amount: Math.abs(credit),
+      type: 'income',
+    };
+  }
+
+  const amount = parseDecimal(amountValue);
+
+  if (amount === null || amount === 0) return null;
+
+  const normalizedType = typeValue.toLowerCase();
+
+  if (/debit|withdrawal|payment|expense|outflow|transferout|\bdr\b/.test(normalizedType)) {
+    return {
+      amount: Math.abs(amount),
+      type: 'expense',
+    };
+  }
+
+  if (/credit|deposit|income|inflow|transferin|\bcr\b/.test(normalizedType)) {
+    return {
+      amount: Math.abs(amount),
+      type: 'income',
+    };
+  }
+
+  if (amount < 0) {
+    return {
+      amount: Math.abs(amount),
+      type: 'expense',
+    };
+  }
+
+  // A positive amount without a direction is not safe to classify.
+  return null;
+}
+
+function createTransaction(
+  dateValue: string,
+  descriptionValue: string,
+  amountResult: { amount: number; type: TransactionType },
+  referenceValue = ''
+): ParsedTransaction | null {
+  const date = parseDateValue(dateValue);
+
+  if (!date || !Number.isFinite(amountResult.amount) || amountResult.amount <= 0) {
+    return null;
+  }
+
+  return {
+    type: amountResult.type,
+    amount: amountResult.amount,
+    date,
+    description:
+      descriptionValue.trim().slice(0, 180) || 'Imported transaction',
+    reference: referenceValue.trim()
+      ? referenceValue.trim().slice(0, 120)
+      : null,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* CSV AND SPREADSHEET PARSING                                                 */
+/* -------------------------------------------------------------------------- */
+
+function findHeaderIndex(
+  headers: string[],
+  candidates: string[]
+): number {
+  return headers.findIndex((header) => candidates.includes(header));
+}
+
+function parseTabularStatement(
+  rows: unknown[][]
+): ParsedTransaction[] {
+  if (!rows.length) return [];
+
+  const headerCandidates = {
+    date: [
+      'date',
+      'transtime',
+      'transactiontime',
+      'transactiondate',
+      'posteddate',
+      'valuedate',
+      'dateoftransaction',
+      'operationdate',
+      'dateposted',
+    ],
+    description: [
+      'description',
+      'narration',
+      'details',
+      'memo',
+      'transaction',
+      'particulars',
+      'label',
+    ],
+    debit: [
+      'debit',
+      'withdrawal',
+      'outflow',
+      'debitamount',
+      'amountdebit',
+    ],
+    credit: [
+      'credit',
+      'deposit',
+      'inflow',
+      'creditamount',
+      'amountcredit',
+    ],
+    amount: [
+      'amount',
+      'total',
+      'transactionamount',
+      'netamount',
+      'value',
+    ],
+    type: [
+      'type',
+      'transactiontype',
+      'entrytype',
+      'direction',
+    ],
+    reference: [
+      'reference',
+      'ref',
+      'transactionref',
+      'transactionreference',
+      'id',
+      'checknumber',
+    ],
+  };
+
+  const headerRowIndex = rows.findIndex((row) => {
+    const headers = row.map((cell) =>
+      normalizeHeader(normalizeCell(cell))
     );
 
-    if (!match) {
-      continue;
-    }
+    const dateIndex = findHeaderIndex(headers, headerCandidates.date);
+    const descriptionIndex = findHeaderIndex(
+      headers,
+      headerCandidates.description
+    );
 
-    const [, dateText, descriptionPart, firstAmountText, secondAmountText] = match;
-    const parsedDate = parseDateValue(dateText);
-    const debitValue = firstAmountText === '--' ? '' : firstAmountText;
-    const creditValue = secondAmountText && secondAmountText !== '--' ? secondAmountText : '';
-    const parsedAmount = parseDecimal(debitValue || creditValue);
+    const hasAmount =
+      findHeaderIndex(headers, headerCandidates.debit) >= 0 ||
+      findHeaderIndex(headers, headerCandidates.credit) >= 0 ||
+      findHeaderIndex(headers, headerCandidates.amount) >= 0;
 
-    if (!parsedDate || parsedAmount === null || parsedAmount === 0) {
-      continue;
-    }
+    return dateIndex >= 0 && descriptionIndex >= 0 && hasAmount;
+  });
 
-    const description = descriptionPart.trim();
-    const hasDebitSignal = Boolean(debitValue) || /debit|withdrawal|payment|expense|outflow|transferout|dr|charge|purchase/i.test(description);
-    const hasCreditSignal = Boolean(creditValue) || /credit|deposit|income|inflow|transferin|cr|refund|salary|reversal/i.test(description);
+  if (headerRowIndex < 0) return [];
 
-    const transactionType =
-      hasDebitSignal && !hasCreditSignal
-        ? 'expense'
-        : hasCreditSignal && !hasDebitSignal
-          ? 'income'
-          : parsedAmount < 0
-            ? 'expense'
-            : 'income';
+  const headers = rows[headerRowIndex].map((cell) =>
+    normalizeHeader(normalizeCell(cell))
+  );
 
-    const finalAmount = Math.abs(parsedAmount);
+  const dateIndex = findHeaderIndex(headers, headerCandidates.date);
+  const descriptionIndex = findHeaderIndex(
+    headers,
+    headerCandidates.description
+  );
+  const debitIndex = findHeaderIndex(headers, headerCandidates.debit);
+  const creditIndex = findHeaderIndex(headers, headerCandidates.credit);
+  const amountIndex = findHeaderIndex(headers, headerCandidates.amount);
+  const typeIndex = findHeaderIndex(headers, headerCandidates.type);
+  const referenceIndex = findHeaderIndex(
+    headers,
+    headerCandidates.reference
+  );
 
-    parsed.push({
-      type: transactionType,
-      amount: finalAmount,
-      date: parsedDate,
-      description: description.slice(0, 180) || 'Imported transaction',
-      reference: null,
-    });
+  const parsed: ParsedTransaction[] = [];
+
+  for (
+    let rowIndex = headerRowIndex + 1;
+    rowIndex < rows.length;
+    rowIndex += 1
+  ) {
+    const row = rows[rowIndex];
+
+    const dateValue = normalizeCell(row[dateIndex]);
+    const description = normalizeCell(row[descriptionIndex]);
+    const debitValue =
+      debitIndex >= 0 ? normalizeCell(row[debitIndex]) : '';
+    const creditValue =
+      creditIndex >= 0 ? normalizeCell(row[creditIndex]) : '';
+    const amountValue =
+      amountIndex >= 0 ? normalizeCell(row[amountIndex]) : '';
+    const typeValue =
+      typeIndex >= 0 ? normalizeCell(row[typeIndex]) : '';
+    const referenceValue =
+      referenceIndex >= 0 ? normalizeCell(row[referenceIndex]) : '';
+
+    const amountResult = parseAmountFromColumns(
+      debitValue,
+      creditValue,
+      amountValue,
+      typeValue
+    );
+
+    if (!amountResult) continue;
+
+    const transaction = createTransaction(
+      dateValue,
+      description,
+      amountResult,
+      referenceValue
+    );
+
+    if (transaction) parsed.push(transaction);
   }
 
   return parsed;
 }
 
-function parseStatementText(rawText: string) {
-  const csvLike = rawText
-    .replace(/\s{2,}/g, ',')
-    .replace(/\t+/g, ',')
-    .replace(/\|+/g, ',');
-
-  const csvTransactions = parseCsvTransactions(csvLike);
-
-  if (csvTransactions.length) {
-    return csvTransactions;
-  }
-
-  return parsePlainTextTransactions(rawText);
-}
-
-async function extractSpreadsheetText(file: File) {
+async function extractTabularRows(file: File): Promise<unknown[][]> {
   const buffer = await file.arrayBuffer();
+
   const workbook = XLSX.read(buffer, {
     type: 'array',
-    cellDates: true,
+    cellDates: false,
+    raw: false,
   });
-  const firstSheetName = workbook.SheetNames[0];
 
-  if (!firstSheetName) {
-    return '';
+  const rows: unknown[][] = [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+
+    const sheetRows = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      defval: '',
+      raw: false,
+    }) as unknown[][];
+
+    if (sheetRows.length) {
+      rows.push(...sheetRows);
+    }
   }
 
-  return workbook.SheetNames
-    .map((sheetName) => XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName]))
-    .join('\n');
+  return rows;
 }
+
+/* -------------------------------------------------------------------------- */
+/* PDF EXTRACTION                                                              */
+/* -------------------------------------------------------------------------- */
 
 class PdfPasswordRequiredError extends Error {
   code = 'PDF_PASSWORD_REQUIRED';
@@ -252,9 +502,13 @@ class PdfPasswordIncorrectError extends Error {
   code = 'PDF_PASSWORD_INCORRECT';
 }
 
-async function extractPdfText(file: File, password?: string) {
+async function extractPdfPages(
+  file: File,
+  password?: string
+): Promise<PdfRow[][]> {
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+
   const pdfjsGlobal = globalThis as typeof globalThis & {
     pdfjsWorker?: typeof pdfjsWorker;
   };
@@ -266,193 +520,342 @@ async function extractPdfText(file: File, password?: string) {
       data: bytes,
       ...(password ? { password } : {}),
     }).promise;
-    let text = '';
 
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+    const pages: PdfRow[][] = [];
+
+    for (
+      let pageNumber = 1;
+      pageNumber <= pdf.numPages;
+      pageNumber += 1
+    ) {
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
 
-      let previousY: number | null = null;
-      const pageText = content.items
-        .map((item) => {
-          if (!('str' in item)) {
-            return '';
-          }
+      const items: PdfItem[] = content.items
+        .filter((item): item is typeof item & { str: string; transform: number[]; width: number } =>
+          'str' in item && Boolean(item.str?.trim()) && 'transform' in item
+        )
+        .map((item) => ({
+          str: item.str,
+          x: item.transform[4],
+          y: item.transform[5],
+          width: item.width || 0,
+        }));
 
-          const currentY = item.transform?.[5] ?? null;
-          const separator =
-            previousY !== null &&
-            currentY !== null &&
-            Math.abs(currentY - previousY) > 2
-              ? '\n'
-              : ' ';
+      // PDF text coordinates use a bottom-left origin.
+      // Group items by their vertical position.
+      items.sort((a, b) => {
+        if (Math.abs(b.y - a.y) > 2.5) return b.y - a.y;
+        return a.x - b.x;
+      });
 
-          previousY = currentY;
-          return `${separator}${item.str}`;
-        })
-        .join('')
-        .trim();
+      const groupedRows: PdfRow[] = [];
 
-      text += `${pageText}\n`;
+      for (const item of items) {
+        let row = groupedRows.find(
+          (candidate) =>
+            candidate.items.length > 0 &&
+            Math.abs(candidate.items[0].y - item.y) <= 2.5
+        );
+
+        if (!row) {
+          row = {
+            items: [],
+            text: '',
+          };
+
+          groupedRows.push(row);
+        }
+
+        row.items.push(item);
+      }
+
+      for (const row of groupedRows) {
+        row.items.sort((a, b) => a.x - b.x);
+        row.text = row.items.map((item) => item.str).join(' ').trim();
+      }
+
+      pages.push(groupedRows);
     }
 
-    return text;
+    return pages;
   } catch (error) {
     const pdfError = error as { code?: number; name?: string };
 
     if (pdfError.code === 1 || pdfError.name === 'PasswordException') {
       if (password) {
-        throw new PdfPasswordIncorrectError('The PDF password is incorrect.');
+        throw new PdfPasswordIncorrectError(
+          'The PDF password is incorrect.'
+        );
       }
 
-      throw new PdfPasswordRequiredError('This PDF is password protected.');
+      throw new PdfPasswordRequiredError(
+        'This PDF is password protected.'
+      );
     }
 
     throw error;
   }
 }
 
-function parseCsvTransactions(csvText: string) {
-  const rows = csvText
-    .split(/\r?\n/)
-    .map((line) => parseCsvLine(line))
-    .filter((line) => line.some((cell) => cell.trim() !== ''));
+/* -------------------------------------------------------------------------- */
+/* OPay PDF TABLE PARSING                                                      */
+/* -------------------------------------------------------------------------- */
 
-  if (rows.length < 2) {
-    return [];
+type PdfColumn = {
+  name: string;
+  x: number;
+};
+
+function findPdfColumnAnchors(row: PdfRow): PdfColumn[] {
+  const columns: PdfColumn[] = [];
+
+  for (const item of row.items) {
+    const value = normalizeHeader(item.str);
+
+    if (
+      value.includes('transtime') ||
+      value === 'transactiontime'
+    ) {
+      columns.push({ name: 'date', x: item.x });
+    } else if (value === 'description' || value === 'narration') {
+      columns.push({ name: 'description', x: item.x });
+    } else if (value.startsWith('debit')) {
+      columns.push({ name: 'debit', x: item.x });
+    } else if (value.startsWith('credit')) {
+      columns.push({ name: 'credit', x: item.x });
+    } else if (value.startsWith('balanceafter')) {
+      columns.push({ name: 'balance', x: item.x });
+    } else if (
+      value.includes('transactionreference') ||
+      value === 'reference'
+    ) {
+      columns.push({ name: 'reference', x: item.x });
+    }
   }
 
-  const headerRowIndex = rows.findIndex((row) => {
-    const headers = row.map((cell) => normalizeHeader(cell.trim()));
-    const hasDate = headers.some((header) =>
-      ['date', 'transtime', 'transactiontime', 'transactiondate', 'posteddate', 'valuedate', 'dateoftransaction', 'operationdate', 'dateposted'].includes(header)
-    );
-    const hasDescription = headers.some((header) =>
-      ['description', 'narration', 'details', 'memo', 'transaction', 'particulars', 'label'].includes(header)
-    );
-    const hasAmount = headers.some((header) =>
-      ['debit', 'withdrawal', 'outflow', 'debitamount', 'amountdebit', 'credit', 'deposit', 'inflow', 'creditamount', 'amountcredit', 'amount', 'total', 'transactionamount', 'netamount', 'value'].includes(header)
-    );
+  return columns.sort((a, b) => a.x - b.x);
+}
 
-    return hasDate && hasDescription && hasAmount;
-  });
+function assignPdfRowToColumns(
+  row: PdfRow,
+  columns: PdfColumn[]
+): Record<string, string> {
+  const result: Record<string, string> = {};
 
-  if (headerRowIndex < 0) {
-    return [];
+  for (const column of columns) {
+    result[column.name] = '';
   }
 
-  const headerRow = rows[headerRowIndex].map((cell) => cell.trim());
-  const headers = headerRow.map(normalizeHeader);
+  for (const item of row.items) {
+    const nearest = columns.reduce<PdfColumn | null>(
+      (best, candidate) => {
+        if (!best) return candidate;
 
-  const dateIndex = headers.findIndex((header) =>
-    ['date', 'transtime', 'transactiontime', 'transactiondate', 'posteddate', 'valuedate', 'dateoftransaction', 'operationdate', 'dateposted'].includes(header)
+        return Math.abs(candidate.x - item.x) <
+          Math.abs(best.x - item.x)
+          ? candidate
+          : best;
+      },
+      null
+    );
+
+    if (!nearest) continue;
+
+    result[nearest.name] = [
+      result[nearest.name],
+      item.str,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+  }
+
+  return result;
+}
+
+function isOpayHeader(row: PdfRow): boolean {
+  const normalized = normalizeHeader(row.text);
+
+  return (
+    normalized.includes('transtime') &&
+    normalized.includes('description') &&
+    normalized.includes('debit') &&
+    normalized.includes('credit') &&
+    normalized.includes('balanceafter')
   );
+}
 
-  const descriptionIndex = headers.findIndex((header) =>
-    ['description', 'narration', 'details', 'memo', 'transaction', 'particulars', 'label'].includes(header)
-  );
+function parseOpayPdf(
+  pages: PdfRow[][]
+): ParsedTransaction[] {
+  const parsed: ParsedTransaction[] = [];
 
-  const debitIndex = headers.findIndex((header) =>
-    ['debit', 'withdrawal', 'outflow', 'debitamount', 'amountdebit'].includes(header)
-  );
+  let currentColumns: PdfColumn[] = [];
+  let currentSection: 'wallet' | 'savings' | 'unknown' = 'unknown';
 
-  const creditIndex = headers.findIndex((header) =>
-    ['credit', 'deposit', 'inflow', 'creditamount', 'amountcredit'].includes(header)
-  );
+  for (const pageRows of pages) {
+    for (const row of pageRows) {
+      const normalizedText = normalizeHeader(row.text);
 
-  const amountIndex = headers.findIndex((header) =>
-    ['amount', 'total', 'transactionamount', 'netamount', 'value'].includes(header)
-  );
+      // Keep the primary wallet section separate from savings.
+      if (normalizedText.includes('walletaccount')) {
+        currentSection = 'wallet';
+        currentColumns = [];
+        continue;
+      }
 
-  const typeIndex = headers.findIndex((header) =>
-    ['type', 'transactiontype', 'entrytype', 'direction'].includes(header)
-  );
+      if (normalizedText.includes('savingsaccount')) {
+        currentSection = 'savings';
+        currentColumns = [];
+        continue;
+      }
 
-  const referenceIndex = headers.findIndex((header) =>
-    ['reference', 'ref', 'transactionref', 'id', 'checknumber'].includes(header)
-  );
+      if (isOpayHeader(row)) {
+        currentColumns = findPdfColumnAnchors(row);
+        continue;
+      }
 
-  const parsed: Array<{
-    type: 'income' | 'expense';
-    amount: number;
-    date: string;
-    description: string;
-    reference: string | null;
-  }> = [];
+      if (!currentColumns.length) continue;
 
-  for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
-    const row = rows[rowIndex];
+      // Do not combine a separate savings account with the wallet.
+      if (currentSection === 'savings') continue;
 
-    const expectedDateValue = dateIndex >= 0 ? row[dateIndex] : '';
-    const expectedDescriptionValue = descriptionIndex >= 0 ? row[descriptionIndex] : '';
-    const rawTypeValue = typeIndex >= 0 ? row[typeIndex] : '';
+      const cells = assignPdfRowToColumns(row, currentColumns);
 
-    const debitValue = debitIndex >= 0 ? row[debitIndex] : '';
-    const creditValue = creditIndex >= 0 ? row[creditIndex] : '';
-    const amountValue = amountIndex >= 0 ? row[amountIndex] : '';
-    const referenceValue = referenceIndex >= 0 ? row[referenceIndex] : '';
+      const dateValue = cells.date || '';
+      const description = cells.description || '';
+      const debitValue = cells.debit || '';
+      const creditValue = cells.credit || '';
+      const reference = cells.reference || '';
 
-    const parsedDate = parseDateValue(expectedDateValue);
+      const date = parseDateValue(dateValue);
 
-    const rawAmountSource =
-      amountValue ||
-      (debitValue && !creditValue ? debitValue : '') ||
-      (creditValue && !debitValue ? creditValue : '') ||
-      '';
+      if (!date) continue;
 
-    const parsedAmount = parseDecimal(rawAmountSource);
+      // Balance and reference are deliberately never used as amounts.
+      const amountResult = parseAmountFromColumns(
+        debitValue,
+        creditValue
+      );
 
-    if (!parsedDate || parsedAmount === null || parsedAmount === 0) {
-      continue;
+      if (!amountResult) continue;
+
+      const transaction = createTransaction(
+        dateValue,
+        description,
+        amountResult,
+        reference
+      );
+
+      if (transaction) parsed.push(transaction);
     }
-
-    let transactionType: 'income' | 'expense' = 'income';
-    let finalAmount = Math.abs(parsedAmount);
-
-    const normalizedType = (rawTypeValue || '').toLowerCase();
-    const hasDebitSignal =
-      /debit|withdrawal|payment|expense|outflow|transferout|dr/.test(normalizedType) ||
-      (debitValue && !creditValue && parsedAmount > 0);
-
-    const hasCreditSignal =
-      /credit|deposit|income|inflow|transferin|cr/.test(normalizedType) ||
-      (creditValue && !debitValue && parsedAmount > 0);
-
-    if (hasDebitSignal && !hasCreditSignal) {
-      transactionType = 'expense';
-    } else if (hasCreditSignal && !hasDebitSignal) {
-      transactionType = 'income';
-    } else if (debitValue && !creditValue) {
-      transactionType = 'expense';
-    } else if (creditValue && !debitValue) {
-      transactionType = 'income';
-    } else if (parsedAmount < 0) {
-      transactionType = 'expense';
-      finalAmount = Math.abs(parsedAmount);
-    }
-
-    const description =
-      (expectedDescriptionValue || rawTypeValue || 'Imported transaction').trim() || 'Imported transaction';
-
-    parsed.push({
-      type: transactionType,
-      amount: finalAmount,
-      date: parsedDate,
-      description: description.slice(0, 180),
-      reference: referenceValue?.trim() ? referenceValue.trim().slice(0, 120) : null,
-    });
   }
 
   return parsed;
 }
 
+/* -------------------------------------------------------------------------- */
+/* IMPORT VALIDATION                                                           */
+/* -------------------------------------------------------------------------- */
+
+function validateTransactions(
+  transactions: ParsedTransaction[]
+): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+
+  if (!transactions.length) {
+    errors.push('No valid transactions were found.');
+    return { valid: false, errors };
+  }
+
+  const invalidAmounts = transactions.filter(
+    (transaction) =>
+      !Number.isFinite(transaction.amount) ||
+      transaction.amount <= 0
+  );
+
+  if (invalidAmounts.length) {
+    errors.push('Some transactions contain invalid amounts.');
+  }
+
+  const invalidDates = transactions.filter(
+    (transaction) => !parseDateValue(transaction.date)
+  );
+
+  if (invalidDates.length) {
+    errors.push('Some transactions contain invalid dates.');
+  }
+
+  // Prevent an unexpectedly large parsed batch from being inserted.
+  if (transactions.length > 10000) {
+    errors.push(
+      'More than 10,000 transactions were detected. Please split the statement into smaller files.'
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  };
+}
+
+function getImportSummary(transactions: ParsedTransaction[]) {
+  const income = transactions
+    .filter((transaction) => transaction.type === 'income')
+    .reduce((total, transaction) => total + transaction.amount, 0);
+
+  const expenses = transactions
+    .filter((transaction) => transaction.type === 'expense')
+    .reduce((total, transaction) => total + transaction.amount, 0);
+
+  return {
+    totalTransactions: transactions.length,
+    incomeTransactions: transactions.filter(
+      (transaction) => transaction.type === 'income'
+    ).length,
+    expenseTransactions: transactions.filter(
+      (transaction) => transaction.type === 'expense'
+    ).length,
+    totalIncome: Number(income.toFixed(2)),
+    totalExpenses: Number(expenses.toFixed(2)),
+    netMovement: Number((income - expenses).toFixed(2)),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* ROUTE                                                                        */
+/* -------------------------------------------------------------------------- */
+
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
+
     const file = formData.get('file');
-    const accountId = String(formData.get('account_id') || '').trim();
-    const currency = String(formData.get('currency') || 'NGN').trim().toUpperCase();
-    const password = String(formData.get('password') || '').trim();
+    const accountId = String(
+      formData.get('account_id') || ''
+    ).trim();
+
+    const currency = String(
+      formData.get('currency') || 'NGN'
+    )
+      .trim()
+      .toUpperCase();
+
+    const password = String(
+      formData.get('password') || ''
+    ).trim();
+
+    const action = String(
+      formData.get('action') || 'preview'
+    ).trim().toLowerCase();
+
+    if (!['preview', 'commit'].includes(action)) {
+      return NextResponse.json(
+        { error: 'Invalid import action.' },
+        { status: 400 }
+      );
+    }
 
     if (currency !== 'NGN') {
       return NextResponse.json(
@@ -472,6 +875,7 @@ export async function POST(request: NextRequest) {
     }
 
     const authClient = await createServerSupabaseClient();
+
     const {
       data: { user },
       error: authError,
@@ -487,8 +891,12 @@ export async function POST(request: NextRequest) {
     const fileName = file.name.toLowerCase();
     const mimeType = file.type.toLowerCase();
 
-    const isPdf = fileName.endsWith('.pdf') || mimeType.includes('pdf');
-    const isCsv = fileName.endsWith('.csv') || mimeType.includes('csv');
+    const isPdf =
+      fileName.endsWith('.pdf') || mimeType.includes('pdf');
+
+    const isCsv =
+      fileName.endsWith('.csv') || mimeType.includes('csv');
+
     const isSpreadsheet =
       fileName.endsWith('.xls') ||
       fileName.endsWith('.xlsx') ||
@@ -497,24 +905,58 @@ export async function POST(request: NextRequest) {
 
     if (!isPdf && !isCsv && !isSpreadsheet) {
       return NextResponse.json(
-        { error: 'Only PDF, CSV, XLS, and XLSX bank statements are supported for import right now.' },
+        {
+          error:
+            'Only PDF, CSV, XLS, and XLSX bank statements are supported.',
+        },
         { status: 400 }
       );
     }
 
-    const extractedText = isPdf
-      ? await extractPdfText(file, password)
-      : isSpreadsheet
-        ? await extractSpreadsheetText(file)
-        : await file.text();
-    const transactions = parseStatementText(extractedText);
-
-    if (!transactions.length) {
+    if (file.size > 15 * 1024 * 1024) {
       return NextResponse.json(
-        { error: 'No valid transactions were found in the uploaded statement file.' },
+        { error: 'The statement file cannot exceed 15 MB.' },
         { status: 400 }
       );
     }
+
+    let transactions: ParsedTransaction[] = [];
+
+    if (isPdf) {
+      const pages = await extractPdfPages(file, password);
+
+      const allRows = pages.flat();
+      const isOpay = allRows.some(isOpayHeader);
+
+      if (!isOpay) {
+        return NextResponse.json(
+          {
+            error:
+              'This PDF layout is not yet supported. We could not safely identify its transaction columns. Please use its CSV or Excel export if available.',
+          },
+          { status: 422 }
+        );
+      }
+
+      transactions = parseOpayPdf(pages);
+    } else {
+      const rows = await extractTabularRows(file);
+      transactions = parseTabularStatement(rows);
+    }
+
+    const validation = validateTransactions(transactions);
+
+    if (!validation.valid) {
+      return NextResponse.json(
+        {
+          error: validation.errors.join(' '),
+          errors: validation.errors,
+        },
+        { status: 422 }
+      );
+    }
+
+    const summary = getImportSummary(transactions);
 
     const supabase = createSupabaseAdmin();
 
@@ -526,17 +968,37 @@ export async function POST(request: NextRequest) {
         .eq('user_id', user.id)
         .maybeSingle();
 
-      if (accountError) {
-        throw accountError;
-      }
+      if (accountError) throw accountError;
 
       if (!account) {
         return NextResponse.json(
-          { error: 'The selected bank account does not belong to the signed-in user.' },
+          {
+            error:
+              'The selected bank account does not belong to the signed-in user.',
+          },
           { status: 403 }
         );
       }
     }
+
+    // Preview never writes to the database.
+    if (action === 'preview') {
+      return NextResponse.json({
+        action: 'preview',
+        source: 'statement_import',
+        fileName: file.name,
+        accountId,
+        currency,
+        summary,
+        transactions,
+      });
+    }
+
+    const sourceLabel = isPdf
+      ? 'PDF'
+      : isCsv
+        ? 'CSV'
+        : 'spreadsheet';
 
     const payload = transactions.map((transaction) => ({
       user_id: user.id,
@@ -545,33 +1007,52 @@ export async function POST(request: NextRequest) {
       amount_base: transaction.amount,
       currency,
       exchange_rate: 1,
-      category: transaction.type === 'income' ? 'Other income' : 'Other expense',
+      category:
+        transaction.type === 'income'
+          ? 'Other income'
+          : 'Other expense',
       description: transaction.description,
       date: transaction.date,
       account_id: accountId || null,
       status: 'completed',
       reference: transaction.reference,
-      notes: 'Imported from CSV statement',
+      notes: `Imported from ${sourceLabel} statement`,
       is_deleted: false,
       source: 'statement_import',
     }));
 
-    const { error } = await supabase.from('transactions').insert(payload);
+    // Insert in manageable batches.
+    const batchSize = 500;
 
-    if (error) {
-      throw error;
+    for (
+      let index = 0;
+      index < payload.length;
+      index += batchSize
+    ) {
+      const batch = payload.slice(index, index + batchSize);
+
+      const { error: insertError } = await supabase
+        .from('transactions')
+        .insert(batch);
+
+      if (insertError) throw insertError;
     }
 
     return NextResponse.json({
+      action: 'commit',
       inserted: payload.length,
       source: 'statement_import',
       accountId,
       currency,
+      summary,
     });
   } catch (error) {
     console.error('Bank statement import failed:', error);
 
-    if (error instanceof PdfPasswordRequiredError || error instanceof PdfPasswordIncorrectError) {
+    if (
+      error instanceof PdfPasswordRequiredError ||
+      error instanceof PdfPasswordIncorrectError
+    ) {
       return NextResponse.json(
         {
           code: error.code,
@@ -586,7 +1067,7 @@ export async function POST(request: NextRequest) {
         error:
           error instanceof Error
             ? error.message
-            : 'Unable to import the uploaded bank statement.',
+            : 'Unable to import the uploaded statement.',
       },
       { status: 500 }
     );

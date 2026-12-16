@@ -19,6 +19,8 @@ import {
   CreditCard,
   LockKeyhole,
   ArrowLeft,
+  Clock3,
+  Building2,
 } from 'lucide-react';
 
 type Currency = 'NGN' | 'XOF';
@@ -1385,6 +1387,23 @@ export default function Pricing() {
       ? isSuccessfulPayment(checkoutResult.status)
       : false;
 
+  const paymentStatusLabel = checkoutResult
+    ? checkoutResult.status
+        .replace(/[_-]/g, ' ')
+        .replace(/\b\w/g, (character) => character.toUpperCase())
+    : 'Awaiting payment';
+
+  const customerStatusMessage = paymentFailed
+    ? checkoutResult?.failureReason ||
+      checkoutResult?.processorResponse ||
+      checkoutResult?.message ||
+      'This payment could not be completed. Please try another payment method.'
+    : paymentSuccessful
+      ? 'Your payment has been received. Subscription activation will be completed after successful server-side verification and fulfilment.'
+      : authorizationType
+        ? 'Your bank requires additional verification before this payment can be completed.'
+        : 'Your payment request has been created. Follow the instructions below to complete your payment.';
+
   const transferAccountNumber = getValue(
     getFirstValue(
       getObjectValue(bankTransferDetails, 'account_number'),
@@ -1409,6 +1428,28 @@ export default function Pricing() {
 
   const hasTransferAccount =
     Boolean(transferAccountNumber && transferBankName);
+
+  const transferAccountBankName = getValue(
+    getFirstValue(
+      getObjectValue(bankTransferDetails, 'account_bank_name'),
+      transferBankName
+    )
+  );
+
+  const transferCustomerReference = getValue(
+    getFirstValue(
+      getObjectValue(bankTransferDetails, 'customer_reference'),
+      getObjectValue(bankTransferDetails, 'customerReference')
+    )
+  );
+
+  const transferReference = getValue(
+    getFirstValue(
+      getObjectValue(bankTransferDetails, 'reference'),
+      getObjectValue(bankTransferDetails, 'transfer_reference'),
+      getObjectValue(bankTransferDetails, 'transferReference')
+    )
+  );
 
   return (
     <>
@@ -1906,1022 +1947,996 @@ export default function Pricing() {
         </div>
       </section>
 
-      {/* Checkout Modal */}
-      {selectedPlan &&
-        selectedPlanDetails &&
-        selectedPrice && (
-          <div
-            className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-gray-950/60 px-4 py-6 backdrop-blur-sm"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) {
-                closeCheckout();
-              }
-            }}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="checkout-title"
-              className="relative my-auto w-full max-w-2xl bg-white shadow-2xl"
-            >
-              {/* Modal Header */}
-              <div className="flex items-start justify-between border-b border-gray-200 px-6 py-5 sm:px-8">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-900">
-                    Monietar Checkout
-                  </p>
-
-                  <h2
-                    id="checkout-title"
-                    className="mt-2 text-xl font-semibold tracking-tight text-gray-950"
-                  >
-                    {checkoutResult
-                      ? authorizationType
-                        ? 'Verify your payment'
-                        : paymentFailed
-                          ? 'Payment unsuccessful'
-                          : paymentSuccessful
-                            ? 'Payment confirmed'
-                            : paymentMethod === 'bank_transfer'
-                              ? 'Payment instructions'
-                              : 'Payment status'
-                      : 'Complete your details'}
-                  </h2>
-
-                  <p className="mt-1 text-xs text-gray-500">
-                    {selectedPlanDetails.name} ·{' '}
-                    {billingPeriod === 'yearly'
-                      ? 'Yearly billing'
-                      : 'Monthly billing'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={closeCheckout}
-                  disabled={submitting || authorizationLoading}
-                  aria-label="Close checkout"
-                  className="p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <X size={19} />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="max-h-[75vh] overflow-y-auto px-6 py-6 sm:px-8">
-                {!checkoutResult ? (
-                  <>
-                    {/* Order Summary */}
-                    <div className="mb-7 border border-gray-200 p-4">
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                            Selected plan
-                          </p>
-
-                          <p className="mt-2 text-sm font-semibold text-gray-950">
-                            {selectedPlanDetails.name}
-                          </p>
-
-                          <p className="mt-1 text-xs text-gray-500">
-                            {billingPeriod === 'yearly'
-                              ? 'Annual subscription'
-                              : 'Monthly subscription'}
-                          </p>
-                        </div>
-
-                        <div className="text-right">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                            Amount due
-                          </p>
-
-                          <p className="mt-2 text-xl font-semibold tracking-tight text-gray-950">
-                            {formatMoney(selectedPrice.amount, currency)}
-                          </p>
-
-                          <p className="mt-1 text-xs text-gray-500">
-                            {selectedPrice.period}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Currency Notice */}
-                    {currency === 'XOF' && (
-                      <div className="mb-6 flex gap-3 border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800">
-                        <AlertCircle
-                          size={17}
-                          className="mt-0.5 shrink-0"
-                        />
-
-                        <p>
-                          XOF bank transfer is not supported by the current
-                          integration. You can continue using card payment.
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Personal Details */}
-                    <div className="mb-5">
-                      <h3 className="text-sm font-semibold text-gray-950">
-                        Personal details
-                      </h3>
-
-                      <p className="mt-1 text-xs leading-5 text-gray-500">
-                        Enter your billing information to create your payment
-                        request.
-                      </p>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          First name *
-                        </label>
-
-                        <input
-                          value={customer.firstName}
-                          onChange={(event) =>
-                            updateCustomer('firstName', event.target.value)
-                          }
-                          autoComplete="given-name"
-                          placeholder="First name"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Last name *
-                        </label>
-
-                        <input
-                          value={customer.lastName}
-                          onChange={(event) =>
-                            updateCustomer('lastName', event.target.value)
-                          }
-                          autoComplete="family-name"
-                          placeholder="Last name"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Billing Address */}
-                    <div className="mb-5 mt-7">
-                      <h3 className="text-sm font-semibold text-gray-950">
-                        Billing address
-                      </h3>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Address line *
-                        </label>
-
-                        <input
-                          value={customer.address}
-                          onChange={(event) =>
-                            updateCustomer('address', event.target.value)
-                          }
-                          autoComplete="street-address"
-                          placeholder="Street address"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          City *
-                        </label>
-
-                        <input
-                          value={customer.city}
-                          onChange={(event) =>
-                            updateCustomer('city', event.target.value)
-                          }
-                          autoComplete="address-level2"
-                          placeholder="City"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          State / Province *
-                        </label>
-
-                        <input
-                          value={customer.state}
-                          onChange={(event) =>
-                            updateCustomer('state', event.target.value)
-                          }
-                          autoComplete="address-level1"
-                          placeholder="State or province"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Postal code{' '}
-                          <span className="font-normal text-gray-400">
-                            (optional)
-                          </span>
-                        </label>
-
-                        <input
-                          value={customer.postalCode}
-                          onChange={(event) =>
-                            updateCustomer('postalCode', event.target.value)
-                          }
-                          autoComplete="postal-code"
-                          placeholder="Postal code (optional)"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Country *
-                        </label>
-
-                        <input
-                          value={customer.country}
-                          onChange={(event) =>
-                            updateCustomer(
-                              'country',
-                              event.target.value.toUpperCase().slice(0, 2)
-                            )
-                          }
-                          autoComplete="country"
-                          maxLength={2}
-                          placeholder="NG"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm uppercase text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Phone */}
-                    <div className="mb-5 mt-7">
-                      <h3 className="text-sm font-semibold text-gray-950">
-                        Phone number
-                      </h3>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-[120px_1fr]">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Dial code *
-                        </label>
-
-                        <input
-                          value={customer.countryCode}
-                          onChange={(event) =>
-                            updateCustomer(
-                              'countryCode',
-                              event.target.value.replace(/\D/g, '').slice(0, 3)
-                            )
-                          }
-                          placeholder="234"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Phone number *
-                        </label>
-
-                        <input
-                          value={customer.phone}
-                          onChange={(event) =>
-                            updateCustomer(
-                              'phone',
-                              event.target.value.replace(/\D/g, '').slice(0, 10)
-                            )
-                          }
-                          autoComplete="tel-national"
-                          placeholder="8012345678"
-                          className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Payment Method */}
-                    <div className="mt-7">
-                      <h3 className="text-sm font-semibold text-gray-950">
-                        Payment method
-                      </h3>
-
-                      <p className="mt-1 text-xs leading-5 text-gray-500">
-                        Choose how you want to pay for your subscription.
-                      </p>
-
-                      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPaymentMethod('bank_transfer');
-                            setCheckoutError('');
-                          }}
-                          disabled={currency !== 'NGN'}
-                          className={`border p-4 text-left transition ${
-                            paymentMethod === 'bank_transfer'
-                              ? 'border-emerald-900 bg-emerald-50/50'
-                              : 'border-gray-200 hover:border-gray-400'
-                          } disabled:cursor-not-allowed disabled:opacity-40`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <Wallet
-                              size={19}
-                              className="text-emerald-900"
-                            />
-
-                            {paymentMethod === 'bank_transfer' && (
-                              <CheckCircle2
-                                size={17}
-                                className="text-emerald-800"
-                              />
-                            )}
-                          </div>
-
-                          <p className="mt-3 text-sm font-semibold text-gray-900">
-                            Bank transfer
-                          </p>
-
-                          <p className="mt-1 text-xs leading-5 text-gray-500">
-                            Receive a dedicated transfer account for this
-                            payment.
-                          </p>
-
-                          <span className="mt-3 inline-block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                            NGN only
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPaymentMethod('card');
-                            setCheckoutError('');
-                          }}
-                          className={`border p-4 text-left transition ${
-                            paymentMethod === 'card'
-                              ? 'border-emerald-900 bg-emerald-50/50'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <CreditCard
-                              size={19}
-                              className="text-emerald-900"
-                            />
-
-                            {paymentMethod === 'card' && (
-                              <CheckCircle2
-                                size={17}
-                                className="text-emerald-800"
-                              />
-                            )}
-                          </div>
-
-                          <p className="mt-3 text-sm font-semibold text-gray-900">
-                            Debit / credit card
-                          </p>
-
-                          <p className="mt-1 text-xs leading-5 text-gray-500">
-                            Pay securely using your supported bank card.
-                          </p>
-
-                          <span className="mt-3 inline-block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                            NGN and XOF
-                          </span>
-                        </button>
-                      </div>
-
-                      {paymentMethod === 'card' && (
-                        <div className="mt-5 border border-gray-200 p-4">
-                          <div className="flex items-center gap-2">
-                            <LockKeyhole
-                              size={16}
-                              className="text-emerald-900"
-                            />
-
-                            <p className="text-sm font-semibold text-gray-900">
-                              Card details
-                            </p>
-                          </div>
-
-                          <p className="mt-1 text-xs leading-5 text-gray-500">
-                            Your card information is encrypted in your browser
-                            before it is sent for payment processing.
-                          </p>
-
-                          <div className="mt-4">
-                            <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                              Card number *
-                            </label>
-
-                            <input
-                              value={card.number}
-                              onChange={(event) =>
-                                updateCard(
-                                  'number',
-                                  event.target.value
-                                    .replace(/\D/g, '')
-                                    .slice(0, 19)
-                                )
-                              }
-                              inputMode="numeric"
-                              autoComplete="cc-number"
-                              placeholder="1234 5678 9012 3456"
-                              className="w-full border border-gray-300 px-3 py-3 text-sm tracking-wider text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                            />
-                          </div>
-
-                          <div className="mt-4 grid grid-cols-3 gap-3">
-                            <div>
-                              <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                                Month *
-                              </label>
-
-                              <input
-                                value={card.expiryMonth}
-                                onChange={(event) =>
-                                  updateCard(
-                                    'expiryMonth',
-                                    event.target.value
-                                      .replace(/\D/g, '')
-                                      .slice(0, 2)
-                                  )
-                                }
-                                inputMode="numeric"
-                                autoComplete="cc-exp-month"
-                                placeholder="MM"
-                                className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                              />
-                            </div>
-
-                            <div>
-                              <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                                Year *
-                              </label>
-
-                              <input
-                                value={card.expiryYear}
-                                onChange={(event) =>
-                                  updateCard(
-                                    'expiryYear',
-                                    event.target.value
-                                      .replace(/\D/g, '')
-                                      .slice(0, 4)
-                                  )
-                                }
-                                inputMode="numeric"
-                                autoComplete="cc-exp-year"
-                                placeholder="YYYY"
-                                className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                              />
-                            </div>
-
-                            <div>
-                              <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                                CVV *
-                              </label>
-
-                              <input
-                                value={card.cvv}
-                                onChange={(event) =>
-                                  updateCard(
-                                    'cvv',
-                                    event.target.value
-                                      .replace(/\D/g, '')
-                                      .slice(0, 4)
-                                  )
-                                }
-                                inputMode="numeric"
-                                autoComplete="cc-csc"
-                                type="password"
-                                placeholder="•••"
-                                className="w-full border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-900"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="mt-4 flex items-start gap-2 border-t border-gray-100 pt-3">
-                            <ShieldCheck
-                              size={15}
-                              className="mt-0.5 shrink-0 text-emerald-800"
-                            />
-
-                            <p className="text-[10px] leading-5 text-gray-400">
-                              Card details are encrypted before transmission.
-                              Monietar does not store your full card number or
-                              CVV.
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {paymentMethod === 'bank_transfer' && (
-                        <div className="mt-4 border border-gray-200 p-4">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-10 w-10 items-center justify-center bg-gray-50 text-emerald-900">
-                              <Wallet size={19} />
-                            </div>
-
-                            <div>
-                              <p className="text-sm font-semibold text-gray-900">
-                                Bank transfer · NGN
-                              </p>
-
-                              <p className="mt-1 text-xs leading-5 text-gray-500">
-                                Transfer instructions will be provided after
-                                your payment request is initialized.
-                              </p>
-                            </div>
-
-                            <CheckCircle2
-                              size={18}
-                              className="ml-auto shrink-0 text-emerald-800"
-                            />
-                          </div>
-
-                          <div className="mt-4 border-t border-gray-100 pt-3">
-                            <p className="text-[10px] leading-5 text-gray-400">
-                              No card details are required. Use the account
-                              details generated specifically for this payment.
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Error */}
-                    {checkoutError && (
-                      <div
-                        role="alert"
-                        className="mt-5 flex gap-2 border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700"
-                      >
-                        <AlertCircle
-                          size={16}
-                          className="mt-0.5 shrink-0"
-                        />
-                        {checkoutError}
-                      </div>
-                    )}
-
-                    {/* Submit */}
-                    <button
-                      type="button"
-                      onClick={initializeCheckout}
-                      disabled={submitting}
-                      className="mt-7 flex w-full items-center justify-center gap-2 bg-emerald-950 px-5 py-4 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {submitting ? (
-                        <>
-                          <Loader2
-                            size={17}
-                            className="animate-spin"
-                          />
-                          Initialising payment...
-                        </>
-                      ) : (
-                        <>
-                          {paymentMethod === 'card'
-                            ? 'Continue to secure payment'
-                            : 'Continue to payment'}
-                          <ArrowUpRight size={17} />
-                        </>
-                      )}
-                    </button>
-
-                    <p className="mt-4 text-center text-[10px] leading-5 text-gray-400">
-                      Your subscription is activated only after payment
-                      verification and successful account fulfilment.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    {/* Payment Status */}
-                    <div
-                      className={`flex items-start gap-3 border p-4 ${
-                        paymentFailed
-                          ? 'border-red-100 bg-red-50'
-                          : paymentSuccessful
-                            ? 'border-emerald-100 bg-emerald-50'
-                            : 'border-amber-100 bg-amber-50'
-                      }`}
-                    >
-                      {paymentFailed ? (
-                        <AlertCircle
-                          size={21}
-                          className="mt-0.5 shrink-0 text-red-700"
-                        />
-                      ) : paymentSuccessful ? (
-                        <ShieldCheck
-                          size={21}
-                          className="mt-0.5 shrink-0 text-emerald-800"
-                        />
-                      ) : (
-                        <Loader2
-                          size={21}
-                          className="mt-0.5 shrink-0 animate-spin text-amber-700"
-                        />
-                      )}
-
-                      <div>
-                        <p
-                          className={`text-sm font-semibold ${
-                            paymentFailed
-                              ? 'text-red-950'
-                              : paymentSuccessful
-                                ? 'text-emerald-950'
-                                : 'text-amber-950'
-                          }`}
-                        >
-                          {paymentFailed
-                            ? 'Payment unsuccessful'
-                            : paymentSuccessful
-                              ? 'Payment confirmed'
-                              : authorizationType
-                                ? 'Additional verification required'
-                                : paymentMethod === 'bank_transfer'
-                                  ? 'Payment request created'
-                                  : 'Payment is being processed'}
-                        </p>
-
-                        <p
-                          className={`mt-1 text-xs leading-5 ${
-                            paymentFailed
-                              ? 'text-red-800'
-                              : paymentSuccessful
-                                ? 'text-emerald-800'
-                                : 'text-amber-800'
-                          }`}
-                        >
-                          {paymentFailed
-                            ? checkoutResult.processorResponse ||
-                              checkoutResult.failureReason ||
-                              checkoutResult.message ||
-                              'The payment provider could not complete this transaction. You can try again using another payment method.'
-                            : paymentSuccessful
-                              ? 'The payment provider has confirmed this transaction. Your subscription will be available once account fulfilment is completed.'
-                              : authorizationType
-                                ? 'Your bank requires an additional verification step before this payment can proceed.'
-                                : paymentMethod === 'bank_transfer'
-                                  ? 'Your payment request has been initialized. Follow the transfer instructions below to complete payment.'
-                                  : 'Your card payment has been submitted. Follow any additional verification instructions if requested.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Reference */}
-                    <div className="mt-5 border border-gray-200 p-4">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                        Payment reference
-                      </p>
-
-                      <div className="mt-2 flex items-center justify-between gap-3">
-                        <p className="break-all font-mono text-sm font-semibold text-gray-950">
-                          {checkoutResult.reference}
-                        </p>
-
-                        <button
-                          type="button"
-                          onClick={copyReference}
-                          className="flex shrink-0 items-center gap-1.5 border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-50"
-                        >
-                          {copied ? (
-                            <CheckCircle2 size={14} />
-                          ) : (
-                            <Copy size={14} />
-                          )}
-
-                          {copied ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Payment Amount */}
-                    <div className="mt-4 flex items-center justify-between border-b border-gray-200 py-4">
-                      <div>
-                        <p className="text-xs text-gray-500">
-                          Payment amount
-                        </p>
-
-                        <p className="mt-1 text-sm font-medium text-gray-950">
-                          {selectedPlanDetails.name}
-                        </p>
-                      </div>
-
-                      <p className="text-lg font-semibold text-gray-950">
-                        {formatMoney(
-                          checkoutResult.amount,
-                          checkoutResult.currency
-                        )}
-                      </p>
-                    </div>
-
-                    {/* PIN / OTP Authorization */}
-                    {authorizationType && (
-                      <div className="mt-6 border border-gray-200 p-4">
-                        <div className="flex items-center gap-2">
-                          <ShieldCheck
-                            size={17}
-                            className="text-emerald-900"
-                          />
-
-                          <h3 className="text-sm font-semibold text-gray-950">
-                            {authorizationType === 'pin'
-                              ? 'Enter your card PIN'
-                              : 'Verify with OTP'}
-                          </h3>
-                        </div>
-
-                        <p className="mt-2 text-xs leading-5 text-gray-500">
-                          {authorizationType === 'pin'
-                            ? 'Your bank requires your card PIN to authorize this payment. It will be encrypted before being sent.'
-                            : 'Enter the one-time verification code sent by your bank to complete this payment.'}
-                        </p>
-
-                        {authorizationType === 'pin' ? (
-                          <input
-                            type="password"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            maxLength={6}
-                            value={pin}
-                            onChange={(event) =>
-                              setPin(
-                                event.target.value
-                                  .replace(/\D/g, '')
-                                  .slice(0, 6)
-                              )
-                            }
-                            placeholder="Enter card PIN"
-                            className="mt-4 w-full border border-gray-300 px-3 py-3 text-sm tracking-widest text-gray-900 outline-none transition placeholder:tracking-normal placeholder:text-gray-400 focus:border-emerald-900"
-                          />
-                        ) : (
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={8}
-                            value={otp}
-                            onChange={(event) =>
-                              setOtp(
-                                event.target.value
-                                  .replace(/\D/g, '')
-                                  .slice(0, 8)
-                              )
-                            }
-                            placeholder="Enter verification code"
-                            className="mt-4 w-full border border-gray-300 px-3 py-3 text-sm tracking-widest text-gray-900 outline-none transition placeholder:tracking-normal placeholder:text-gray-400 focus:border-emerald-900"
-                          />
-                        )}
-
-                        {authorizationError && (
-                          <div
-                            role="alert"
-                            className="mt-3 flex gap-2 border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700"
-                          >
-                            <AlertCircle
-                              size={15}
-                              className="mt-0.5 shrink-0"
-                            />
-                            <span>{authorizationError}</span>
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={handleAuthorization}
-                          disabled={authorizationLoading}
-                          className="mt-4 flex w-full items-center justify-center gap-2 bg-emerald-950 px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {authorizationLoading ? (
-                            <>
-                              <Loader2
-                                size={16}
-                                className="animate-spin"
-                              />
-                              Verifying...
-                            </>
-                          ) : (
-                            <>
-                              Verify payment
-                              <ArrowUpRight size={16} />
-                            </>
-                          )}
-                        </button>
-
-                        <p className="mt-3 text-[10px] leading-5 text-gray-400">
-                          Never share your PIN or OTP with anyone. Monietar
-                          will not ask you to send these details outside this
-                          secure payment process.
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Bank Transfer Instructions */}
-                    {paymentMethod === 'bank_transfer' &&
-                      !paymentFailed && (
-                        <div className="mt-6">
-                          <h3 className="mb-3 text-sm font-semibold text-gray-950">
-                            Transfer instructions
-                          </h3>
-
-                          {hasTransferAccount ? (
-                            <div className="border border-gray-200 bg-gray-50 p-4">
-                              <div className="space-y-4">
-                                <div>
-                                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                                    Bank
-                                  </p>
-
-                                  <p className="mt-1 text-sm font-semibold text-gray-950">
-                                    {transferBankName}
-                                  </p>
-                                </div>
-
-                                <div className="border-t border-gray-200 pt-4">
-                                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                                    Account number
-                                  </p>
-
-                                  <div className="mt-1 flex items-center justify-between gap-3">
-                                    <p className="font-mono text-xl font-semibold tracking-wider text-gray-950">
-                                      {transferAccountNumber}
-                                    </p>
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyValue(transferAccountNumber)
-                                      }
-                                      className="flex shrink-0 items-center gap-1.5 border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-100"
-                                    >
-                                      <Copy size={14} />
-                                      Copy
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {transferAccountName && (
-                                  <div className="border-t border-gray-200 pt-4">
-                                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                                      Account name
-                                    </p>
-
-                                    <p className="mt-1 text-sm font-medium text-gray-950">
-                                      {transferAccountName}
-                                    </p>
-                                  </div>
-                                )}
-
-                                <div className="border-t border-gray-200 pt-4">
-                                  {renderTransferDetails(
-                                    bankTransferDetails
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ) : bankTransferDetails ? (
-                            <div className="border border-gray-200 bg-gray-50 p-4">
-                              {renderTransferDetails(
-                                bankTransferDetails
-                              )}
-                            </div>
-                          ) : (
-                            <div className="border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800">
-                              Your payment request has been created, but the
-                              payment provider did not return bank account
-                              details. Do not transfer funds until valid
-                              transfer instructions are available.
-                            </div>
-                          )}
-
-                          {Boolean(paymentInstruction) && (
-                            <div className="mt-4 border border-gray-200 p-4">
-                              <h4 className="mb-2 text-xs font-semibold text-gray-900">
-                                Payment instructions
-                              </h4>
-
-                              {renderTransferDetails(paymentInstruction)}
-                            </div>
-                          )}
-
-                          {Boolean(checkoutResult.additionalFields) && (
-                            <div className="mt-4 border border-gray-200 p-4">
-                              <h4 className="mb-2 text-xs font-semibold text-gray-900">
-                                Additional payment details
-                              </h4>
-
-                              {renderTransferDetails(
-                                checkoutResult.additionalFields
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                    {/* Card Payment Status */}
-                    {paymentMethod === 'card' &&
-                      !paymentFailed &&
-                      !paymentSuccessful &&
-                      !authorizationType && (
-                        <div className="mt-6 border border-gray-200 bg-gray-50 p-4">
-                          <div className="flex items-start gap-3">
-                            <CreditCard
-                              size={18}
-                              className="mt-0.5 shrink-0 text-emerald-900"
-                            />
-
-                            <div>
-                              <p className="text-sm font-semibold text-gray-900">
-                                Card payment submitted
-                              </p>
-
-                              <p className="mt-1 text-xs leading-5 text-gray-500">
-                                Your card payment is awaiting confirmation
-                                from the payment provider. You can check the
-                                payment result using your reference.
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                    {/* Failed Payment Guidance */}
-                    {paymentFailed && (
-                      <div className="mt-5 border border-red-100 bg-red-50 p-4">
-                        <p className="text-sm font-semibold text-red-950">
-                          What you can do
-                        </p>
-
-                        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-red-800">
-                          <li>Check your payment details and try again.</li>
-                          <li>
-                            If your bank declined the transaction, contact
-                            your bank for assistance.
-                          </li>
-                          <li>
-                            Use another payment method if the issue continues.
-                          </li>
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* Expiry */}
-                    {paymentExpiry && (
-                      <p className="mt-4 text-[10px] leading-5 text-gray-400">
-                        Payment request expiry:{' '}
-                        {new Date(paymentExpiry).toLocaleString()}
-                      </p>
-                    )}
-
-                    {/* Payment Result Link */}
-                    <a
-                      href={`/dashboard/billing/payment-result?reference=${encodeURIComponent(
-                        checkoutResult.reference
-                      )}`}
-                      className="mt-7 flex w-full items-center justify-center gap-2 bg-emerald-950 px-5 py-4 text-sm font-semibold text-white transition hover:bg-emerald-900"
-                    >
-                      Check payment status
-                      <ExternalLink size={16} />
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCheckoutResult(null);
-                        setCheckoutError('');
-                        setAuthorizationError('');
-                        setPin('');
-                        setOtp('');
-                        setCard(initialCard);
-                      }}
-                      disabled={authorizationLoading}
-                      className="mt-3 flex w-full items-center justify-center gap-2 border border-gray-200 px-5 py-3 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
-                    >
-                      <ArrowLeft size={15} />
-                      Back to billing details
-                    </button>
-
-                    <p className="mt-4 text-center text-[10px] leading-5 text-gray-400">
-                      Your subscription is not active until the payment
-                      provider confirms payment and account fulfilment is
-                      completed.
-                    </p>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+      {selectedPlan !== null && (
+         <div
+           className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-gray-950/60 px-4 py-6 backdrop-blur-sm"
+           role="dialog"
+           aria-modal="true"
+           aria-labelledby="checkout-title"
+         >
+           <div className="relative my-auto w-full max-w-2xl bg-white shadow-2xl">
+             <div className="flex items-start justify-between border-b border-gray-200 px-6 py-5 sm:px-8">
+               <div>
+                 <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-900">
+                   Monietar checkout
+                 </span>
+ 
+                 <h2
+                   id="checkout-title"
+                   className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-gray-950"
+                 >
+                   {checkoutResult
+                     ? authorizationType
+                       ? 'Verify your card'
+                       : paymentFailed
+                         ? 'Payment status'
+                         : 'Payment instructions'
+                     : 'Complete your details'}
+                 </h2>
+ 
+                 <p className="mt-1 text-xs leading-5 text-gray-500">
+                   {plans[selectedPlan].name} ·{' '}
+                   {billingPeriod === 'monthly'
+                     ? 'Monthly billing'
+                     : 'Yearly billing'}
+                 </p>
+               </div>
+ 
+               <button
+                 type="button"
+                 onClick={closeCheckout}
+                 disabled={submitting || authorizationLoading}
+                 aria-label="Close checkout"
+                 className="flex h-9 w-9 items-center justify-center text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40"
+               >
+                 <X className="h-5 w-5" />
+               </button>
+             </div>
+ 
+             <div className="max-h-[75vh] overflow-y-auto px-6 py-6 sm:px-8">
+               {checkoutResult ? (
+                 <div>
+                   {/* Customer-facing payment status */}
+                   <div
+                     className={`flex items-start gap-3 border p-4 ${
+                       paymentFailed
+                         ? 'border-red-200 bg-red-50'
+                         : paymentSuccessful
+                           ? 'border-emerald-900/15 bg-emerald-900/[0.035]'
+                           : 'border-amber-200 bg-amber-50'
+                     }`}
+                   >
+                     {paymentFailed ? (
+                       <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+                     ) : paymentSuccessful ? (
+                       <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                     ) : (
+                       <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                     )}
+ 
+                     <div>
+                       <p
+                         className={`text-sm font-semibold ${
+                           paymentFailed
+                             ? 'text-red-900'
+                             : paymentSuccessful
+                               ? 'text-emerald-900'
+                               : 'text-amber-900'
+                         }`}
+                       >
+                         {paymentStatusLabel}
+                       </p>
+ 
+                       <p className="mt-1 text-xs leading-5 text-gray-700">
+                         {paymentFailed
+                           ? customerStatusMessage
+                           : paymentSuccessful
+                             ? customerStatusMessage
+                             : authorizationType
+                               ? customerStatusMessage
+                               : customerStatusMessage}
+                       </p>
+                     </div>
+                   </div>
+ 
+                   {checkoutResult.reference && (
+                     <div className="mt-6 border border-gray-200 p-4">
+                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">
+                         Payment reference
+                       </p>
+ 
+                       <div className="mt-2 flex items-center justify-between gap-3">
+                         <code className="break-all text-sm font-semibold text-gray-950">
+                           {checkoutResult.reference}
+                         </code>
+ 
+                         <button
+                           type="button"
+                           onClick={copyReference}
+                           className="flex shrink-0 items-center gap-2 text-xs font-medium text-emerald-900 hover:text-emerald-700"
+                         >
+                           <Copy className="h-3.5 w-3.5" />
+                           {copied
+                             ? 'Copied'
+                             : 'Copy'}
+                         </button>
+                       </div>
+                     </div>
+                   )}
+ 
+                   {checkoutResult.amount !== undefined && (
+                     <div className="mt-4 flex items-center justify-between border-b border-gray-200 py-4">
+                       <span className="text-xs text-gray-500">
+                         Payment amount
+                       </span>
+ 
+                       <span className="text-lg font-semibold text-gray-950">
+                         {checkoutResult.currency === 'NGN' ? '₦' : ''}
+                         {Number(checkoutResult.amount).toLocaleString()}
+                         {checkoutResult.currency === 'XOF' ? ' XOF' : ''}
+                       </span>
+                     </div>
+                   )}
+ 
+                   {/* Card PIN / OTP authorization */}
+                   {paymentMethod === 'card' &&
+                     authorizationType &&
+                     !paymentFailed && (
+                       <div className="mt-6 border border-emerald-900/20 p-5">
+                         <div className="flex items-center gap-3">
+                           <LockKeyhole className="h-5 w-5 text-emerald-900" />
+ 
+                           <div>
+                             <h3 className="text-sm font-semibold text-gray-950">
+                               {authorizationType === 'pin'
+                                 ? 'Enter your card PIN'
+                                 : 'Enter your bank verification code'}
+                             </h3>
+ 
+                             <p className="mt-1 text-xs leading-5 text-gray-500">
+                               {authorizationType === 'pin'
+                                 ? 'Your bank requires your card PIN to approve this payment. Enter the PIN associated with the card you are using.'
+                                 : 'Your bank has sent a one-time password (OTP) to the mobile number registered with your bank card. Enter that code below to approve this payment.'}
+                             </p>
+                           </div>
+                         </div>
+ 
+                         <form
+                           onSubmit={handleAuthorization}
+                           className="mt-5 space-y-4"
+                         >
+                           {authorizationType === 'pin' ? (
+                             <label className="block">
+                               <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                 Card PIN
+                               </span>
+ 
+                               <input
+                                 type="password"
+                                 inputMode="numeric"
+                                 autoComplete="off"
+                                 maxLength={6}
+                                 required
+                                 value={pin}
+                                 onChange={(event) =>
+                                   setPin(
+                                     event.target.value.replace(/\D/g, '')
+                                   )
+                                 }
+                                 placeholder="Enter your 4–6 digit card PIN"
+                                 className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                               />
+ 
+                               <span className="mt-2 block text-[10px] leading-5 text-gray-400">
+                                 Enter your card PIN, not your Monietar
+                                 password or mobile banking app password.
+                               </span>
+                             </label>
+                           ) : (
+                             <label className="block">
+                               <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                 One-time password (OTP)
+                               </span>
+ 
+                               <input
+                                 type="text"
+                                 inputMode="numeric"
+                                 autoComplete="one-time-code"
+                                 maxLength={8}
+                                 required
+                                 value={otp}
+                                 onChange={(event) =>
+                                   setOtp(
+                                     event.target.value.replace(/\D/g, '')
+                                   )
+                                 }
+                                 placeholder="Enter the OTP sent by your bank"
+                                 className="w-full border border-gray-300 px-4 py-3 text-sm tracking-[0.2em] outline-none transition focus:border-emerald-900"
+                               />
+ 
+                               <span className="mt-2 block text-[10px] leading-5 text-gray-400">
+                                 Check SMS messages on the phone number
+                                 registered with your bank card. The code
+                                 may expire, so use the latest OTP received.
+                               </span>
+                             </label>
+                           )}
+ 
+                           {authorizationError && (
+                             <div
+                               role="alert"
+                               className="border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
+                             >
+                               {authorizationError}
+                             </div>
+                           )}
+ 
+                           <button
+                             type="submit"
+                             disabled={
+                               authorizationLoading ||
+                               (authorizationType === 'pin' &&
+                                 !/^\d{4,6}$/.test(pin)) ||
+                               (authorizationType === 'otp' &&
+                                 !/^\d{4,8}$/.test(otp))
+                             }
+                             className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                           >
+                             {authorizationLoading ? (
+                               <>
+                                 <Loader2 className="h-4 w-4 animate-spin" />
+                                 Verifying your payment...
+                               </>
+                             ) : (
+                               <>
+                                 Confirm and continue
+                                 <ArrowUpRight className="h-4 w-4" />
+                               </>
+                             )}
+                           </button>
+ 
+                           <p className="text-[10px] leading-5 text-gray-400">
+                             Your authorization details are encrypted and
+                             submitted securely for payment processing.
+                             Monietar does not save your card PIN or OTP.
+                           </p>
+                         </form>
+                       </div>
+                     )}
+ 
+                   {/* Failed card payment guidance */}
+                   {paymentMethod === 'card' && paymentFailed && (
+                     <div className="mt-6 border border-red-200 bg-red-50 p-5">
+                       <h3 className="text-sm font-semibold text-red-900">
+                         What can you do next?
+                       </h3>
+ 
+                       <ul className="mt-3 space-y-2 text-xs leading-5 text-red-800">
+                         <li>
+                           • Check that your card details are correct.
+                         </li>
+                         <li>
+                           • Make sure your account has enough funds.
+                         </li>
+                         <li>
+                           • Contact your bank if your card was declined.
+                         </li>
+                         <li>
+                           • You can restart checkout using another card or
+                           an available payment method.
+                         </li>
+                       </ul>
+ 
+                       <p className="mt-4 text-[10px] leading-5 text-red-700">
+                         Your subscription has not been activated because this
+                         payment was unsuccessful. If your account was debited,
+                         contact your bank and share the payment reference
+                         above with Monietar support.
+                       </p>
+                     </div>
+                   )}
+ 
+                   {/* Bank transfer instructions */}
+                   {paymentMethod === 'bank_transfer' &&
+                     hasTransferAccount &&
+                     !paymentFailed && (
+                       <div className="mt-6 border border-emerald-900/20">
+                         <div className="border-b border-emerald-900/15 bg-emerald-900/[0.035] px-4 py-4">
+                           <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
+                             Bank transfer
+                           </p>
+ 
+                           <h3 className="mt-1 text-base font-semibold text-gray-950">
+                             Transfer to this account
+                           </h3>
+ 
+                           <p className="mt-1 text-xs leading-5 text-gray-500">
+                             Use the account details below to complete your
+                             payment.
+                           </p>
+                         </div>
+ 
+                         <div className="space-y-5 p-4">
+                           <div>
+                             <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                               Bank name
+                             </p>
+ 
+                             <p className="mt-1 text-sm font-semibold text-gray-950">
+                               {transferAccountBankName}
+                             </p>
+                           </div>
+ 
+                           <div className="border-y border-gray-200 py-4">
+                             <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                               Account number
+                             </p>
+ 
+                             <div className="mt-2 flex items-center justify-between gap-3">
+                               <p className="break-all font-mono text-2xl font-bold tracking-[0.06em] text-gray-950">
+                                 {transferAccountNumber}
+                               </p>
+ 
+                               <button
+                                 type="button"
+                                 onClick={() =>
+                                   copyValue(transferAccountNumber)
+                                 }
+                                 className="flex shrink-0 items-center gap-2 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+                               >
+                                 <Copy className="h-4 w-4" />
+                                 {copied
+                                   ? 'Copied'
+                                   : 'Copy'}
+                               </button>
+                             </div>
+                           </div>
+ 
+                           {transferAccountName && (
+                             <div>
+                               <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                 Account name
+                               </p>
+ 
+                               <p className="mt-1 text-sm font-semibold text-gray-950">
+                                 {transferAccountName}
+                               </p>
+                             </div>
+                           )}
+ 
+                           {transferCustomerReference && (
+                             <div>
+                               <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                 Customer reference
+                               </p>
+ 
+                               <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                                 {transferCustomerReference}
+                               </p>
+                             </div>
+                           )}
+ 
+                           {transferReference && (
+                             <div>
+                               <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                                 Transfer reference
+                               </p>
+ 
+                               <p className="mt-1 break-all font-mono text-sm font-semibold text-gray-950">
+                                 {transferReference}
+                               </p>
+                             </div>
+                           )}
+                         </div>
+                       </div>
+                     )}
+ 
+                   {paymentMethod === 'bank_transfer' &&
+                     !hasTransferAccount &&
+                     !paymentFailed &&
+                     !paymentSuccessful && (
+                       <div className="mt-6 border border-amber-200 bg-amber-50 p-4">
+                         <p className="text-xs font-semibold text-amber-900">
+                           Bank account details are not available yet
+                         </p>
+ 
+                         <p className="mt-2 text-xs leading-5 text-amber-800">
+                           We have received your payment request, but the
+                           account number and bank name were not returned.
+                           Do not make a transfer until the actual account
+                           details are available. Keep your payment reference
+                           for support.
+                         </p>
+                       </div>
+                     )}
+ 
+                   {/* Card status when no additional authorization is required */}
+                   {paymentMethod === 'card' &&
+                     !authorizationType &&
+                     !paymentFailed && (
+                       <div
+                         className={`mt-6 border p-4 ${
+                           paymentSuccessful
+                             ? 'border-emerald-900/15 bg-emerald-900/[0.035]'
+                             : 'border-gray-200 bg-gray-50'
+                         }`}
+                       >
+                         <div className="flex items-start gap-3">
+                           {paymentSuccessful ? (
+                             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                           ) : (
+                             <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-emerald-900" />
+                           )}
+ 
+                           <div>
+                             <p className="text-xs font-semibold text-gray-900">
+                               {paymentSuccessful
+                                 ? 'Payment verified'
+                                 : 'Awaiting payment confirmation'}
+                             </p>
+ 
+                             <p className="mt-2 text-xs leading-5 text-gray-600">
+                               {customerStatusMessage}
+                             </p>
+                           </div>
+                         </div>
+                       </div>
+                     )}
+ 
+                   {paymentInstruction && !paymentFailed && (
+                     <div className="mt-5 border border-gray-200 bg-gray-50 p-4">
+                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                         {paymentMethod === 'card'
+                           ? 'Payment instructions'
+                           : 'Transfer instructions'}
+                       </p>
+ 
+                       <div className="mt-2 text-xs leading-6 text-gray-700">
+                         {renderTransferDetails(paymentInstruction)}
+                       </div>
+                     </div>
+                   )}
+ 
+                   {paymentMethod === 'card' && (
+                     <div className="mt-4 text-[10px] leading-5 text-gray-400">
+                       Payment status: {paymentStatusLabel}
+                     </div>
+                   )}
+ 
+                   <p className="mt-6 text-xs leading-6 text-gray-500">
+                     {paymentSuccessful
+                       ? 'Your payment has been verified. Subscription activation will be completed after fulfilment.'
+                       : paymentFailed
+                         ? 'This payment was unsuccessful. Your subscription has not been activated.'
+                         : 'Your subscription is not active until your payment has been verified and fulfilment has completed successfully.'}
+                   </p>
+ 
+                   {paymentExpiry && (
+                     <p className="mt-3 text-[10px] text-gray-400">
+                       Payment request expiry:{' '}
+                       {new Date(paymentExpiry).toLocaleString()}
+                     </p>
+                   )}
+                 </div>
+               ) : (
+                 <>
+                   <div className="mb-6 flex items-center justify-between border-b border-gray-200 pb-5">
+                     <div>
+                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">
+                         Selected plan
+                       </p>
+ 
+                       <p className="mt-1 text-sm font-semibold text-gray-950">
+                         {plans[selectedPlan].name}
+                       </p>
+                     </div>
+ 
+                     <div className="text-right">
+                       <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">
+                         Amount due
+                       </p>
+ 
+                       <p className="mt-1 text-lg font-semibold text-gray-950">
+                         {currency === 'NGN' ? '₦' : ''}
+                         {selectedPrice?.amount.toLocaleString()}
+                         {currency === 'XOF' ? ' CFA' : ''}
+                         <span className="ml-1 text-xs font-normal text-gray-400">
+                           {selectedPrice?.period}
+                         </span>
+                       </p>
+                     </div>
+                   </div>
+ 
+                   <form
+                     onSubmit={(event) => {
+                       event.preventDefault();
+                       void initializeCheckout();
+                     }}
+                     className="space-y-5"
+                   >
+                     <div>
+                       <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                         Personal details
+                       </p>
+ 
+                       <div className="grid gap-4 sm:grid-cols-2">
+                         <label className="block">
+                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                             First name
+                           </span>
+ 
+                           <input
+                             required
+                             autoComplete="given-name"
+                             value={customer.firstName}
+                             onChange={(event) =>
+                               updateCustomer(
+                                 'firstName',
+                                 event.target.value
+                               )
+                             }
+                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                             placeholder="First name"
+                           />
+                         </label>
+ 
+                         <label className="block">
+                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                             Last name
+                           </span>
+ 
+                           <input
+                             required
+                             autoComplete="family-name"
+                             value={customer.lastName}
+                             onChange={(event) =>
+                               updateCustomer(
+                                 'lastName',
+                                 event.target.value
+                               )
+                             }
+                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                             placeholder="Last name"
+                           />
+                         </label>
+                       </div>
+                     </div>
+ 
+                     <div>
+                       <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                         Billing address
+                       </p>
+ 
+                       <div className="space-y-4">
+                         <label className="block">
+                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                             Address line
+                           </span>
+ 
+                           <input
+                             required
+                             autoComplete="address-line1"
+                             value={customer.address}
+                             onChange={(event) =>
+                               updateCustomer(
+                                 'address',
+                                 event.target.value
+                               )
+                             }
+                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                             placeholder="Street address"
+                           />
+                         </label>
+ 
+                         <div className="grid gap-4 sm:grid-cols-2">
+                           <label className="block">
+                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                               City
+                             </span>
+ 
+                             <input
+                               required
+                               autoComplete="address-level2"
+                               value={customer.city}
+                               onChange={(event) =>
+                                 updateCustomer(
+                                   'city',
+                                   event.target.value
+                                 )
+                               }
+                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                               placeholder="City"
+                             />
+                           </label>
+ 
+                           <label className="block">
+                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                               State / Province
+                             </span>
+ 
+                             <input
+                               required
+                               autoComplete="address-level1"
+                               value={customer.state}
+                               onChange={(event) =>
+                                 updateCustomer(
+                                   'state',
+                                   event.target.value
+                                 )
+                               }
+                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                               placeholder="State"
+                             />
+                           </label>
+                         </div>
+ 
+                         <div className="grid gap-4 sm:grid-cols-2">
+                           <label className="block">
+                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                               Postal code{' '}
+                               <span className="font-normal text-gray-400">
+                                 (optional)
+                               </span>
+                             </span>
+ 
+                             <input
+                               autoComplete="postal-code"
+                               value={customer.postalCode}
+                               onChange={(event) =>
+                                 updateCustomer(
+                                   'postalCode',
+                                   event.target.value
+                                 )
+                               }
+                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                               placeholder="Postal code (optional)"
+                             />
+                           </label>
+ 
+                           <label className="block">
+                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                               Country code
+                             </span>
+ 
+                             <input
+                               required
+                               maxLength={2}
+                               autoComplete="country"
+                               value={customer.country}
+                               onChange={(event) =>
+                                 updateCustomer(
+                                   'country',
+                                   event.target.value.toUpperCase()
+                                 )
+                               }
+                               className="w-full border border-gray-300 px-3 py-3 text-sm uppercase outline-none transition focus:border-emerald-900"
+                               placeholder="NG"
+                             />
+                           </label>
+                         </div>
+                       </div>
+                     </div>
+ 
+                     <div>
+                       <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                         Phone number
+                       </p>
+ 
+                       <div className="grid grid-cols-[110px_1fr] gap-3">
+                         <label className="block">
+                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                             Dial code
+                           </span>
+ 
+                           <input
+                             required
+                             inputMode="numeric"
+                             value={customer.countryCode}
+                             onChange={(event) =>
+                               updateCustomer(
+                                 'countryCode',
+                                 event.target.value
+                               )
+                             }
+                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                             placeholder="234"
+                           />
+                         </label>
+ 
+                         <label className="block">
+                           <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                             Phone number
+                           </span>
+ 
+                           <input
+                             required
+                             inputMode="numeric"
+                             autoComplete="tel-national"
+                             value={customer.phone}
+                             onChange={(event) =>
+                               updateCustomer(
+                                 'phone',
+                                 event.target.value
+                               )
+                             }
+                             className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                             placeholder="8012345678"
+                           />
+                         </label>
+                       </div>
+                     </div>
+ 
+                     <div>
+                       <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+                         Payment method
+                       </p>
+ 
+                       <div className="grid grid-cols-2 gap-3">
+                         <button
+                           type="button"
+                           disabled={currency !== 'NGN'}
+                           onClick={() => setPaymentMethod('bank_transfer')}
+                           className={`flex items-center gap-3 border p-4 text-left transition ${
+                             paymentMethod === 'bank_transfer'
+                               ? 'border-emerald-900 bg-emerald-900/[0.035]'
+                               : 'border-gray-200 hover:border-gray-400'
+                           } disabled:cursor-not-allowed disabled:opacity-40`}
+                         >
+                           <Building2
+                             className={`h-5 w-5 shrink-0 ${
+                               paymentMethod === 'bank_transfer'
+                                 ? 'text-emerald-900'
+                                 : 'text-gray-400'
+                             }`}
+                           />
+ 
+                           <span>
+                             <span className="block text-xs font-semibold text-gray-900">
+                               Bank transfer
+                             </span>
+ 
+                             <span className="mt-1 block text-[10px] text-gray-500">
+                               NGN only
+                             </span>
+                           </span>
+                         </button>
+ 
+                         <button
+                           type="button"
+                           onClick={() => setPaymentMethod('card')}
+                           className={`flex items-center gap-3 border p-4 text-left transition ${
+                             paymentMethod === 'card'
+                               ? 'border-emerald-900 bg-emerald-900/[0.035]'
+                               : 'border-gray-200 hover:border-gray-400'
+                           }`}
+                         >
+                           <CreditCard
+                             className={`h-5 w-5 shrink-0 ${
+                               paymentMethod === 'card'
+                                 ? 'text-emerald-900'
+                                 : 'text-gray-400'
+                             }`}
+                           />
+ 
+                           <span>
+                             <span className="block text-xs font-semibold text-gray-900">
+                               Debit / Credit card
+                             </span>
+ 
+                             <span className="mt-1 block text-[10px] text-gray-500">
+                               NGN and XOF
+                             </span>
+                           </span>
+                         </button>
+                       </div>
+ 
+                       {paymentMethod === 'card' && (
+                         <div className="mt-5 space-y-4 border border-gray-200 p-4">
+                           <div>
+                             <p className="text-xs font-semibold text-gray-900">
+                               Card details
+                             </p>
+ 
+                             <p className="mt-1 text-[10px] leading-5 text-gray-500">
+                               Your card information is encrypted in your
+                               browser before being sent to Monietar's payment
+                               server.
+                             </p>
+                           </div>
+ 
+                           <label className="block">
+                             <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                               Card number
+                             </span>
+ 
+                             <input
+                               required
+                               type="text"
+                               inputMode="numeric"
+                               autoComplete="cc-number"
+                               maxLength={23}
+                               value={card.number}
+                               onChange={(event) =>
+                                 updateCard(
+                                   'number',
+                                   event.target.value.replace(/[^\d\s-]/g, '')
+                                 )
+                               }
+                               className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                               placeholder="0000 0000 0000 0000"
+                             />
+                           </label>
+ 
+                           <div className="grid grid-cols-3 gap-3">
+                             <label className="block">
+                               <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                 Expiry month
+                               </span>
+ 
+                               <input
+                                 required
+                                 type="text"
+                                 inputMode="numeric"
+                                 autoComplete="cc-exp-month"
+                                 maxLength={2}
+                                 value={card.expiryMonth}
+                                 onChange={(event) =>
+                                   updateCard(
+                                     'expiryMonth',
+                                     event.target.value.replace(/\D/g, '')
+                                   )
+                                 }
+                                 className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                 placeholder="MM"
+                               />
+                             </label>
+ 
+                             <label className="block">
+                               <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                 Expiry year
+                               </span>
+ 
+                               <input
+                                 required
+                                 type="text"
+                                 inputMode="numeric"
+                                 autoComplete="cc-exp-year"
+                                 maxLength={4}
+                                 value={card.expiryYear}
+                                 onChange={(event) =>
+                                   updateCard(
+                                     'expiryYear',
+                                     event.target.value.replace(/\D/g, '')
+                                   )
+                                 }
+                                 className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                 placeholder="YY"
+                               />
+                             </label>
+ 
+                             <label className="block">
+                               <span className="mb-1.5 block text-xs font-medium text-gray-700">
+                                 CVV
+                               </span>
+ 
+                               <input
+                                 required
+                                 type="password"
+                                 inputMode="numeric"
+                                 autoComplete="cc-csc"
+                                 maxLength={4}
+                                 value={card.cvv}
+                                 onChange={(event) =>
+                                   updateCard(
+                                     'cvv',
+                                     event.target.value.replace(/\D/g, '')
+                                   )
+                                 }
+                                 className="w-full border border-gray-300 px-3 py-3 text-sm outline-none transition focus:border-emerald-900"
+                                 placeholder="•••"
+                               />
+                             </label>
+                           </div>
+ 
+                           <p className="text-[10px] leading-5 text-gray-400">
+                             Card details are not saved in your Monietar
+                             account. Your bank may request additional
+                             authentication to complete the payment.
+                           </p>
+                         </div>
+                       )}
+ 
+                       {paymentMethod === 'bank_transfer' && (
+                         <div className="mt-4 border border-gray-200 bg-gray-50 p-4">
+                           <p className="text-xs font-semibold text-gray-900">
+                             Nigerian bank transfer
+                           </p>
+ 
+                           <p className="mt-1 text-xs leading-5 text-gray-500">
+                             Flutterwave will generate a payment account for
+                             your subscription. Transfer the exact amount
+                             displayed using the account details provided
+                             after checkout.
+                           </p>
+                         </div>
+                       )}
+ 
+                       {currency === 'XOF' &&
+                         paymentMethod === 'card' && (
+                           <p className="mt-3 text-[10px] leading-5 text-gray-500">
+                             XOF checkout uses card payment. Bank transfer is
+                             currently available for NGN only.
+                           </p>
+                         )}
+                     </div>
+ 
+                     {checkoutError && (
+                       <div
+                         role="alert"
+                         className="border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
+                       >
+                         {checkoutError}
+                       </div>
+                     )}
+ 
+                     <button
+                       type="submit"
+                       disabled={
+                         submitting ||
+                         (currency !== 'NGN' &&
+                           paymentMethod === 'bank_transfer')
+                       }
+                       className="flex w-full items-center justify-center gap-2 bg-emerald-900 px-5 py-4 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                     >
+                       {submitting ? (
+                         <>
+                           <Loader2 className="h-4 w-4 animate-spin" />
+                           {paymentMethod === 'card'
+                             ? 'Securing card payment...'
+                             : 'Initialising payment...'}
+                         </>
+                       ) : (
+                         <>
+                           {paymentMethod === 'card'
+                             ? 'Pay with card'
+                             : 'Continue to payment'}
+                           <ArrowUpRight className="h-4 w-4" />
+                         </>
+                       )}
+                     </button>
+ 
+                     <p className="text-center text-[10px] leading-5 text-gray-400">
+                       Payment confirmation is handled by Flutterwave. Your
+                       subscription is activated only after payment
+                       verification and successful fulfilment.
+                     </p>
+                   </form>
+                 </>
+               )}
+ 
+               {checkoutError && checkoutResult && (
+                 <div
+                   role="alert"
+                   className="mt-5 border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700"
+                 >
+                   {checkoutError}
+                 </div>
+               )}
+ 
+               {checkoutResult && (
+                 <button
+                   type="button"
+                   onClick={closeCheckout}
+                   disabled={authorizationLoading}
+                   className="mt-6 w-full border border-gray-300 px-5 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-gray-700 transition hover:border-gray-500 hover:text-gray-950 disabled:opacity-50"
+                 >
+                   {paymentFailed ? 'Close' : 'Close'}
+                 </button>
+               )}
+             </div>
+           </div>
+         </div>
+       )}
     </>
   );
 }
