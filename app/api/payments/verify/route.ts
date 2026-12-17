@@ -16,6 +16,7 @@ type FlutterwaveCharge = {
   currency: string;
   reference: string;
   status: ChargeStatus;
+  customer_id?: string;
   refunded?: boolean;
   settled?: boolean;
   created_datetime?: string;
@@ -27,21 +28,43 @@ type FlutterwaveChargeResponse = {
   data: FlutterwaveCharge;
 };
 
+type FlutterwaveChargeListResponse = {
+  status: string;
+  message?: string;
+  data: FlutterwaveCharge[];
+  meta?: {
+    page_info?: {
+      total?: number;
+      current_page?: number;
+      total_pages?: number;
+    };
+  };
+};
+
+type PaymentOrder = {
+  id: string;
+  user_id: string;
+  reference: string;
+  provider: string;
+  provider_charge_id: string | null;
+  amount: number | string;
+  currency: string;
+  status: string;
+  paid_at: string | null;
+  fulfilled_at: string | null;
+  metadata: Record<string, unknown> | null;
+  provider_response: Record<string, any> | null;
+};
+
 function errorResponse(message: string, status = 400) {
   return NextResponse.json(
-    { success: false, message },
+    { success: false, verified: false, message },
     { status }
   );
 }
 
-function amountsMatch(
-  expected: number,
-  received: number
-): boolean {
-  if (
-    !Number.isFinite(expected) ||
-    !Number.isFinite(received)
-  ) {
+function amountsMatch(expected: number, received: number): boolean {
+  if (!Number.isFinite(expected) || !Number.isFinite(received)) {
     return false;
   }
 
@@ -85,6 +108,23 @@ async function fulfilVerifiedPayment(
   }
 }
 
+function pendingResponse(
+  order: PaymentOrder,
+  message = 'Your transfer has not been confirmed yet. Please check again shortly.'
+) {
+  return NextResponse.json({
+    success: false,
+    verified: false,
+    message,
+    payment: {
+      reference: order.reference,
+      amount: order.amount,
+      currency: order.currency,
+      status: 'pending',
+    },
+  });
+}
+
 export async function POST(request: NextRequest) {
   try {
     // 1. Authenticate the user.
@@ -96,10 +136,7 @@ export async function POST(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return errorResponse(
-        'Please sign in to continue.',
-        401
-      );
+      return errorResponse('Please sign in to continue.', 401);
     }
 
     // 2. Read and validate the payment reference.
@@ -120,11 +157,24 @@ export async function POST(request: NextRequest) {
     }
 
     // 3. Find the payment order belonging to this user.
-    const { data: order, error: orderError } =
+    const { data: orderData, error: orderError } =
       await supabaseAdmin
         .from('payment_orders')
         .select(
-          'id, user_id, reference, provider, provider_charge_id, amount, currency, status, paid_at, fulfilled_at'
+          `
+            id,
+            user_id,
+            reference,
+            provider,
+            provider_charge_id,
+            amount,
+            currency,
+            status,
+            paid_at,
+            fulfilled_at,
+            metadata,
+            provider_response
+          `
         )
         .eq('reference', reference)
         .eq('user_id', user.id)
@@ -132,10 +182,7 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
 
     if (orderError) {
-      console.error(
-        'Payment order lookup failed:',
-        orderError
-      );
+      console.error('Payment order lookup failed:', orderError);
 
       return errorResponse(
         'Unable to retrieve your payment order.',
@@ -143,12 +190,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!order) {
-      return errorResponse(
-        'Payment order not found.',
-        404
-      );
+    if (!orderData) {
+      return errorResponse('Payment order not found.', 404);
     }
+
+    const order = orderData as PaymentOrder;
 
     // 4. If already successful, retry fulfilment if necessary.
     // The database fulfilment function is idempotent.
@@ -182,7 +228,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Do not attempt to reactivate terminal unsuccessful orders.
+    // Do not reactivate terminal unsuccessful orders.
     if (
       order.status === 'failed' ||
       order.status === 'cancelled' ||
@@ -206,21 +252,143 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (!order.provider_charge_id) {
-      return errorResponse(
-        'The payment provider has not returned a charge ID yet. Please try again shortly.',
-        409
-      );
+    let chargeId = order.provider_charge_id;
+    let listedCharge: FlutterwaveCharge | null = null;
+    let expectedCustomerId: string | null = null;
+
+    // 5. Handle bank transfers that do not have a charge ID yet.
+    //
+    // Flutterwave creates a virtual account before the incoming
+    // transfer becomes a charge. Therefore, provider_charge_id
+    // being null at initialization is expected for this flow.
+    if (!chargeId) {
+      const metadata = order.metadata ?? {};
+      const providerResponse = order.provider_response ?? {};
+
+      const isBankTransfer =
+        metadata.payment_method === 'bank_transfer' ||
+        providerResponse.payment_flow === 'virtual_account';
+
+      if (!isBankTransfer) {
+        return errorResponse(
+          'The payment provider has not returned a charge ID yet. Please try again shortly.',
+          409
+        );
+      }
+
+      const virtualAccountId =
+        providerResponse.virtual_account?.data?.id;
+
+      expectedCustomerId =
+        typeof providerResponse.customer_id === 'string'
+          ? providerResponse.customer_id
+          : typeof providerResponse.virtual_account?.data?.customer_id ===
+              'string'
+            ? providerResponse.virtual_account.data.customer_id
+            : null;
+
+      const virtualAccountReference =
+        providerResponse.virtual_account?.data?.reference;
+
+      const transferReference =
+        providerResponse.bank_transfer?.reference;
+
+      // Do not query or verify against an unrelated virtual account.
+      if (
+        typeof virtualAccountId !== 'string' ||
+        !virtualAccountId.startsWith('van_') ||
+        virtualAccountReference !== order.reference ||
+        transferReference !== order.reference
+      ) {
+        console.error('Invalid saved virtual account details:', {
+          reference: order.reference,
+          virtualAccountId,
+          virtualAccountReference,
+          transferReference,
+        });
+
+        return errorResponse(
+          'The saved bank transfer details could not be validated. Please contact support.',
+          409
+        );
+      }
+
+      if (!expectedCustomerId) {
+        console.error('Missing Flutterwave customer ID:', {
+          reference: order.reference,
+        });
+
+        return errorResponse(
+          'The saved bank transfer customer details could not be validated. Please contact support.',
+          409
+        );
+      }
+
+      // 6. Ask Flutterwave for charges belonging to this exact
+      // virtual account and payment reference.
+      const params = new URLSearchParams({
+        virtual_account_id: virtualAccountId,
+        reference: order.reference,
+        page: '1',
+        size: '20',
+      });
+
+      const traceId = crypto.randomUUID();
+
+      const chargeListResponse =
+        await flutterwaveRequest<FlutterwaveChargeListResponse>(
+          `/charges?${params.toString()}`,
+          {
+            method: 'GET',
+            headers: {
+              'X-Trace-Id': traceId,
+            },
+          }
+        );
+
+      if (
+        !chargeListResponse ||
+        chargeListResponse.status !== 'success' ||
+        !Array.isArray(chargeListResponse.data)
+      ) {
+        console.error('Invalid Flutterwave charge list response:', {
+          reference: order.reference,
+          virtualAccountId,
+          responseStatus: chargeListResponse?.status,
+          responseMessage: chargeListResponse?.message,
+        });
+
+        return errorResponse(
+          'Unable to check your bank transfer with Flutterwave right now. Please try again shortly.',
+          502
+        );
+      }
+
+      // Match the exact Monietar reference. Never fulfil using
+      // another charge from the same virtual account.
+      listedCharge =
+        chargeListResponse.data.find(
+          (item) =>
+            item &&
+            item.reference === order.reference &&
+            typeof item.id === 'string' &&
+            item.id.length > 0
+        ) ?? null;
+
+      // No matching incoming transfer yet. Leave the order pending.
+      if (!listedCharge) {
+        return pendingResponse(order);
+      }
+
+      chargeId = listedCharge.id;
     }
 
-    // 5. Retrieve the charge directly from Flutterwave V4.
-    // IMPORTANT: flutterwaveRequest returns the full API response,
-    // so the actual charge is inside response.data.
+    // 7. Retrieve the individual charge directly from Flutterwave.
     const traceId = crypto.randomUUID();
 
     const chargeResponse =
       await flutterwaveRequest<FlutterwaveChargeResponse>(
-        `/charges/${encodeURIComponent(order.provider_charge_id)}`,
+        `/charges/${encodeURIComponent(chargeId)}`,
         {
           method: 'GET',
           headers: {
@@ -241,7 +409,7 @@ export async function POST(request: NextRequest) {
     ) {
       console.error('Invalid Flutterwave charge response:', {
         reference: order.reference,
-        providerChargeId: order.provider_charge_id,
+        providerChargeId: chargeId,
         responseStatus: chargeResponse?.status,
         responseMessage: chargeResponse?.message,
         hasChargeData: Boolean(charge),
@@ -255,9 +423,9 @@ export async function POST(request: NextRequest) {
 
     const chargeStatus: ChargeStatus = charge.status;
 
-    // 6. Verify charge identity and financial details.
+    // 8. Verify charge identity and financial details.
     const identityMatches =
-      String(charge.id) === String(order.provider_charge_id) &&
+      String(charge.id) === String(chargeId) &&
       charge.reference === order.reference;
 
     const financialDetailsMatch =
@@ -268,16 +436,44 @@ export async function POST(request: NextRequest) {
       charge.currency?.toUpperCase() ===
         order.currency?.toUpperCase();
 
-    if (!identityMatches || !financialDetailsMatch) {
+    // For virtual-account transfers, verify the Flutterwave
+    // customer ID against the customer saved at initialization.
+    const customerMatches =
+      !expectedCustomerId ||
+      charge.customer_id === expectedCustomerId;
+
+    // The list result and retrieved charge must also agree.
+    const listedChargeMatches =
+      !listedCharge ||
+      (
+        listedCharge.id === charge.id &&
+        listedCharge.reference === charge.reference &&
+        amountsMatch(
+          Number(listedCharge.amount),
+          Number(charge.amount)
+        ) &&
+        listedCharge.currency?.toUpperCase() ===
+          charge.currency?.toUpperCase()
+      );
+
+    if (
+      !identityMatches ||
+      !financialDetailsMatch ||
+      !customerMatches ||
+      !listedChargeMatches
+    ) {
       console.error('Payment verification mismatch:', {
         reference: order.reference,
-        expectedChargeId: order.provider_charge_id,
+        expectedChargeId: chargeId,
         receivedChargeId: charge.id,
         expectedAmount: order.amount,
         receivedAmount: charge.amount,
         expectedCurrency: order.currency,
         receivedCurrency: charge.currency,
+        expectedCustomerId,
+        receivedCustomerId: charge.customer_id,
         receivedReference: charge.reference,
+        listedChargeMatches,
       });
 
       return errorResponse(
@@ -286,13 +482,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 7. A refunded charge must never grant access.
+    // 9. A refunded charge must never grant access.
     if (charge.refunded) {
       const { error: refundUpdateError } =
         await supabaseAdmin
           .from('payment_orders')
           .update({
             status: 'refunded',
+            provider_charge_id: charge.id,
             provider_response: charge,
           })
           .eq('id', order.id)
@@ -311,13 +508,13 @@ export async function POST(request: NextRequest) {
         verified: false,
         message: 'This payment has been refunded.',
         payment: {
-          reference,
+          reference: order.reference,
           status: 'refunded',
         },
       });
     }
 
-    // 8. Map Flutterwave V4 statuses to our payment statuses.
+    // 10. Map Flutterwave V4 statuses to our payment statuses.
     const statusMap: Record<ChargeStatus, string> = {
       succeeded: 'succeeded',
       pending: 'pending',
@@ -329,6 +526,7 @@ export async function POST(request: NextRequest) {
 
     const updatePayload: Record<string, unknown> = {
       status: newStatus,
+      provider_charge_id: charge.id,
       provider_response: charge,
     };
 
@@ -336,7 +534,7 @@ export async function POST(request: NextRequest) {
       updatePayload.paid_at = new Date().toISOString();
     }
 
-    // 9. Update only the user's still-pending order.
+    // 11. Update only the user's still-pending order.
     const { data: updatedOrder, error: updateError } =
       await supabaseAdmin
         .from('payment_orders')
@@ -361,7 +559,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 10. Handle concurrent verification requests.
+    // 12. Handle concurrent verification requests.
     if (!updatedOrder) {
       const { data: latestOrder, error: latestError } =
         await supabaseAdmin
@@ -415,14 +613,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 11. Return the appropriate response for non-successful charges.
+    // 13. Handle charges that have not succeeded.
     if (chargeStatus !== 'succeeded') {
       return NextResponse.json({
         success: false,
         verified: false,
         message:
           chargeStatus === 'pending'
-            ? 'Your payment is still processing.'
+            ? 'Your transfer has been received but is still processing.'
             : chargeStatus === 'failed'
               ? 'Your payment was unsuccessful.'
               : 'This payment was cancelled.',
@@ -430,7 +628,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 12. Fulfil the successfully verified payment.
+    // 14. Fulfil only the successfully verified payment.
     const fulfilment = await fulfilVerifiedPayment(
       updatedOrder.id,
       updatedOrder.reference
@@ -458,6 +656,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
+        verified: false,
         message:
           'Unable to verify payment at this time. Please try again.',
       },
