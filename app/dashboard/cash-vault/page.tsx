@@ -119,6 +119,15 @@ type CardDetails = {
   cvv: string;
 };
 
+type BankTransferDetails = {
+  amount: number | string | null;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  expiry: string | null;
+  instructions: string | null;
+};
+
 const periods: PeriodKey[] = [
   'This month',
   'Today',
@@ -664,7 +673,8 @@ export default function CashVaultPage() {
   const [pendingPaymentReference, setPendingPaymentReference] =
     useState<string | null>(null);
 
-  const [paymentDetails, setPaymentDetails] = useState<string | null>(null);
+  const [paymentDetails, setPaymentDetails] =
+    useState<BankTransferDetails | null>(null);
   const [bankTransferReady, setBankTransferReady] = useState(false);
 
   const refreshData = async (userId: string) => {
@@ -1497,35 +1507,23 @@ export default function CashVaultPage() {
 
         setBankTransferReady(hasTransferDetails);
 
-        setPaymentDetails(
-          JSON.stringify(
-            {
-              reference,
-              amount:
-                transferDetails?.amount ??
-                payment.amount ??
-                null,
-              bank_name: bankName ?? null,
-              account_name: accountName,
-              account_number: accountNumber ?? null,
-              expiry:
-                transferDetails?.account_expiration_datetime ??
-                transferDetails?.expiry ??
-                transferDetails?.expires_at ??
-                transferDetails?.expiry_time ??
-                null,
-              instructions:
-                transferDetails?.note ??
-                transferDetails?.instructions ??
-                transferDetails?.instruction ??
-                null,
-              additional_details:
-                hasTransferDetails ? undefined : transferDetails ?? payment,
-            },
+        setPaymentDetails({
+          amount: transferDetails?.amount ?? payment.amount ?? null,
+          bankName: bankName ?? '',
+          accountName: accountName ?? '',
+          accountNumber: accountNumber ? String(accountNumber) : '',
+          expiry:
+            transferDetails?.account_expiration_datetime ??
+            transferDetails?.expiry ??
+            transferDetails?.expires_at ??
+            transferDetails?.expiry_time ??
             null,
-            2
-          )
-        );
+          instructions:
+            transferDetails?.note ??
+            transferDetails?.instructions ??
+            transferDetails?.instruction ??
+            null,
+        });
 
         setPurchaseNotice(
           hasTransferDetails
@@ -1832,62 +1830,172 @@ async function submitCardAuthorization() {
         )}
 
         {purchaseNotice && (
-          <div className="mb-6 flex items-start justify-between gap-4 border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-800">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-start gap-2">
-                <Info size={17} className="mt-0.5 shrink-0" />
-                <p>{purchaseNotice}</p>
-              </div>
-
-              {paymentDetails && (
-                <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-words border border-blue-200 bg-white p-3 text-xs text-gray-800">
-                  {paymentDetails}
-                </pre>
-              )}
-
-              {pendingPaymentReference && (
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <span className="text-xs text-blue-700">
-                    Reference: {pendingPaymentReference}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      verifyPayment(pendingPaymentReference, false)
-                    }
-                    disabled={saving}
-                    className="inline-flex h-9 items-center gap-2 bg-blue-800 px-4 text-xs font-medium text-white hover:bg-blue-900 disabled:opacity-60"
-                  >
-                    {saving ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <RefreshCw size={14} />
-                    )}
-                    Check payment
-                  </button>
+          <div
+            className={`mb-6 border px-5 py-5 sm:px-6 ${
+              bankTransferReady
+                ? 'border-emerald-200 bg-emerald-50'
+                : 'border-amber-200 bg-amber-50'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <div
+                  className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center ${
+                    bankTransferReady
+                      ? 'bg-emerald-900 text-white'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {bankTransferReady ? (
+                    <Landmark size={17} />
+                  ) : (
+                    <Info size={17} />
+                  )}
                 </div>
-              )}
-
-              {pendingPaymentReference && !bankTransferReady && paymentDetails && (
-                <p className="mt-2 text-xs text-red-700">
-                  Bank account details were not complete. Do not make a
-                  transfer until valid account details are provided.
-                </p>
-              )}
+                <div className="min-w-0">
+                  <p
+                    className={`text-sm font-semibold ${
+                      bankTransferReady ? 'text-emerald-950' : 'text-amber-950'
+                    }`}
+                  >
+                    {bankTransferReady
+                      ? 'Your transfer account is ready'
+                      : 'Bank transfer details unavailable'}
+                  </p>
+                  <p
+                    className={`mt-1 text-sm leading-6 ${
+                      bankTransferReady ? 'text-emerald-900' : 'text-amber-900'
+                    }`}
+                  >
+                    {purchaseNotice}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPurchaseNotice(null);
+                  setPaymentDetails(null);
+                }}
+                aria-label="Dismiss notice"
+                className={`shrink-0 ${
+                  bankTransferReady
+                    ? 'text-emerald-800 hover:text-emerald-950'
+                    : 'text-amber-800 hover:text-amber-950'
+                }`}
+              >
+                <X size={17} />
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setPurchaseNotice(null);
-                setPaymentDetails(null);
-              }}
-              aria-label="Dismiss notice"
-              className="shrink-0"
-            >
-              <X size={16} />
-            </button>
+            {paymentDetails && bankTransferReady && (
+              <div className="mt-5 border border-emerald-200 bg-white">
+                <div className="flex flex-col gap-1 border-b border-gray-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <div>
+                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                      Transfer amount
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tracking-tight text-emerald-950">
+                      {paymentDetails.amount !== null
+                        ? formatCurrency(Number(paymentDetails.amount), 'NGN')
+                        : 'Amount shown at checkout'}
+                    </p>
+                  </div>
+                  <span className="inline-flex w-fit items-center gap-1.5 border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800">
+                    <Check size={13} /> Awaiting transfer
+                  </span>
+                </div>
+
+                <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
+                  <div className="sm:col-span-2">
+                    <p className="text-xs text-gray-500">Bank name</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-900">
+                      {paymentDetails.bankName}
+                    </p>
+                  </div>
+
+                  <div className="border border-gray-200 p-3">
+                    <p className="text-xs text-gray-500">Account number</p>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <p className="text-lg font-semibold tracking-wide text-gray-950">
+                        {paymentDetails.accountNumber}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigator.clipboard?.writeText(paymentDetails.accountNumber)
+                        }
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-emerald-200 px-2.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
+                      >
+                        <Receipt size={13} /> Copy
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border border-gray-200 p-3">
+                    <p className="text-xs text-gray-500">Account name</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-900">
+                      {paymentDetails.accountName || 'Monietar'}
+                    </p>
+                  </div>
+
+                  {paymentDetails.expiry && (
+                    <div className="sm:col-span-2">
+                      <p className="text-xs text-gray-500">Account expires</p>
+                      <p className="mt-1 flex items-center gap-2 text-sm font-medium text-gray-800">
+                        <Clock3 size={15} className="text-emerald-800" />
+                        {Number.isNaN(Date.parse(paymentDetails.expiry))
+                          ? paymentDetails.expiry
+                          : new Date(paymentDetails.expiry).toLocaleString('en-NG', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                              timeZone: BUSINESS_TIME_ZONE,
+                            })}
+                      </p>
+                    </div>
+                  )}
+
+                  {paymentDetails.instructions && (
+                    <div className="sm:col-span-2 border-l-2 border-emerald-700 bg-emerald-50 px-3 py-2.5">
+                      <p className="text-xs font-medium text-emerald-900">Transfer instruction</p>
+                      <p className="mt-1 text-sm text-emerald-900">
+                        {paymentDetails.instructions}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {pendingPaymentReference && (
+                  <div className="flex flex-col gap-3 border-t border-gray-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <div>
+                      <p className="text-xs text-gray-500">Payment reference</p>
+                      <p className="mt-0.5 text-sm font-medium text-gray-800">
+                        {pendingPaymentReference}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => verifyPayment(pendingPaymentReference, false)}
+                      disabled={saving}
+                      className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      {saving ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={14} />
+                      )}
+                      Check payment
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pendingPaymentReference && !bankTransferReady && paymentDetails && (
+              <p className="mt-3 text-xs font-medium text-red-700">
+                Do not transfer money until valid bank account details are provided.
+              </p>
+            )}
           </div>
         )}
 
