@@ -1263,18 +1263,10 @@ export default function CashVaultPage() {
   ) {
     const actionType = getActionType(payment);
 
-    const redirectUrl =
-      payment?.redirectUrl ??
-      payment?.redirect_url ??
-      payment?.nextAction?.redirectUrl ??
-      payment?.nextAction?.redirect_url ??
-      payment?.next_action?.redirect_url;
-
-    if (redirectUrl) {
-      window.location.assign(redirectUrl);
-      return;
-    }
-
+    // A redirect URL may be present even while the provider is asking for
+    // another authorization step. Never follow that URL until PIN/OTP
+    // challenges have been handled. In particular, requires_otp must keep
+    // the customer in checkout so they can submit the OTP.
     if (
       actionType.includes('requires_pin') ||
       actionType === 'pin'
@@ -1302,6 +1294,19 @@ export default function CashVaultPage() {
       setError(
         'The payment provider requires an additional authorization step that could not be identified. The payment remains pending; check its status again or contact support.'
       );
+      return;
+    }
+
+    const redirectUrl =
+      payment?.redirectUrl ??
+      payment?.redirect_url ??
+      payment?.nextAction?.redirectUrl ??
+      payment?.nextAction?.redirect_url ??
+      payment?.next_action?.redirectUrl ??
+      payment?.next_action?.redirect_url;
+
+    if (redirectUrl) {
+      window.location.assign(redirectUrl);
       return;
     }
 
