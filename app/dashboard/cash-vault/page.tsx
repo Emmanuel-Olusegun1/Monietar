@@ -23,6 +23,10 @@ import {
   Info,
   Check,
   RefreshCw,
+  CreditCard,
+  Landmark,
+  KeyRound,
+  Smartphone,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -30,6 +34,8 @@ import { createClient } from '@/lib/supabase/client';
 type TransactionType = 'income' | 'expense';
 type Currency = 'NGN' | 'XOF';
 type PurchaseType = 'vault' | 'capacity';
+type PaymentMethod = 'card' | 'bank_transfer';
+type AuthorizationType = 'pin' | 'otp' | null;
 
 type Transaction = {
   id: string;
@@ -107,6 +113,13 @@ type CustomerDetails = {
   phone: string;
 };
 
+type CardDetails = {
+  number: string;
+  expiryMonth: string;
+  expiryYear: string;
+  cvv: string;
+};
+
 const periods: PeriodKey[] = [
   'This month',
   'Today',
@@ -133,6 +146,13 @@ const INITIAL_CUSTOMER: CustomerDetails = {
   postalCode: '',
   countryCode: '+234',
   phone: '',
+};
+
+const INITIAL_CARD: CardDetails = {
+  number: '',
+  expiryMonth: '',
+  expiryYear: '',
+  cvv: '',
 };
 
 function isSupportedCurrency(
@@ -204,7 +224,7 @@ function getLagosCalendarDate() {
 function startOfWeek(date: Date) {
   const result = new Date(date);
   const day = result.getDay();
-  result.setDate(result.getDate() + (day === 0 ? -6 : 1 - day));
+  result.setDate(day === 0 ? result.getDate() - 6 : result.getDate() + 1 - day);
   return result;
 }
 
@@ -257,8 +277,7 @@ function getIncome(transactions: Transaction[]) {
     .filter((transaction) => transaction.type === 'income')
     .reduce(
       (total, transaction) =>
-        total +
-        toNumber(transaction.amount_base ?? transaction.amount),
+        total + toNumber(transaction.amount_base ?? transaction.amount),
       0
     );
 }
@@ -268,8 +287,7 @@ function getExpenses(transactions: Transaction[]) {
     .filter((transaction) => transaction.type === 'expense')
     .reduce(
       (total, transaction) =>
-        total +
-        toNumber(transaction.amount_base ?? transaction.amount),
+        total + toNumber(transaction.amount_base ?? transaction.amount),
       0
     );
 }
@@ -296,6 +314,119 @@ function getPlanLabel(plan: string | null | undefined) {
   if (plan === 'growing_merchant') return 'Growing Merchant';
   if (plan === 'borderless_pro') return 'Borderless Pro';
   return 'Starter';
+}
+
+function generatePaymentNonce(length = 12) {
+  const characters =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+  const randomValues = crypto.getRandomValues(new Uint8Array(length));
+
+  return Array.from(
+    randomValues,
+    (value) => characters[value % characters.length]
+  ).join('');
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+
+  return btoa(binary);
+}
+
+async function encryptPaymentValue(value: string, nonce: string) {
+  const encryptionKey = process.env.NEXT_PUBLIC_FLUTTERWAVE_ENCRYPTION_KEY;
+
+  if (!encryptionKey) {
+    throw new Error(
+      'Payment encryption is not configured. Please contact support.'
+    );
+  }
+
+  const keyBytes = Uint8Array.from(
+    atob(encryptionKey),
+    (character) => character.charCodeAt(0)
+  );
+
+  if (keyBytes.length !== 32) {
+    throw new Error('The payment encryption key must contain 32 bytes.');
+  }
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+
+  const encrypted = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv: new TextEncoder().encode(nonce),
+    },
+    key,
+    new TextEncoder().encode(value)
+  );
+
+  return arrayBufferToBase64(encrypted);
+}
+
+function getActionType(payment: any): string {
+  const action =
+    payment?.nextAction ??
+    payment?.next_action ??
+    payment?.authorize ??
+    payment?.authorization ??
+    null;
+
+  const type =
+    action?.type ??
+    action?.action ??
+    action?.authorization?.type ??
+    payment?.authorization?.type ??
+    '';
+
+  return String(type).toLowerCase().replace(/[\s-]+/g, '_');
+}
+
+function getBankTransferDetails(payment: any) {
+  return (
+    payment?.bankTransfer ??
+    payment?.bank_transfer ??
+    payment?.nextAction?.bankTransfer ??
+    payment?.nextAction?.bank_transfer ??
+    payment?.next_action?.bankTransfer ??
+    payment?.next_action?.bank_transfer ??
+    payment?.paymentInstruction ??
+    payment?.payment_instruction ??
+    null
+  );
+}
+
+function getVerifiedStatus(result: any) {
+  const payment = result?.payment ?? result?.data?.payment ?? result?.data;
+
+  const status = String(
+    payment?.status ??
+      result?.status ??
+      payment?.payment_status ??
+      result?.paymentStatus ??
+      ''
+  ).toLowerCase();
+
+  return (
+    result?.verified === true ||
+    result?.paid === true ||
+    payment?.verified === true ||
+    payment?.paid === true ||
+    ['successful', 'success', 'completed', 'paid'].includes(status)
+  );
 }
 
 function VaultMetric({
@@ -431,7 +562,20 @@ export default function CashVaultPage() {
   const [customer, setCustomer] =
     useState<CustomerDetails>(INITIAL_CUSTOMER);
 
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>('bank_transfer');
+
+  const [card, setCard] = useState<CardDetails>(INITIAL_CARD);
+  const [authorizationType, setAuthorizationType] =
+    useState<AuthorizationType>(null);
+  const [pin, setPin] = useState('');
+  const [otp, setOtp] = useState('');
+
+  const [pendingPaymentReference, setPendingPaymentReference] =
+    useState<string | null>(null);
+
   const [paymentDetails, setPaymentDetails] = useState<string | null>(null);
+  const [bankTransferReady, setBankTransferReady] = useState(false);
 
   const refreshData = async (userId: string) => {
     const [
@@ -536,14 +680,10 @@ export default function CashVaultPage() {
 
     const subscriptionIsCurrent =
       currentSubscription?.status === 'active' &&
-      (
-        !currentSubscription.ends_at ||
-        new Date(currentSubscription.ends_at).getTime() > Date.now()
-      );
+      (!currentSubscription.ends_at ||
+        new Date(currentSubscription.ends_at).getTime() > Date.now());
 
-    setSubscription(
-      subscriptionIsCurrent ? currentSubscription : null
-    );
+    setSubscription(subscriptionIsCurrent ? currentSubscription : null);
 
     setSelectedVaultId((current) => {
       if (current && vaultResult.data?.some((vault) => vault.id === current)) {
@@ -608,9 +748,10 @@ export default function CashVaultPage() {
 
   const planName = getPlanLabel(subscription?.plan);
 
-  const activeVaultCapacity = activeVault?.capacity_limit === null
-    ? null
-    : toNumber(activeVault?.capacity_limit ?? STARTER_VAULT_CAPACITY);
+  const activeVaultCapacity =
+    activeVault?.capacity_limit === null
+      ? null
+      : toNumber(activeVault?.capacity_limit ?? STARTER_VAULT_CAPACITY);
 
   const hasUnlimitedCapacity = activeVaultCapacity === null;
 
@@ -646,8 +787,7 @@ export default function CashVaultPage() {
             new Date(entitlement.expires_at).getTime() > Date.now())
       )
       .reduce((total, entitlement) => {
-        const used =
-          redeemedByEntitlement.get(entitlement.id) ?? 0;
+        const used = redeemedByEntitlement.get(entitlement.id) ?? 0;
 
         return total + Math.max(toNumber(entitlement.quantity) - used, 0);
       }, 0);
@@ -677,8 +817,6 @@ export default function CashVaultPage() {
       return transaction.cash_vault_id === activeVault.id;
     }
 
-    // Legacy Cash Vault transactions were not linked to a vault.
-    // Show them only under the oldest vault of the matching currency.
     const oldestMatchingVault = vaults.find(
       (vault) => vault.currency.toUpperCase() === activeCurrency
     );
@@ -701,13 +839,7 @@ export default function CashVaultPage() {
 
       return true;
     });
-  }, [
-    transactions,
-    selectedPeriod,
-    activeVault,
-    activeCurrency,
-    vaults,
-  ]);
+  }, [transactions, selectedPeriod, activeVault, activeCurrency, vaults]);
 
   const totalMoneyIn = useMemo(
     () => getIncome(periodTransactions),
@@ -801,9 +933,7 @@ export default function CashVaultPage() {
 
       setVaults((current) =>
         current.map((vault) =>
-          vault.id === activeVault.id
-            ? (data.vault as CashVault)
-            : vault
+          vault.id === activeVault.id ? (data.vault as CashVault) : vault
         )
       );
 
@@ -842,9 +972,9 @@ export default function CashVaultPage() {
       const { data, error: createError } = await supabase.rpc(
         'create_cash_vault',
         {
-          p_name: vaultName.trim() || (
-            vaults.length === 0 ? 'Main Cash Vault' : 'Additional Cash Vault'
-          ),
+          p_name:
+            vaultName.trim() ||
+            (vaults.length === 0 ? 'Main Cash Vault' : 'Additional Cash Vault'),
           p_currency: vaultCurrency,
         }
       );
@@ -909,9 +1039,7 @@ export default function CashVaultPage() {
 
       setVaults((current) =>
         current.map((vault) =>
-          vault.id === activeVault.id
-            ? (data.vault as CashVault)
-            : vault
+          vault.id === activeVault.id ? (data.vault as CashVault) : vault
         )
       );
 
@@ -943,11 +1071,168 @@ export default function CashVaultPage() {
     setPurchaseType(type);
   }
 
+  function resetPaymentState() {
+    setPaymentDetails(null);
+    setPendingPaymentReference(null);
+    setBankTransferReady(false);
+    setAuthorizationType(null);
+    setPin('');
+    setOtp('');
+    setCard(INITIAL_CARD);
+  }
+
   function closePurchaseReview() {
     if (saving) return;
     setPurchaseType(null);
     setCheckoutOpen(false);
-    setPaymentDetails(null);
+    resetPaymentState();
+  }
+
+  function getPurchasePayload() {
+    if (!purchaseType) {
+      throw new Error('Select a purchase before continuing.');
+    }
+
+    const quantity =
+      purchaseType === 'vault' ? additionalVaultQuantity : capacitySteps;
+
+    return {
+      productType:
+        purchaseType === 'vault' ? 'cash_vault' : 'capacity_upgrade',
+      productCode:
+        purchaseType === 'vault' ? 'additional_vault' : 'capacity_upgrade',
+      currency: 'NGN',
+      quantity,
+      customer: {
+        name: {
+          first: customer.firstName.trim(),
+          last: customer.lastName.trim(),
+        },
+        address: {
+          line1: customer.address.trim(),
+          city: customer.city.trim(),
+          state: customer.state.trim(),
+          postal_code: customer.postalCode.trim(),
+          country: 'NG',
+        },
+        phone: {
+          country_code: customer.countryCode.trim(),
+          number: customer.phone.trim(),
+        },
+      },
+    };
+  }
+
+  async function verifyPayment(reference: string, closeCheckout = false) {
+    setSaving(true);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/payments/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ reference }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || 'Unable to verify this payment.');
+      }
+
+      if (getVerifiedStatus(result)) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (user) {
+          await refreshData(user.id);
+        }
+
+        setPurchaseNotice(
+          'Payment confirmed successfully. Your Cash Vault entitlement has been updated.'
+        );
+        setPaymentDetails(null);
+        setPendingPaymentReference(null);
+        setBankTransferReady(false);
+        setPurchaseType(null);
+        setCheckoutOpen(false);
+        setAuthorizationType(null);
+        setPin('');
+        setOtp('');
+        setCard(INITIAL_CARD);
+        return true;
+      }
+
+      setPurchaseNotice(
+        'Your payment is not yet confirmed. If you have completed the transfer or card authorization, you can check again shortly.'
+      );
+
+      if (closeCheckout) {
+        setCheckoutOpen(false);
+      }
+
+      return false;
+    } catch (verificationError) {
+      setError(
+        verificationError instanceof Error
+          ? verificationError.message
+          : 'We could not verify this payment.'
+      );
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCardPaymentResponse(
+    payment: any,
+    reference: string
+  ) {
+    const actionType = getActionType(payment);
+
+    const redirectUrl =
+      payment?.redirectUrl ??
+      payment?.redirect_url ??
+      payment?.nextAction?.redirectUrl ??
+      payment?.nextAction?.redirect_url ??
+      payment?.next_action?.redirect_url;
+
+    if (redirectUrl) {
+      window.location.assign(redirectUrl);
+      return;
+    }
+
+    if (
+      actionType.includes('requires_pin') ||
+      actionType === 'pin'
+    ) {
+      setAuthorizationType('pin');
+      setCheckoutOpen(true);
+      setPurchaseNotice('Your card requires PIN authorization.');
+      return;
+    }
+
+    if (
+      actionType.includes('requires_otp') ||
+      actionType === 'otp'
+    ) {
+      setAuthorizationType('otp');
+      setCheckoutOpen(true);
+      setPurchaseNotice('Your card requires OTP verification.');
+      return;
+    }
+
+    if (actionType.includes('requires_additional_fields')) {
+      setError(
+        'The payment provider requires additional information that this checkout does not currently support.'
+      );
+      return;
+    }
+
+    await verifyPayment(reference, true);
   }
 
   async function startPaygCheckout() {
@@ -973,18 +1258,12 @@ export default function CashVaultPage() {
         ? additionalVaultQuantity
         : capacitySteps;
 
-    if (
-      purchaseType === 'vault' &&
-      (quantity < 1 || quantity > 20)
-    ) {
+    if (purchaseType === 'vault' && (quantity < 1 || quantity > 20)) {
       setError('Additional vault quantity must be between 1 and 20.');
       return;
     }
 
-    if (
-      purchaseType === 'capacity' &&
-      (quantity < 1 || quantity > 1000)
-    ) {
+    if (purchaseType === 'capacity' && (quantity < 1 || quantity > 1000)) {
       setError('Capacity increments must be between 1 and 1,000.');
       return;
     }
@@ -992,92 +1271,174 @@ export default function CashVaultPage() {
     setSaving(true);
     setError(null);
     setPaymentDetails(null);
+    setPurchaseNotice(null);
 
     try {
+      const purchasePayload = getPurchasePayload();
+
+      let paymentMethodPayload: any = {
+        type: 'bank_transfer',
+      };
+
+      if (paymentMethod === 'card') {
+        const cardNumber = card.number.replace(/\D/g, '');
+        const expiryMonth = card.expiryMonth.trim().padStart(2, '0');
+        const rawYear = card.expiryYear.trim();
+        const expiryYear =
+          rawYear.length === 4 ? rawYear.slice(-2) : rawYear.padStart(2, '0');
+        const cvv = card.cvv.replace(/\D/g, '');
+
+        if (cardNumber.length < 12 || cardNumber.length > 19) {
+          throw new Error('Enter a valid card number.');
+        }
+
+        if (!/^(0[1-9]|1[0-2])$/.test(expiryMonth)) {
+          throw new Error('Enter a valid card expiry month.');
+        }
+
+        if (!/^\d{2}$/.test(expiryYear)) {
+          throw new Error('Enter a valid card expiry year.');
+        }
+
+        if (!/^\d{3,4}$/.test(cvv)) {
+          throw new Error('Enter a valid card CVV.');
+        }
+
+        const nonce = generatePaymentNonce();
+
+        const [
+          encryptedCardNumber,
+          encryptedExpiryMonth,
+          encryptedExpiryYear,
+          encryptedCvv,
+        ] = await Promise.all([
+          encryptPaymentValue(cardNumber, nonce),
+          encryptPaymentValue(expiryMonth, nonce),
+          encryptPaymentValue(expiryYear, nonce),
+          encryptPaymentValue(cvv, nonce),
+        ]);
+
+        paymentMethodPayload = {
+          type: 'card',
+          card: {
+            nonce,
+            encrypted_card_number: encryptedCardNumber,
+            encrypted_expiry_month: encryptedExpiryMonth,
+            encrypted_expiry_year: encryptedExpiryYear,
+            encrypted_cvv: encryptedCvv,
+          },
+        };
+      }
+
       const response = await fetch('/api/payments/initialize', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          productType:
-            purchaseType === 'vault'
-              ? 'cash_vault'
-              : 'capacity_upgrade',
-          productCode:
-            purchaseType === 'vault'
-              ? 'additional_vault'
-              : 'capacity_upgrade',
-          currency: 'NGN',
-          quantity,
-          customer: {
-            name: {
-              first: customer.firstName.trim(),
-              last: customer.lastName.trim(),
-            },
-            address: {
-              line1: customer.address.trim(),
-              city: customer.city.trim(),
-              state: customer.state.trim(),
-              postal_code: customer.postalCode.trim(),
-              country: 'NG',
-            },
-            phone: {
-              country_code: customer.countryCode.trim(),
-              number: customer.phone.trim(),
-            },
-          },
-          paymentMethod: {
-            type: 'bank_transfer',
-          },
+          ...purchasePayload,
+          paymentMethod: paymentMethodPayload,
         }),
       });
 
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(
-          result.message || 'Unable to initialize payment.'
-        );
+        throw new Error(result.message || 'Unable to initialize payment.');
       }
 
       const payment = result.payment;
 
       if (!payment) {
-        throw new Error('The payment service returned an incomplete response.');
+        throw new Error(
+          'The payment service returned an incomplete response.'
+        );
       }
 
-      if (payment.redirectUrl) {
-        window.location.assign(payment.redirectUrl);
+      const reference = payment.reference ?? result.reference ?? null;
+
+      if (reference) {
+        setPendingPaymentReference(String(reference));
+      }
+
+      const redirectUrl =
+        payment.redirectUrl ?? payment.redirect_url ?? null;
+
+      if (redirectUrl) {
+        window.location.assign(redirectUrl);
         return;
       }
 
-      const instructions =
-        payment.paymentInstruction ??
-        payment.bankTransfer ??
-        payment.nextAction ??
-        null;
+      if (paymentMethod === 'bank_transfer') {
+        const transferDetails = getBankTransferDetails(payment);
 
-      if (instructions) {
+        const accountNumber =
+          transferDetails?.account_number ??
+          transferDetails?.accountNumber ??
+          transferDetails?.account_no ??
+          transferDetails?.accountNo;
+
+        const bankName =
+          transferDetails?.bank_name ??
+          transferDetails?.bankName ??
+          transferDetails?.bank;
+
+        const accountName =
+          transferDetails?.account_name ??
+          transferDetails?.accountName ??
+          null;
+
+        const hasTransferDetails = Boolean(accountNumber && bankName);
+
+        setBankTransferReady(hasTransferDetails);
+
         setPaymentDetails(
-          typeof instructions === 'string'
-            ? instructions
-            : JSON.stringify(instructions, null, 2)
+          JSON.stringify(
+            {
+              reference,
+              amount:
+                transferDetails?.amount ??
+                payment.amount ??
+                null,
+              bank_name: bankName ?? null,
+              account_name: accountName,
+              account_number: accountNumber ?? null,
+              expiry:
+                transferDetails?.expiry ??
+                transferDetails?.expires_at ??
+                transferDetails?.expiry_time ??
+                null,
+              instructions:
+                transferDetails?.instructions ??
+                transferDetails?.instruction ??
+                null,
+              additional_details:
+                hasTransferDetails ? undefined : transferDetails ?? payment,
+            },
+            null,
+            2
+          )
         );
+
         setPurchaseNotice(
-          `Payment ${payment.reference ? `reference: ${payment.reference}` : 'initiated'}. Follow the bank transfer instructions below. Your entitlement will be available after payment verification.`
+          hasTransferDetails
+            ? 'Your transfer account has been generated. Complete the transfer using the details below. Your entitlement will be activated after payment verification.'
+            : 'The payment service did not return complete bank account details. Do not transfer money yet. Please contact support or try again.'
         );
+
         setCheckoutOpen(false);
         setPurchaseType(null);
-      } else {
-        setPurchaseNotice(
-          `Payment ${payment.reference ? `reference: ${payment.reference}` : 'initiated'}. Your entitlement will be available after payment verification.`
-        );
-        setCheckoutOpen(false);
-        setPurchaseType(null);
+        return;
       }
+
+      if (!reference) {
+        throw new Error(
+          'The payment service did not return a payment reference.'
+        );
+      }
+
+      await handleCardPaymentResponse(payment, String(reference));
     } catch (checkoutError) {
-      console.error('Cash Vault checkout error:', checkoutError);
       setError(
         checkoutError instanceof Error
           ? checkoutError.message
@@ -1088,20 +1449,127 @@ export default function CashVaultPage() {
     }
   }
 
+  async function submitCardAuthorization() {
+    if (!pendingPaymentReference) {
+      setError('The payment reference is missing. Please restart checkout.');
+      return;
+    }
+
+    if (!authorizationType) return;
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      let authorization: any;
+
+      if (authorizationType === 'pin') {
+        const normalizedPin = pin.replace(/\D/g, '');
+
+        if (!/^\d{4,6}$/.test(normalizedPin)) {
+          throw new Error('Enter a valid card PIN.');
+        }
+
+        const nonce = generatePaymentNonce();
+        const encryptedPin = await encryptPaymentValue(normalizedPin, nonce);
+
+        authorization = {
+          type: 'pin',
+          nonce,
+          encrypted_pin: encryptedPin,
+        };
+      } else {
+        const normalizedOtp = otp.trim();
+
+        if (!/^\d{4,8}$/.test(normalizedOtp)) {
+          throw new Error('Enter a valid OTP.');
+        }
+
+        authorization = {
+          type: 'otp',
+          code: normalizedOtp,
+        };
+      }
+
+      const response = await fetch('/api/payments/authorize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          reference: pendingPaymentReference,
+          authorization,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || 'Card authorization could not be completed.'
+        );
+      }
+
+      setPin('');
+      setOtp('');
+
+      const payment = result.payment ?? result.data?.payment ?? result;
+
+      const actionType = getActionType(payment);
+
+      if (
+        actionType.includes('requires_otp') ||
+        actionType === 'otp'
+      ) {
+        setAuthorizationType('otp');
+        setPurchaseNotice('Enter the OTP sent by your card issuer.');
+        return;
+      }
+
+      if (
+        actionType.includes('requires_pin') ||
+        actionType === 'pin'
+      ) {
+        setAuthorizationType('pin');
+        setPurchaseNotice('Enter your card PIN to continue.');
+        return;
+      }
+
+      setAuthorizationType(null);
+
+      await verifyPayment(pendingPaymentReference, true);
+    } catch (authorizationError) {
+      setError(
+        authorizationError instanceof Error
+          ? authorizationError.message
+          : 'Card authorization failed.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handlePurchaseContinue() {
     if (!purchaseType) return;
 
-    if (purchaseType === 'capacity' && capacityStepsAvailable >= capacitySteps) {
+    if (
+      purchaseType === 'capacity' &&
+      capacityStepsAvailable >= capacitySteps
+    ) {
       await applyPurchasedCapacity();
       return;
     }
 
-    if (purchaseType === 'vault' && availableAdditionalVaults >= additionalVaultQuantity) {
+    if (
+      purchaseType === 'vault' &&
+      availableAdditionalVaults >= additionalVaultQuantity
+    ) {
       setVaultModalOpen(true);
       setPurchaseType(null);
       return;
     }
 
+    setError(null);
     setCheckoutOpen(true);
   }
 
@@ -1255,17 +1723,50 @@ export default function CashVaultPage() {
 
         {purchaseNotice && (
           <div className="mb-6 flex items-start justify-between gap-4 border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-800">
-            <div className="flex items-start gap-2">
-              <Info size={17} className="mt-0.5 shrink-0" />
-              <div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start gap-2">
+                <Info size={17} className="mt-0.5 shrink-0" />
                 <p>{purchaseNotice}</p>
-                {paymentDetails && (
-                  <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-words border border-blue-200 bg-white p-3 text-xs text-gray-800">
-                    {paymentDetails}
-                  </pre>
-                )}
               </div>
+
+              {paymentDetails && (
+                <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-words border border-blue-200 bg-white p-3 text-xs text-gray-800">
+                  {paymentDetails}
+                </pre>
+              )}
+
+              {pendingPaymentReference && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <span className="text-xs text-blue-700">
+                    Reference: {pendingPaymentReference}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      verifyPayment(pendingPaymentReference, false)
+                    }
+                    disabled={saving}
+                    className="inline-flex h-9 items-center gap-2 bg-blue-800 px-4 text-xs font-medium text-white hover:bg-blue-900 disabled:opacity-60"
+                  >
+                    {saving ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <RefreshCw size={14} />
+                    )}
+                    Check payment
+                  </button>
+                </div>
+              )}
+
+              {pendingPaymentReference && !bankTransferReady && paymentDetails && (
+                <p className="mt-2 text-xs text-red-700">
+                  Bank account details were not complete. Do not make a
+                  transfer until valid account details are provided.
+                </p>
+              )}
             </div>
+
             <button
               type="button"
               onClick={() => {
@@ -1467,10 +1968,7 @@ export default function CashVaultPage() {
                     <p className="mt-1 text-lg font-semibold text-gray-900">
                       {hasUnlimitedCapacity
                         ? 'Unlimited'
-                        : formatCurrency(
-                            activeVaultCapacity ?? 0,
-                            activeCurrency
-                          )}
+                        : formatCurrency(activeVaultCapacity ?? 0, activeCurrency)}
                     </p>
                   </div>
                 </div>
@@ -1490,10 +1988,7 @@ export default function CashVaultPage() {
                     <div className="mt-2 flex justify-between text-xs text-gray-500">
                       <span>{capacityUsedPercentage.toFixed(1)}% used</span>
                       <span>
-                        {formatCurrency(
-                          remainingCapacity ?? 0,
-                          activeCurrency
-                        )}{' '}
+                        {formatCurrency(remainingCapacity ?? 0, activeCurrency)}{' '}
                         remaining
                       </span>
                     </div>
@@ -1584,10 +2079,7 @@ export default function CashVaultPage() {
                       <span className="text-sm font-semibold text-gray-900">
                         {hasUnlimitedCapacity
                           ? 'Unlimited'
-                          : formatCurrency(
-                              activeVaultCapacity ?? 0,
-                              activeCurrency
-                            )}
+                          : formatCurrency(activeVaultCapacity ?? 0, activeCurrency)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-3">
@@ -1923,7 +2415,9 @@ export default function CashVaultPage() {
                   Your cash on hand is tracked separately from your bank
                   accounts.
                 </p>
-                <p className="text-gray-400">Based on recorded cash movements</p>
+                <p className="text-gray-400">
+                  Based on recorded cash movements
+                </p>
               </div>
             </div>
           </>
@@ -2387,22 +2881,34 @@ export default function CashVaultPage() {
         </div>
       )}
 
-      {/* Checkout customer details */}
+      {/* Checkout */}
       {checkoutOpen && purchaseType && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-5 py-6">
           <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-950">
-                  Payment details
+                  {authorizationType
+                    ? authorizationType === 'pin'
+                      ? 'Card PIN authorization'
+                      : 'OTP verification'
+                    : 'Payment details'}
                 </h2>
                 <p className="mt-1 text-xs text-gray-500">
-                  Enter your details for the Flutterwave bank transfer.
+                  {authorizationType
+                    ? 'Complete the additional verification required by your card issuer.'
+                    : 'Choose how you want to pay for your Cash Vault add-on.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setCheckoutOpen(false)}
+                onClick={() => {
+                  if (saving) return;
+                  setCheckoutOpen(false);
+                  setAuthorizationType(null);
+                  setPin('');
+                  setOtp('');
+                }}
                 disabled={saving}
                 aria-label="Close checkout"
                 className="text-gray-400 hover:text-gray-700"
@@ -2411,162 +2917,458 @@ export default function CashVaultPage() {
               </button>
             </div>
 
-            <div className="space-y-4 p-5">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    First name *
-                  </label>
-                  <input
-                    value={customer.firstName}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        firstName: event.target.value,
-                      }))
-                    }
-                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
+            {authorizationType ? (
+              <div className="space-y-5 p-5">
+                <div className="border border-emerald-100 bg-emerald-50 p-4">
+                  <div className="flex items-start gap-3">
+                    {authorizationType === 'pin' ? (
+                      <KeyRound
+                        size={19}
+                        className="mt-0.5 text-emerald-800"
+                      />
+                    ) : (
+                      <Smartphone
+                        size={19}
+                        className="mt-0.5 text-emerald-800"
+                      />
+                    )}
+                    <div>
+                      <p className="text-sm font-medium text-emerald-900">
+                        {authorizationType === 'pin'
+                          ? 'Enter your card PIN'
+                          : 'Enter your one-time password'}
+                      </p>
+                      <p className="mt-1 text-xs leading-5 text-emerald-800">
+                        {authorizationType === 'pin'
+                          ? 'Your PIN is encrypted in your browser before it is sent for authorization.'
+                          : 'Enter the OTP sent to you by your bank or card issuer.'}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Last name *
-                  </label>
-                  <input
-                    value={customer.lastName}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        lastName: event.target.value,
-                      }))
-                    }
-                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                  Address *
-                </label>
-                <input
-                  value={customer.address}
-                  onChange={(event) =>
-                    setCustomer((current) => ({
-                      ...current,
-                      address: event.target.value,
-                    }))
-                  }
-                  className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                />
-              </div>
+                {authorizationType === 'pin' ? (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                      Card PIN
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={6}
+                      value={pin}
+                      onChange={(event) =>
+                        setPin(event.target.value.replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder="Enter card PIN"
+                      className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                      One-time password
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={8}
+                      value={otp}
+                      onChange={(event) =>
+                        setOtp(event.target.value.replace(/\D/g, '').slice(0, 8))
+                      }
+                      placeholder="Enter OTP"
+                      className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                    />
+                  </div>
+                )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    City *
-                  </label>
-                  <input
-                    value={customer.city}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        city: event.target.value,
-                      }))
-                    }
-                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    State *
-                  </label>
-                  <input
-                    value={customer.state}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        state: event.target.value,
-                      }))
-                    }
-                    className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                  Postal code
-                </label>
-                <input
-                  value={customer.postalCode}
-                  onChange={(event) =>
-                    setCustomer((current) => ({
-                      ...current,
-                      postalCode: event.target.value,
-                    }))
-                  }
-                  className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                  Phone number *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    value={customer.countryCode}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        countryCode: event.target.value,
-                      }))
-                    }
-                    className="h-11 w-24 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
-                  <input
-                    value={customer.phone}
-                    onChange={(event) =>
-                      setCustomer((current) => ({
-                        ...current,
-                        phone: event.target.value,
-                      }))
-                    }
-                    placeholder="Phone number"
-                    className="h-11 min-w-0 flex-1 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                  />
+                <div className="flex justify-end gap-3 border-t border-gray-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthorizationType(null);
+                      setPin('');
+                      setOtp('');
+                    }}
+                    disabled={saving}
+                    className="h-10 border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={submitCardAuthorization}
+                    disabled={saving}
+                    className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    {saving && <Loader2 size={15} className="animate-spin" />}
+                    Authorize payment
+                  </button>
                 </div>
               </div>
+            ) : (
+              <>
+                <div className="space-y-5 p-5">
+                  {/* Customer details */}
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-gray-900">
+                      Customer information
+                    </h3>
 
-              <div className="border border-emerald-100 bg-emerald-50 p-3">
-                <p className="text-xs leading-5 text-emerald-800">
-                  Payment method: NGN bank transfer. The server calculates the
-                  final amount and the payment is confirmed by the payment
-                  webhook.
-                </p>
-              </div>
-            </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          First name *
+                        </label>
+                        <input
+                          value={customer.firstName}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              firstName: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          Last name *
+                        </label>
+                        <input
+                          value={customer.lastName}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              lastName: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                    </div>
 
-            <div className="flex justify-end gap-3 border-t border-gray-200 px-5 py-4">
-              <button
-                type="button"
-                onClick={() => setCheckoutOpen(false)}
-                disabled={saving}
-                className="h-10 border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                onClick={startPaygCheckout}
-                disabled={saving}
-                className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-              >
-                {saving && <Loader2 size={15} className="animate-spin" />}
-                Continue to payment
-              </button>
-            </div>
+                    <div className="mt-3">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                        Address *
+                      </label>
+                      <input
+                        value={customer.address}
+                        onChange={(event) =>
+                          setCustomer((current) => ({
+                            ...current,
+                            address: event.target.value,
+                          }))
+                        }
+                        className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                      />
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          City *
+                        </label>
+                        <input
+                          value={customer.city}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              city: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          State *
+                        </label>
+                        <input
+                          value={customer.state}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              state: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                        Postal code
+                      </label>
+                      <input
+                        value={customer.postalCode}
+                        onChange={(event) =>
+                          setCustomer((current) => ({
+                            ...current,
+                            postalCode: event.target.value,
+                          }))
+                        }
+                        className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                      />
+                    </div>
+
+                    <div className="mt-3">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                        Phone number *
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          value={customer.countryCode}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              countryCode: event.target.value,
+                            }))
+                          }
+                          className="h-11 w-24 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                        <input
+                          value={customer.phone}
+                          onChange={(event) =>
+                            setCustomer((current) => ({
+                              ...current,
+                              phone: event.target.value,
+                            }))
+                          }
+                          placeholder="Phone number"
+                          className="h-11 min-w-0 flex-1 border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Payment method */}
+                  <div className="border-t border-gray-100 pt-5">
+                    <h3 className="mb-3 text-sm font-semibold text-gray-900">
+                      Payment method
+                    </h3>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('card')}
+                        className={`flex items-center gap-3 border p-3 text-left ${
+                          paymentMethod === 'card'
+                            ? 'border-emerald-900 bg-emerald-50'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <CreditCard
+                          size={19}
+                          className={
+                            paymentMethod === 'card'
+                              ? 'text-emerald-900'
+                              : 'text-gray-500'
+                          }
+                        />
+                        <span>
+                          <span className="block text-sm font-medium text-gray-900">
+                            Card
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-gray-500">
+                            Debit or credit
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('bank_transfer')}
+                        className={`flex items-center gap-3 border p-3 text-left ${
+                          paymentMethod === 'bank_transfer'
+                            ? 'border-emerald-900 bg-emerald-50'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <Landmark
+                          size={19}
+                          className={
+                            paymentMethod === 'bank_transfer'
+                              ? 'text-emerald-900'
+                              : 'text-gray-500'
+                          }
+                        />
+                        <span>
+                          <span className="block text-sm font-medium text-gray-900">
+                            Bank transfer
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-gray-500">
+                            Virtual account
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {paymentMethod === 'card' && (
+                    <div className="space-y-3 border-t border-gray-100 pt-5">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          Card number *
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="cc-number"
+                          value={card.number}
+                          onChange={(event) =>
+                            setCard((current) => ({
+                              ...current,
+                              number: event.target.value
+                                .replace(/[^\d\s]/g, '')
+                                .slice(0, 23),
+                            }))
+                          }
+                          placeholder="0000 0000 0000 0000"
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-3">
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            Expiry month *
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="cc-exp-month"
+                            maxLength={2}
+                            value={card.expiryMonth}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                expiryMonth: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 2),
+                              }))
+                            }
+                            placeholder="MM"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            Expiry year *
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="cc-exp-year"
+                            maxLength={4}
+                            value={card.expiryYear}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                expiryYear: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 4),
+                              }))
+                            }
+                            placeholder="YY"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            CVV *
+                          </label>
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            autoComplete="cc-csc"
+                            maxLength={4}
+                            value={card.cvv}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                cvv: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 4),
+                              }))
+                            }
+                            placeholder="CVV"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2 border border-emerald-100 bg-emerald-50 p-3">
+                        <LockKeyhole
+                          size={15}
+                          className="mt-0.5 shrink-0 text-emerald-800"
+                        />
+                        <p className="text-xs leading-5 text-emerald-800">
+                          Card details are encrypted in your browser before
+                          being sent to the payment service. Monietar does not
+                          store your card number or CVV.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === 'bank_transfer' && (
+                    <div className="flex items-start gap-2 border border-blue-100 bg-blue-50 p-3">
+                      <Landmark
+                        size={16}
+                        className="mt-0.5 shrink-0 text-blue-700"
+                      />
+                      <p className="text-xs leading-5 text-blue-800">
+                        A temporary bank account will be generated for this
+                        payment. Use the returned account details to complete
+                        your transfer. Your entitlement is activated only
+                        after payment verification.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2 border border-gray-200 bg-gray-50 p-3">
+                    <ShieldCheck
+                      size={16}
+                      className="mt-0.5 shrink-0 text-gray-600"
+                    />
+                    <p className="text-xs leading-5 text-gray-600">
+                      Checkout currency is NGN. The server calculates the
+                      final amount and confirms the payment before granting
+                      your entitlement.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 border-t border-gray-200 px-5 py-4">
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutOpen(false)}
+                    disabled={saving}
+                    className="h-10 border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startPaygCheckout}
+                    disabled={saving}
+                    className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    {saving && <Loader2 size={15} className="animate-spin" />}
+                    {paymentMethod === 'card'
+                      ? 'Pay with card'
+                      : 'Generate transfer account'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
