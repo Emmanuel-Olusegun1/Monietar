@@ -378,9 +378,51 @@ async function encryptPaymentValue(value: string, nonce: string) {
 
 
 function getActionType(payment: any): string {
-  // Flutterwave can return an outer "authorize" action with the actual
-  // challenge type nested inside authorization.type. Check nested values
-  // first so PIN/OTP challenges are not mistaken for completed payments.
+  // Flutterwave's V4 responses do not always place the next challenge at the
+  // same depth. In particular, after a PIN submission the OTP challenge may
+  // be nested under data, payment, nextAction, authorization, or authorize.
+  // Search the complete response tree for an explicit PIN/OTP challenge
+  // before considering the outer generic "authorize" action.
+  const visited = new Set<any>();
+  const challengeTypes: string[] = [];
+
+  function scan(value: any, depth = 0) {
+    if (!value || typeof value !== 'object' || depth > 10 || visited.has(value)) {
+      return;
+    }
+
+    visited.add(value);
+
+    if (Array.isArray(value)) {
+      value.forEach((item) => scan(item, depth + 1));
+      return;
+    }
+
+    for (const [key, nested] of Object.entries(value)) {
+      if (
+        typeof nested === 'string' &&
+        ['type', 'action', 'authorization_type', 'authorizationType', 'next_action_type', 'nextActionType'].includes(key)
+      ) {
+        const normalized = nested.toLowerCase().replace(/[\s-]+/g, '_');
+        if (normalized.includes('requires_otp') || normalized === 'otp') {
+          challengeTypes.push('otp');
+        } else if (normalized.includes('requires_pin') || normalized === 'pin') {
+          challengeTypes.push('pin');
+        }
+      }
+
+      if (nested && typeof nested === 'object') {
+        scan(nested, depth + 1);
+      }
+    }
+  }
+
+  scan(payment);
+
+  // OTP is checked first because it is commonly the next challenge after PIN.
+  if (challengeTypes.includes('otp')) return 'otp';
+  if (challengeTypes.includes('pin')) return 'pin';
+
   const candidates = [
     payment?.nextAction?.authorization?.type,
     payment?.next_action?.authorization?.type,
@@ -406,7 +448,6 @@ function getActionType(payment: any): string {
 
   return '';
 }
-
 
 function getBankTransferDetails(payment: any) {
   return (
@@ -1563,8 +1604,19 @@ async function submitCardAuthorization() {
       result.data ??
       result;
 
-    await handleCardPaymentResponse(
+    // Keep the full authorization response available to challenge detection.
+    // Some provider responses put nextAction beside payment rather than
+    // inside payment, so passing only result.payment loses the OTP challenge.
+    const authorizationResponse = {
+      ...result,
+      ...(result.data && typeof result.data === 'object' ? result.data : {}),
+      ...(payment && typeof payment === 'object' ? payment : {}),
       payment,
+      data: result.data,
+    };
+
+    await handleCardPaymentResponse(
+      authorizationResponse,
       pendingPaymentReference
     );
   } catch (authorizationError) {
