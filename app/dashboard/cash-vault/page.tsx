@@ -377,23 +377,31 @@ async function encryptPaymentValue(value: string, nonce: string) {
   return arrayBufferToBase64(encrypted);
 }
 
+
 function getActionType(payment: any): string {
-  const action =
-    payment?.nextAction ??
-    payment?.next_action ??
-    payment?.authorize ??
-    payment?.authorization ??
-    null;
+  const candidates = [
+    payment?.nextAction?.type,
+    payment?.nextAction?.action,
+    payment?.next_action?.type,
+    payment?.next_action?.action,
+    payment?.authorize?.type,
+    payment?.authorize?.action,
+    payment?.authorize?.authorization?.type,
+    payment?.authorization?.type,
+    payment?.authorization?.action,
+    payment?.type,
+    payment?.action,
+  ];
 
-  const type =
-    action?.type ??
-    action?.action ??
-    action?.authorization?.type ??
-    payment?.authorization?.type ??
-    '';
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.toLowerCase().replace(/[\s-]+/g, '_');
+    }
+  }
 
-  return String(type).toLowerCase().replace(/[\s-]+/g, '_');
+  return '';
 }
+
 
 function getBankTransferDetails(payment: any) {
   return (
@@ -1449,105 +1457,97 @@ export default function CashVaultPage() {
     }
   }
 
-  async function submitCardAuthorization() {
-    if (!pendingPaymentReference) {
-      setError('The payment reference is missing. Please restart checkout.');
-      return;
-    }
+ 
 
-    if (!authorizationType) return;
+async function submitCardAuthorization() {
+  if (!pendingPaymentReference) {
+    setError('The payment reference is missing. Please restart checkout.');
+    return;
+  }
 
-    setSaving(true);
-    setError(null);
+  if (!authorizationType) return;
 
-    try {
-      let authorization: any;
+  setSaving(true);
+  setError(null);
 
-      if (authorizationType === 'pin') {
-        const normalizedPin = pin.replace(/\D/g, '');
+  try {
+    let authorization: any;
 
-        if (!/^\d{4,6}$/.test(normalizedPin)) {
-          throw new Error('Enter a valid card PIN.');
-        }
+    if (authorizationType === 'pin') {
+      const normalizedPin = pin.replace(/\D/g, '');
 
-        const nonce = generatePaymentNonce();
-        const encryptedPin = await encryptPaymentValue(normalizedPin, nonce);
+      if (!/^\d{4,6}$/.test(normalizedPin)) {
+        throw new Error('Enter a valid card PIN.');
+      }
 
-        authorization = {
-          type: 'pin',
+      const nonce = generatePaymentNonce();
+      const encryptedPin = await encryptPaymentValue(normalizedPin, nonce);
+
+      authorization = {
+        type: 'pin',
+        pin: {
           nonce,
           encrypted_pin: encryptedPin,
-        };
-      } else {
-        const normalizedOtp = otp.trim();
-
-        if (!/^\d{4,8}$/.test(normalizedOtp)) {
-          throw new Error('Enter a valid OTP.');
-        }
-
-        authorization = {
-          type: 'otp',
-          code: normalizedOtp,
-        };
-      }
-
-      const response = await fetch('/api/payments/authorize', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          reference: pendingPaymentReference,
-          authorization,
-        }),
-      });
+      };
+    } else {
+      const normalizedOtp = otp.trim();
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.message || 'Card authorization could not be completed.'
-        );
+      if (!/^\d{4,8}$/.test(normalizedOtp)) {
+        throw new Error('Enter a valid OTP.');
       }
 
-      setPin('');
-      setOtp('');
-
-      const payment = result.payment ?? result.data?.payment ?? result;
-
-      const actionType = getActionType(payment);
-
-      if (
-        actionType.includes('requires_otp') ||
-        actionType === 'otp'
-      ) {
-        setAuthorizationType('otp');
-        setPurchaseNotice('Enter the OTP sent by your card issuer.');
-        return;
-      }
-
-      if (
-        actionType.includes('requires_pin') ||
-        actionType === 'pin'
-      ) {
-        setAuthorizationType('pin');
-        setPurchaseNotice('Enter your card PIN to continue.');
-        return;
-      }
-
-      setAuthorizationType(null);
-
-      await verifyPayment(pendingPaymentReference, true);
-    } catch (authorizationError) {
-      setError(
-        authorizationError instanceof Error
-          ? authorizationError.message
-          : 'Card authorization failed.'
-      );
-    } finally {
-      setSaving(false);
+      authorization = {
+        type: 'otp',
+        otp: {
+          code: normalizedOtp,
+        },
+      };
     }
+
+    const response = await fetch('/api/payments/authorize', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        reference: pendingPaymentReference,
+        authorization,
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || 'Card authorization could not be completed.'
+      );
+    }
+
+    setPin('');
+    setOtp('');
+
+    const payment =
+      result.payment ??
+      result.data?.payment ??
+      result.data ??
+      result;
+
+    await handleCardPaymentResponse(
+      payment,
+      pendingPaymentReference
+    );
+  } catch (authorizationError) {
+    setError(
+      authorizationError instanceof Error
+        ? authorizationError.message
+        : 'Card authorization failed.'
+    );
+  } finally {
+    setSaving(false);
   }
+}
+
 
   async function handlePurchaseContinue() {
     if (!purchaseType) return;
