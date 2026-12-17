@@ -495,37 +495,31 @@ function getBankTransferDetails(payment: any) {
 function getVerifiedStatus(result: any) {
   const data = result?.data ?? result;
   const payment = result?.payment ?? data?.payment ?? data;
-  const fulfillment =
-    result?.fulfillment ??
-    data?.fulfillment ??
-    payment?.fulfillment ??
-    null;
-
   const paymentStatus = String(
     payment?.status ?? payment?.payment_status ?? ''
   ).toLowerCase();
 
-  const fulfillmentStatus = String(
-    fulfillment?.status ??
-      result?.fulfillmentStatus ??
-      result?.fulfillment_status ??
-      data?.fulfillmentStatus ??
-      data?.fulfillment_status ??
-      payment?.fulfillmentStatus ??
-      payment?.fulfillment_status ??
-      ''
-  ).toLowerCase();
-
-  // A successful provider response alone is not enough to unlock an add-on.
-  // The verification endpoint must confirm the payment and report that the
-  // server-side entitlement fulfilment has completed.
+  // The verification API uses British spelling: `fulfilment`.
+  // Accept both spellings for compatibility, but clearing the bank details
+  // depends on confirmed payment status, not on fulfilment finishing later.
   const verified = result?.verified === true || data?.verified === true;
 
-  return (
-    verified &&
-    paymentStatus === 'succeeded' &&
-    fulfillmentStatus === 'completed'
-  );
+  return verified && paymentStatus === 'succeeded';
+}
+
+function isFulfilmentComplete(result: any) {
+  const data = result?.data ?? result;
+  const payment = result?.payment ?? data?.payment ?? data;
+  const fulfilment =
+    result?.fulfilment ??
+    result?.fulfillment ??
+    data?.fulfilment ??
+    data?.fulfillment ??
+    payment?.fulfilment ??
+    payment?.fulfillment ??
+    null;
+
+  return String(fulfilment?.status ?? '').toLowerCase() === 'completed';
 }
 
 function VaultMetric({
@@ -1243,6 +1237,7 @@ export default function CashVaultPage() {
       }
 
       if (getVerifiedStatus(result)) {
+        const fulfilmentComplete = isFulfilmentComplete(result);
         const {
           data: { user },
         } = await supabase.auth.getUser();
@@ -1252,7 +1247,9 @@ export default function CashVaultPage() {
         }
 
         setPurchaseNotice(
-          'Payment confirmed successfully. Your Cash Vault entitlement has been updated.'
+          fulfilmentComplete
+            ? 'Payment confirmed successfully. Your Cash Vault entitlement has been updated.'
+            : 'Payment confirmed successfully. Your Cash Vault purchase is being activated.'
         );
         setPaymentDetails(null);
         setPendingPaymentReference(null);
@@ -1829,7 +1826,7 @@ async function submitCardAuthorization() {
           </div>
         )}
 
-        {purchaseNotice && (
+        {purchaseNotice && !bankTransferReady && (
           <div
             className={`mb-6 border px-5 py-5 sm:px-6 ${
               bankTransferReady
@@ -1887,109 +1884,6 @@ async function submitCardAuthorization() {
                 <X size={17} />
               </button>
             </div>
-
-            {paymentDetails && bankTransferReady && (
-              <div className="mt-5 border border-emerald-200 bg-white">
-                <div className="flex flex-col gap-1 border-b border-gray-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                      Transfer amount
-                    </p>
-                    <p className="mt-1 text-2xl font-semibold tracking-tight text-emerald-950">
-                      {paymentDetails.amount !== null
-                        ? formatCurrency(Number(paymentDetails.amount), 'NGN')
-                        : 'Amount shown at checkout'}
-                    </p>
-                  </div>
-                  <span className="inline-flex w-fit items-center gap-1.5 border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800">
-                    <Check size={13} /> Awaiting transfer
-                  </span>
-                </div>
-
-                <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
-                  <div className="sm:col-span-2">
-                    <p className="text-xs text-gray-500">Bank name</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900">
-                      {paymentDetails.bankName}
-                    </p>
-                  </div>
-
-                  <div className="border border-gray-200 p-3">
-                    <p className="text-xs text-gray-500">Account number</p>
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <p className="text-lg font-semibold tracking-wide text-gray-950">
-                        {paymentDetails.accountNumber}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigator.clipboard?.writeText(paymentDetails.accountNumber)
-                        }
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-emerald-200 px-2.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
-                      >
-                        <Receipt size={13} /> Copy
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="border border-gray-200 p-3">
-                    <p className="text-xs text-gray-500">Account name</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900">
-                      {paymentDetails.accountName || 'Monietar'}
-                    </p>
-                  </div>
-
-                  {paymentDetails.expiry && (
-                    <div className="sm:col-span-2">
-                      <p className="text-xs text-gray-500">Account expires</p>
-                      <p className="mt-1 flex items-center gap-2 text-sm font-medium text-gray-800">
-                        <Clock3 size={15} className="text-emerald-800" />
-                        {Number.isNaN(Date.parse(paymentDetails.expiry))
-                          ? paymentDetails.expiry
-                          : new Date(paymentDetails.expiry).toLocaleString('en-NG', {
-                              dateStyle: 'medium',
-                              timeStyle: 'short',
-                              timeZone: BUSINESS_TIME_ZONE,
-                            })}
-                      </p>
-                    </div>
-                  )}
-
-                  {paymentDetails.instructions && (
-                    <div className="sm:col-span-2 border-l-2 border-emerald-700 bg-emerald-50 px-3 py-2.5">
-                      <p className="text-xs font-medium text-emerald-900">Transfer instruction</p>
-                      <p className="mt-1 text-sm text-emerald-900">
-                        {paymentDetails.instructions}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {pendingPaymentReference && (
-                  <div className="flex flex-col gap-3 border-t border-gray-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                    <div>
-                      <p className="text-xs text-gray-500">Payment reference</p>
-                      <p className="mt-0.5 text-sm font-medium text-gray-800">
-                        {pendingPaymentReference}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => verifyPayment(pendingPaymentReference, false)}
-                      disabled={saving}
-                      className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-                    >
-                      {saving ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <RefreshCw size={14} />
-                      )}
-                      Check payment
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
 
             {pendingPaymentReference && !bankTransferReady && paymentDetails && (
               <p className="mt-3 text-xs font-medium text-red-700">
@@ -2332,6 +2226,137 @@ async function submitCardAuthorization() {
                 </div>
               </div>
             </section>
+
+            {/* Prominent bank-transfer instructions */}
+            {paymentDetails && bankTransferReady && pendingPaymentReference && (
+              <section className="mb-6 border-2 border-emerald-700 bg-white shadow-sm">
+                <div className="flex flex-col gap-3 border-b border-emerald-100 bg-emerald-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center bg-emerald-900 text-white">
+                      <Landmark size={19} />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-semibold text-emerald-950">
+                        Complete your bank transfer
+                      </h2>
+                      <p className="mt-0.5 text-xs text-emerald-800">
+                        Transfer the exact amount to the account below.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex w-fit items-center gap-1.5 border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                    <Clock3 size={13} /> Awaiting transfer
+                  </span>
+                </div>
+
+                <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
+                  <div className="sm:col-span-2 rounded-sm bg-emerald-950 p-5 text-white">
+                    <p className="text-xs font-medium uppercase tracking-wider text-emerald-200">
+                      Amount to transfer
+                    </p>
+                    <p className="mt-1 text-3xl font-bold tracking-tight">
+                      {paymentDetails.amount !== null
+                        ? formatCurrency(Number(paymentDetails.amount), 'NGN')
+                        : 'Amount shown at checkout'}
+                    </p>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                      Bank
+                    </p>
+                    <p className="mt-1 text-base font-semibold text-gray-950">
+                      {paymentDetails.bankName}
+                    </p>
+                  </div>
+
+                  <div className="border-2 border-emerald-200 bg-emerald-50 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-emerald-900">
+                      Account number
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-2xl font-bold tracking-wider text-gray-950 sm:text-3xl">
+                        {paymentDetails.accountNumber}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(paymentDetails.accountNumber);
+                        }}
+                        className="inline-flex h-9 items-center gap-2 border border-emerald-800 bg-white px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                      >
+                        <Receipt size={14} /> Copy number
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border border-gray-200 p-4">
+                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                      Account name
+                    </p>
+                    <p className="mt-2 text-base font-semibold text-gray-950">
+                      {paymentDetails.accountName || 'Monietar'}
+                    </p>
+                  </div>
+
+                  {paymentDetails.expiry && (
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                        Account expires
+                      </p>
+                      <p className="mt-1 flex items-center gap-2 text-sm font-medium text-gray-800">
+                        <Clock3 size={15} className="text-emerald-800" />
+                        {Number.isNaN(Date.parse(paymentDetails.expiry))
+                          ? paymentDetails.expiry
+                          : new Date(paymentDetails.expiry).toLocaleString('en-NG', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                              timeZone: BUSINESS_TIME_ZONE,
+                            })}
+                      </p>
+                    </div>
+                  )}
+
+                  {paymentDetails.instructions && (
+                    <div className="border-l-2 border-emerald-700 bg-emerald-50 px-3 py-2.5">
+                      <p className="text-xs font-semibold text-emerald-900">
+                        Transfer instruction
+                      </p>
+                      <p className="mt-1 text-sm text-emerald-900">
+                        {paymentDetails.instructions}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="sm:col-span-2 border-t border-gray-100 pt-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-xs text-gray-500">Payment reference</p>
+                        <p className="mt-0.5 break-all text-sm font-semibold text-gray-800">
+                          {pendingPaymentReference}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => verifyPayment(pendingPaymentReference, false)}
+                        disabled={saving}
+                        className="inline-flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                      >
+                        {saving ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={15} />
+                        )}
+                        Check payment
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs leading-5 text-gray-500">
+                      This account is reserved for this payment only. Your purchase will be activated after Flutterwave confirms the transfer.
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Additional vaults */}
             <section className="mb-6 border border-gray-200 bg-white p-5 sm:p-6">
