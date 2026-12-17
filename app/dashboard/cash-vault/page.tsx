@@ -1,4 +1,3 @@
-
 'use client';
 
 import {
@@ -379,16 +378,22 @@ async function encryptPaymentValue(value: string, nonce: string) {
 
 
 function getActionType(payment: any): string {
+  // Flutterwave can return an outer "authorize" action with the actual
+  // challenge type nested inside authorization.type. Check nested values
+  // first so PIN/OTP challenges are not mistaken for completed payments.
   const candidates = [
+    payment?.nextAction?.authorization?.type,
+    payment?.next_action?.authorization?.type,
+    payment?.nextAction?.authorize?.type,
+    payment?.next_action?.authorize?.type,
+    payment?.authorize?.authorization?.type,
+    payment?.authorize?.type,
+    payment?.authorization?.type,
+    payment?.authorization?.action,
     payment?.nextAction?.type,
     payment?.nextAction?.action,
     payment?.next_action?.type,
     payment?.next_action?.action,
-    payment?.authorize?.type,
-    payment?.authorize?.action,
-    payment?.authorize?.authorization?.type,
-    payment?.authorization?.type,
-    payment?.authorization?.action,
     payment?.type,
     payment?.action,
   ];
@@ -418,22 +423,38 @@ function getBankTransferDetails(payment: any) {
 }
 
 function getVerifiedStatus(result: any) {
-  const payment = result?.payment ?? result?.data?.payment ?? result?.data;
+  const data = result?.data ?? result;
+  const payment = result?.payment ?? data?.payment ?? data;
+  const fulfillment =
+    result?.fulfillment ??
+    data?.fulfillment ??
+    payment?.fulfillment ??
+    null;
 
-  const status = String(
-    payment?.status ??
-      result?.status ??
-      payment?.payment_status ??
-      result?.paymentStatus ??
+  const paymentStatus = String(
+    payment?.status ?? payment?.payment_status ?? ''
+  ).toLowerCase();
+
+  const fulfillmentStatus = String(
+    fulfillment?.status ??
+      result?.fulfillmentStatus ??
+      result?.fulfillment_status ??
+      data?.fulfillmentStatus ??
+      data?.fulfillment_status ??
+      payment?.fulfillmentStatus ??
+      payment?.fulfillment_status ??
       ''
   ).toLowerCase();
 
+  // A successful provider response alone is not enough to unlock an add-on.
+  // The verification endpoint must confirm the payment and report that the
+  // server-side entitlement fulfilment has completed.
+  const verified = result?.verified === true || data?.verified === true;
+
   return (
-    result?.verified === true ||
-    result?.paid === true ||
-    payment?.verified === true ||
-    payment?.paid === true ||
-    ['successful', 'success', 'completed', 'paid'].includes(status)
+    verified &&
+    paymentStatus === 'succeeded' &&
+    fulfillmentStatus === 'completed'
   );
 }
 
@@ -1233,9 +1254,12 @@ export default function CashVaultPage() {
       return;
     }
 
-    if (actionType.includes('requires_additional_fields')) {
+    if (
+      actionType.includes('requires_additional_fields') ||
+      actionType === 'authorize'
+    ) {
       setError(
-        'The payment provider requires additional information that this checkout does not currently support.'
+        'The payment provider requires an additional authorization step that could not be identified. The payment remains pending; check its status again or contact support.'
       );
       return;
     }
@@ -1378,6 +1402,12 @@ export default function CashVaultPage() {
       }
 
       if (paymentMethod === 'bank_transfer') {
+        if (!reference) {
+          throw new Error(
+            'The payment service did not return a payment reference. Do not transfer money.'
+          );
+        }
+
         const transferDetails = getBankTransferDetails(payment);
 
         const accountNumber =
