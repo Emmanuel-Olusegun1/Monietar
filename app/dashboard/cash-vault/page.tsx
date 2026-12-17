@@ -450,17 +450,37 @@ function getActionType(payment: any): string {
 }
 
 function getBankTransferDetails(payment: any) {
-  return (
-    payment?.bankTransfer ??
-    payment?.bank_transfer ??
-    payment?.nextAction?.bankTransfer ??
-    payment?.nextAction?.bank_transfer ??
-    payment?.next_action?.bankTransfer ??
-    payment?.next_action?.bank_transfer ??
-    payment?.paymentInstruction ??
-    payment?.payment_instruction ??
-    null
+  const candidates = [
+    payment?.bankTransfer,
+    payment?.bank_transfer,
+    payment?.nextAction?.bankTransfer,
+    payment?.nextAction?.bank_transfer,
+    payment?.next_action?.bankTransfer,
+    payment?.next_action?.bank_transfer,
+    payment?.paymentInstruction,
+    payment?.payment_instruction,
+    payment?.additional_details,
+    payment?.additionalDetails,
+    payment,
+  ];
+
+  const details = candidates.find(
+    (candidate) => candidate && typeof candidate === 'object' && !Array.isArray(candidate)
   );
+
+  if (!details) return null;
+
+  const nestedDetails =
+    details.additional_details ?? details.additionalDetails ?? null;
+
+  // Flutterwave may return the virtual-account fields inside
+  // additional_details rather than at the top level.
+  return {
+    ...(nestedDetails && typeof nestedDetails === 'object'
+      ? nestedDetails
+      : {}),
+    ...details,
+  };
 }
 
 function getVerifiedStatus(result: any) {
@@ -1463,6 +1483,7 @@ export default function CashVaultPage() {
           transferDetails?.accountNo;
 
         const bankName =
+          transferDetails?.account_bank_name ??
           transferDetails?.bank_name ??
           transferDetails?.bankName ??
           transferDetails?.bank;
@@ -1488,11 +1509,13 @@ export default function CashVaultPage() {
               account_name: accountName,
               account_number: accountNumber ?? null,
               expiry:
+                transferDetails?.account_expiration_datetime ??
                 transferDetails?.expiry ??
                 transferDetails?.expires_at ??
                 transferDetails?.expiry_time ??
                 null,
               instructions:
+                transferDetails?.note ??
                 transferDetails?.instructions ??
                 transferDetails?.instruction ??
                 null,
