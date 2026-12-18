@@ -4,12 +4,10 @@ import {
   AlertCircle,
   ArrowUp,
   Boxes,
-  CheckCircle2,
   CircleAlert,
+  CheckCircle2,
   DollarSign,
-  Layers3,
   Loader2,
-  Lock,
   MoreHorizontal,
   Package,
   Plus,
@@ -17,7 +15,6 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -130,7 +127,7 @@ const EMPTY_FORM: ProductForm = {
   barcode: '',
   category_id: '',
   description: '',
-  unit: 'pcs',
+  unit: 'piece',
   cost_price: '',
   selling_price: '',
   currency: 'NGN',
@@ -300,7 +297,7 @@ function normalizeProduct(
       product.description ?? null,
     image_url:
       product.image_url ?? null,
-    unit: product.unit ?? 'pcs',
+    unit: product.unit ?? 'piece',
     cost_price: toNumber(
       product.cost_price
     ),
@@ -435,6 +432,18 @@ export default function InventoryPage() {
   const [categories, setCategories] =
     useState<ProductCategory[]>([]);
 
+  const [showNewCategory, setShowNewCategory] =
+    useState(false);
+
+  const [newCategoryName, setNewCategoryName] =
+    useState('');
+
+  const [savingCategory, setSavingCategory] =
+    useState(false);
+
+  const [categoryError, setCategoryError] =
+    useState<string | null>(null);
+
   const [loading, setLoading] =
     useState(true);
 
@@ -457,6 +466,12 @@ export default function InventoryPage() {
     useState(false);
 
   const [showAddProduct, setShowAddProduct] =
+    useState(false);
+
+  const [editingProduct, setEditingProduct] =
+    useState<Product | null>(null);
+
+  const [showOptionalDetails, setShowOptionalDetails] =
     useState(false);
 
   const [savingProduct, setSavingProduct] =
@@ -683,17 +698,6 @@ export default function InventoryPage() {
     [products]
   );
 
-  const outOfStock = useMemo(
-    () =>
-      products.filter(
-        (product: Product) =>
-          product.is_active &&
-          getProductStatus(product) ===
-            'Out of stock'
-      ).length,
-    [products]
-  );
-
   const stockValueByCurrency =
     useMemo(() => {
       const totals: Record<
@@ -908,8 +912,92 @@ export default function InventoryPage() {
 
   function openAddProduct() {
     setError(null);
+    setEditingProduct(null);
+    setShowOptionalDetails(false);
+    setShowNewCategory(false);
+    setNewCategoryName('');
+    setCategoryError(null);
     resetProductForm();
     setShowAddProduct(true);
+  }
+
+  function openEditProduct(product: Product) {
+    setError(null);
+    setOpenProductMenu(null);
+    setEditingProduct(product);
+    setShowNewCategory(false);
+    setNewCategoryName('');
+    setCategoryError(null);
+    setShowOptionalDetails(
+      Boolean(product.sku || product.barcode || product.description)
+    );
+    setProductForm({
+      name: product.name,
+      sku: product.sku ?? '',
+      barcode: product.barcode ?? '',
+      category_id: product.category_id ?? '',
+      description: product.description ?? '',
+      unit: product.unit ?? 'piece',
+      cost_price: String(product.cost_price),
+      selling_price: String(product.selling_price),
+      currency: product.currency,
+      minimum_stock: String(Math.max(product.minimum_stock, product.reorder_level)),
+      reorder_level: String(Math.max(product.minimum_stock, product.reorder_level)),
+      current_stock: String(product.current_stock),
+      is_service: product.is_service,
+    });
+    setFormError(null);
+    setShowAddProduct(true);
+  }
+
+  async function handleAddCategory() {
+    const name = newCategoryName.trim();
+    if (!name) {
+      setCategoryError('Enter a category name.');
+      return;
+    }
+
+    const existing = categories.find(
+      (category) => category.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    if (existing) {
+      setProductForm((current) => ({ ...current, category_id: existing.id }));
+      setCategoryError(null);
+      setNewCategoryName('');
+      setShowNewCategory(false);
+      return;
+    }
+
+    setSavingCategory(true);
+    setCategoryError(null);
+    const { data, error: insertError } = await supabase
+      .from('product_categories')
+      .insert({ name })
+      .select('id, name')
+      .single();
+
+    if (insertError || !data) {
+      console.error('Category creation error:', insertError);
+      setCategoryError(
+        insertError?.code === '23505'
+          ? 'This category already exists. Choose it from the category list.'
+          : 'We could not add this category. Please try again.'
+      );
+      setSavingCategory(false);
+      return;
+    }
+
+    const createdCategory = data as ProductCategory;
+    setCategories((current) =>
+      [...current, createdCategory].sort((a, b) => a.name.localeCompare(b.name))
+    );
+    setProductForm((current) => ({
+      ...current,
+      category_id: createdCategory.id,
+    }));
+    setNewCategoryName('');
+    setShowNewCategory(false);
+    setSavingCategory(false);
   }
 
   function updateProductForm(
@@ -931,87 +1019,35 @@ export default function InventoryPage() {
   ) {
     event?.preventDefault();
 
-    const name =
-      productForm.name.trim();
-
+    const name = productForm.name.trim();
     if (!name) {
-      setFormError(
-        'Enter a product name.'
-      );
+      setFormError('Enter a product name.');
       return;
     }
 
-    const costPrice = Number(
-      productForm.cost_price || 0
-    );
-
-    const sellingPrice = Number(
-      productForm.selling_price || 0
-    );
-
-    const currentStock =
-      Number(
-        productForm.current_stock ||
-          0
-      );
-
-    const minimumStock =
-      Number(
-        productForm.minimum_stock ||
-          0
-      );
-
-    const reorderLevel =
-      Number(
-        productForm.reorder_level ||
-          0
-      );
+    const costPrice = Number(productForm.cost_price || 0);
+    const sellingPrice = Number(productForm.selling_price || 0);
+    const currentStock = Number(productForm.current_stock || 0);
+    const reorderLevel = Number(productForm.reorder_level || productForm.minimum_stock || 0);
 
     if (
-      !Number.isFinite(
-        costPrice
-      ) ||
-      costPrice < 0 ||
-      !Number.isFinite(
-        sellingPrice
-      ) ||
-      sellingPrice < 0
+      !Number.isFinite(costPrice) || costPrice < 0 ||
+      !Number.isFinite(sellingPrice) || sellingPrice < 0
     ) {
-      setFormError(
-        'Enter valid product prices.'
-      );
+      setFormError('Enter valid product prices.');
       return;
     }
 
     if (
-      !Number.isFinite(
-        currentStock
-      ) ||
-      currentStock < 0 ||
-      !Number.isFinite(
-        minimumStock
-      ) ||
-      minimumStock < 0 ||
-      !Number.isFinite(
-        reorderLevel
-      ) ||
-      reorderLevel < 0
+      !Number.isFinite(currentStock) || currentStock < 0 ||
+      !Number.isFinite(reorderLevel) || reorderLevel < 0
     ) {
-      setFormError(
-        'Enter valid stock values.'
-      );
+      setFormError('Enter valid stock values.');
       return;
     }
 
-    if (
-      !productForm.is_service &&
-      !Number.isInteger(
-        currentStock
-      )
-    ) {
-      setFormError(
-        'Initial stock must be a whole number.'
-      );
+    if (!productForm.is_service && !editingProduct && !Number.isInteger(currentStock)) {
+      setFormError('Stock quantity must be a whole number.');
       return;
     }
 
@@ -1022,128 +1058,117 @@ export default function InventoryPage() {
     const {
       data: { user },
       error: authError,
-    } =
-      await supabase.auth.getUser();
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
       setFormError(
         authError
           ? 'We could not verify your account.'
-          : 'You need to be signed in to add a product.'
+          : 'You need to be signed in to save this product.'
       );
-
       setSavingProduct(false);
       return;
     }
 
-    const {
-      data,
-      error: productError,
-    } = await supabase
-      .from('products')
-      .insert({
-        user_id: user.id,
-        category_id:
-          productForm.category_id ||
-          null,
-        sku:
-          productForm.sku.trim() ||
-          null,
-        barcode:
-          productForm.barcode.trim() ||
-          null,
-        name,
-        description:
-          productForm.description.trim() ||
-          null,
-        unit:
-          productForm.unit.trim() ||
-          'pcs',
-        cost_price: costPrice,
-        selling_price:
-          sellingPrice,
-        currency:
-          productForm.currency,
-        minimum_stock:
-          Math.round(
-            minimumStock
-          ),
-        reorder_level:
-          Math.round(
-            reorderLevel
-          ),
-        current_stock:
-          productForm.is_service
-            ? 0
-            : Math.round(
-                currentStock
-              ),
-        reserved_stock: 0,
-        is_service:
-          productForm.is_service,
-        is_active: true,
-      })
-      .select(`
+    const productPayload = {
+      category_id: productForm.category_id || null,
+      sku: productForm.sku.trim() || null,
+      barcode: productForm.barcode.trim() || null,
+      name,
+      description: productForm.description.trim() || null,
+      unit: productForm.unit.trim() || 'piece',
+      cost_price: costPrice,
+      selling_price: sellingPrice,
+      currency: productForm.currency,
+      minimum_stock: Math.round(reorderLevel),
+      reorder_level: Math.round(reorderLevel),
+      is_service: productForm.is_service,
+      ...(productForm.is_service ? { current_stock: 0 } : {}),
+    };
+
+    const productSelect = `
+      id,
+      user_id,
+      category_id,
+      sku,
+      barcode,
+      name,
+      description,
+      image_url,
+      unit,
+      cost_price,
+      selling_price,
+      currency,
+      minimum_stock,
+      reorder_level,
+      current_stock,
+      reserved_stock,
+      available_stock,
+      is_service,
+      is_active,
+      created_at,
+      updated_at,
+      product_categories (
         id,
-        user_id,
-        category_id,
-        sku,
-        barcode,
-        name,
-        description,
-        image_url,
-        unit,
-        cost_price,
-        selling_price,
-        currency,
-        minimum_stock,
-        reorder_level,
-        current_stock,
-        reserved_stock,
-        available_stock,
-        is_service,
-        is_active,
-        created_at,
-        updated_at,
-        product_categories (
-          id,
-          name
-        )
-      `)
-      .single();
+        name
+      )
+    `;
 
-    if (
-      productError ||
-      !data
-    ) {
-      console.error(
-        'Product creation error:',
-        productError
-      );
+    let data: ProductQueryRow | null = null;
+    let productError: { code?: string; message?: string } | null = null;
 
+    if (editingProduct) {
+      const result = await supabase
+        .from('products')
+        .update({
+          ...productPayload,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', editingProduct.id)
+        .eq('user_id', user.id)
+        .select(productSelect)
+        .single();
+
+      data = result.data as ProductQueryRow | null;
+      productError = result.error;
+    } else {
+      const result = await supabase
+        .from('products')
+        .insert({
+          ...productPayload,
+          user_id: user.id,
+          current_stock: productForm.is_service ? 0 : Math.round(currentStock),
+          reserved_stock: 0,
+          is_active: true,
+        })
+        .select(productSelect)
+        .single();
+
+      data = result.data as ProductQueryRow | null;
+      productError = result.error;
+    }
+
+    if (productError || !data) {
+      console.error('Product save error:', productError);
       setFormError(
-        productError?.message
-          ? `We could not add this product. ${productError.message}`
-          : 'We could not add this product.'
+        productError?.code === '23505'
+          ? 'A product with this SKU or barcode may already exist.'
+          : 'We could not save this product. Please check the details and try again.'
       );
-
       setSavingProduct(false);
       return;
     }
 
-    const newProduct =
-      normalizeProduct(
-        data as ProductQueryRow
-      );
-
-    setProducts(
-      (current: Product[]) => [
-        newProduct,
-        ...current,
-      ]
+    const savedProduct = normalizeProduct(data as ProductQueryRow);
+    setProducts((current) =>
+      editingProduct
+        ? current.map((item) => item.id === savedProduct.id ? savedProduct : item)
+        : [savedProduct, ...current]
     );
 
     setShowAddProduct(false);
+    setEditingProduct(null);
+    setShowOptionalDetails(false);
     resetProductForm();
     setSavingProduct(false);
   }
@@ -1275,7 +1300,7 @@ export default function InventoryPage() {
         setStockFormError(
           `Stock cannot be set below the ${formatNumber(
             reservedStock
-          )} unit(s) currently reserved.`
+          )} items currently reserved.`
         );
         return;
       }
@@ -1380,7 +1405,7 @@ export default function InventoryPage() {
         setStockFormError(
           `Stock cannot be set below the ${formatNumber(
             latestReservedStock
-          )} unit(s) currently reserved.`
+          )} items currently reserved.`
         );
         setSavingStock(false);
         return;
@@ -1473,7 +1498,10 @@ export default function InventoryPage() {
     );
 
     setSavingStock(false);
-    closeStockModal();
+    setStockAction(null);
+    setSelectedStockProduct(null);
+    setStockForm({ ...EMPTY_STOCK_FORM });
+    setStockFormError(null);
   }
 
   async function refreshInventory() {
@@ -1485,13 +1513,6 @@ export default function InventoryPage() {
     } finally {
       setRefreshing(false);
     }
-  }
-
-  function handleUnavailableAction(
-    message: string
-  ) {
-    setOpenProductMenu(null);
-    setError(message);
   }
 
   return (
@@ -1594,7 +1615,7 @@ export default function InventoryPage() {
           />
 
           <MetricCard
-            label="Units in stock"
+            label="Items in stock"
             value={
               loading
                 ? '—'
@@ -1792,7 +1813,7 @@ export default function InventoryPage() {
                       </th>
 
                       <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.1em] text-gray-500">
-                        Reorder
+                        Low-stock warning
                       </th>
 
                       <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.1em] text-gray-500">
@@ -1967,7 +1988,7 @@ export default function InventoryPage() {
 
                                     <p className="mt-1 text-xs text-gray-400">
                                       {product.unit ||
-                                        'units'}
+                                        'pieces'}
                                     </p>
                                   </>
                                 )}
@@ -1980,11 +2001,8 @@ export default function InventoryPage() {
                                   </span>
                                 ) : (
                                   <span className="text-sm text-gray-700">
-                                    {product.reorder_level >
-                                    0
-                                      ? formatNumber(
-                                          product.reorder_level
-                                        )
+                                    {Math.max(product.reorder_level, product.minimum_stock) > 0
+                                      ? formatNumber(Math.max(product.reorder_level, product.minimum_stock))
                                       : 'Not set'}
                                   </span>
                                 )}
@@ -2045,9 +2063,7 @@ export default function InventoryPage() {
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        handleUnavailableAction(
-                                          'Product editing is not available yet.'
-                                        )
+                                        openEditProduct(product)
                                       }
                                       className="w-full px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
                                     >
@@ -2066,10 +2082,7 @@ export default function InventoryPage() {
                                           }
                                           className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
                                         >
-                                          <span>
-                                            Add
-                                            stock
-                                          </span>
+                                          <span>Record stock received</span>
                                         </button>
 
                                         <button
@@ -2082,10 +2095,7 @@ export default function InventoryPage() {
                                           }
                                           className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
                                         >
-                                          <span>
-                                            Adjust
-                                            stock
-                                          </span>
+                                          <span>Correct stock quantity</span>
                                         </button>
                                       </>
                                     )}
@@ -2234,7 +2244,7 @@ export default function InventoryPage() {
                                         availableStock
                                       )} ${
                                         product.unit ||
-                                        'units'
+                                        'pieces'
                                       }`}
                                 </p>
                               </div>
@@ -2244,16 +2254,13 @@ export default function InventoryPage() {
                               <>
                                 <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
                                   <span className="text-xs text-gray-400">
-                                    Reorder
+                                    Low-stock warning
                                     level
                                   </span>
 
                                   <span className="text-xs font-medium text-gray-700">
-                                    {product.reorder_level >
-                                    0
-                                      ? formatNumber(
-                                          product.reorder_level
-                                        )
+                                    {Math.max(product.reorder_level, product.minimum_stock) > 0
+                                      ? formatNumber(Math.max(product.reorder_level, product.minimum_stock))
                                       : 'Not set'}
                                   </span>
                                 </div>
@@ -2294,7 +2301,7 @@ export default function InventoryPage() {
                                         14
                                       }
                                     />
-                                    Add stock
+                                    Record stock received
                                   </button>
 
                                   <button
@@ -2312,7 +2319,7 @@ export default function InventoryPage() {
                                         14
                                       }
                                     />
-                                    Adjust
+                                    Correct quantity
                                   </button>
                                 </>
                               )}
@@ -2320,9 +2327,7 @@ export default function InventoryPage() {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleUnavailableAction(
-                                    'Product editing is not available yet.'
-                                  )
+                                  openEditProduct(product)
                                 }
                                 className={`border border-gray-300 bg-white px-3 py-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50 ${
                                   product.is_service
@@ -2342,186 +2347,12 @@ export default function InventoryPage() {
               </div>
             </section>
 
-                  {/* Inventory Overview */}
-            <section className="mt-4 border border-gray-200 bg-white p-5">
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-[#f8f8f8]">
-                  <Layers3
-                    size={17}
-                    className="text-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-950">
-                    Inventory overview
-                  </h2>
-
-                  <p className="text-xs text-gray-500">
-                    Your current catalogue
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500">
-                    Products
-                  </span>
-
-                  <span className="font-medium text-gray-900">
-                    {loading
-                      ? '—'
-                      : totalProducts}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500">
-                    Units in stock
-                  </span>
-
-                  <span className="font-medium text-gray-900">
-                    {loading
-                      ? '—'
-                      : formatNumber(
-                          totalUnits
-                        )}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500">
-                    Low stock
-                  </span>
-
-                  <span className="font-medium text-amber-700">
-                    {loading
-                      ? '—'
-                      : lowStock}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500">
-                    Out of stock
-                  </span>
-
-                  <span className="font-medium text-red-700">
-                    {loading
-                      ? '—'
-                      : outOfStock}
-                  </span>
-                </div>
-
-                <div className="border-t border-gray-200 pt-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-sm font-medium text-gray-900">
-                      Stock at cost
-                    </span>
-
-                    <span className="text-right text-sm font-semibold text-gray-950">
-                      {loading
-                        ? '—'
-                        : stockValueDisplay}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-                 {/* Monietar Insight */}
-            <section className=" mt-4 border border-gray-200 bg-white p-5">
-              <div className="mb-4 flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center bg-emerald-900 text-white">
-                  <TrendingUp size={15} />
-                </div>
-
-                <p className="text-sm font-semibold text-gray-950">
-                  Monietar insight
-                </p>
-              </div>
-
-              {products.length ===
-              0 ? (
-                <p className="text-sm leading-6 text-gray-600">
-                  Add your products so Monietar can give you a clearer view of what you sell and the stock information you've recorded.
-                </p>
-              ) : outOfStock > 0 ? (
-                <p className="text-sm leading-6 text-gray-600">
-                  You currently have{' '}
-                  <span className="font-medium text-gray-900">
-                    {outOfStock}{' '}
-                    {outOfStock === 1
-                      ? 'product'
-                      : 'products'}
-                  </span>{' '}
-                  with no available stock.
-                </p>
-              ) : lowStock > 0 ? (
-                <p className="text-sm leading-6 text-gray-600">
-                  You have{' '}
-                  <span className="font-medium text-gray-900">
-                    {lowStock}{' '}
-                    {lowStock === 1
-                      ? 'product'
-                      : 'products'}
-                  </span>{' '}
-                  at or below the stock level you've recorded.
-                </p>
-              ) : (
-                <p className="text-sm leading-6 text-gray-600">
-                  Your current catalogue does not have any products flagged as low or out of stock.
-                </p>
-              )}
-
-              <p className="mt-3 text-xs leading-5 text-gray-400">
-                These insights are based on the product information you've recorded.
+            <div className="mt-4 border border-gray-200 bg-white px-5 py-4">
+              <p className="text-sm font-medium text-gray-900">A simple way to stay organised</p>
+              <p className="mt-1 text-xs leading-5 text-gray-500">
+                Add each product once, record stock when new items arrive, and correct the quantity whenever you do a stock count. Low-stock labels are based on the warning level you set.
               </p>
-            </section>
-
-                   {/* Running Low Alerts */}
-            <section className=" mt-4 border border-gray-200 bg-white p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-950">
-                    Running-low alerts
-                  </h2>
-
-                  <p className="mt-1 text-xs text-gray-500">
-                    Know when it's time to restock
-                  </p>
-                </div>
-
-                <Lock
-                  size={16}
-                  className="text-gray-400"
-                />
-              </div>
-
-              <div className="border border-amber-100 bg-amber-50 p-4">
-                <p className="text-sm font-medium text-amber-900">
-                  Upgrade to running-low alerts
-                </p>
-
-                <p className="mt-1 text-xs leading-5 text-amber-800">
-                  Monietar can automatically monitor your stock and alert you when products are running low on the Growing Merchant plan.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  handleUnavailableAction(
-                    'Running-low stock alerts are available on the Growing Merchant plan.'
-                  )
-                }
-                className="mt-4 flex h-10 w-full items-center justify-center gap-2 bg-emerald-900 text-xs font-medium text-white hover:bg-emerald-800"
-              >
-                Upgrade to alerts
-                <ArrowUp size={14} />
-              </button>
-            </section>
+            </div>
           </div>
 
           {/* Right Column */}
@@ -2536,7 +2367,7 @@ export default function InventoryPage() {
                     </h2>
 
                     <p className="mt-1 text-xs text-gray-500">
-                      Products currently below the levels you've recorded
+                      Products that may need restocking
                     </p>
                   </div>
 
@@ -2618,66 +2449,12 @@ export default function InventoryPage() {
 
               <div className="border-t border-gray-200 bg-gray-50 px-5 py-3">
                 <p className="text-[11px] leading-5 text-gray-500">
-                  These indicators use the stock levels you have recorded manually. Automated monitoring and alerts are available on Growing Merchant.
+                  These labels update when you record or correct stock. Check this list when planning your next restock.
                 </p>
               </div>
             </section>
 
       
-
-            {/* Automated Inventory Tracking */}
-            <section className="border border-gray-200 bg-white p-5">
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center border border-gray-200 bg-[#f8f8f8]">
-                  <Lock
-                    size={17}
-                    className="text-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-950">
-                    Automated inventory tracking
-                  </h2>
-
-                  <p className="text-xs text-gray-500">
-                    Let Monietar keep stock updated automatically
-                  </p>
-                </div>
-              </div>
-
-              <div className="border border-gray-200 bg-gray-50 p-4">
-                <div className="flex items-start gap-3">
-                  <Lock
-                    size={17}
-                    className="mt-0.5 shrink-0 text-gray-500"
-                  />
-
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">
-                      Upgrade to automated inventory
-                    </p>
-
-                    <p className="mt-1 text-xs leading-5 text-gray-500">
-                      Retail Starter gives you a basic product catalogue and manual stock management. Growing Merchant adds automated inventory tracking so your stock can stay updated as business activity is recorded.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleUnavailableAction(
-                      'Automated inventory tracking is available on the Growing Merchant plan.'
-                    )
-                  }
-                  className="mt-4 flex h-10 w-full items-center justify-center gap-2 border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-100"
-                >
-                  Upgrade to automated inventory
-                  <ArrowUp size={14} />
-                </button>
-              </div>
-            </section>
 
             {/* Quick Actions */}
             <section className="border border-gray-200 bg-white">
@@ -2747,7 +2524,7 @@ export default function InventoryPage() {
                     />
 
                     <span className="text-sm text-gray-700">
-                      Add stock
+                      Record stock received
                     </span>
                   </span>
 
@@ -2792,7 +2569,7 @@ export default function InventoryPage() {
                     />
 
                     <span className="text-sm text-gray-700">
-                      Adjust stock
+                      Correct stock quantity
                     </span>
                   </span>
 
@@ -2813,38 +2590,32 @@ export default function InventoryPage() {
               Retail Starter includes your basic product catalogue, manual stock management and sales summaries.
             </p>
 
-            <p className="text-gray-400">
-              Automated inventory tracking and running-low alerts require Growing Merchant.
-            </p>
           </div>
         </div>
       </div>
 
-      {/* Add Product Modal */}
+      {/* Add / Edit Product Modal */}
       {showAddProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-5 py-6">
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col border border-gray-200 bg-white shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-5">
+          <div className="flex max-h-[92vh] w-full max-w-xl flex-col border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-950">
-                  Add product
+                  {editingProduct ? 'Edit product' : 'Add a product'}
                 </h2>
-
                 <p className="mt-1 text-xs text-gray-500">
-                  Add a product to your local catalogue.
+                  {editingProduct ? 'Update the details saved in your catalogue.' : 'Start with the details you use every day. You can add more later.'}
                 </p>
               </div>
-
               <button
                 type="button"
-                onClick={() =>
-                  setShowAddProduct(
-                    false
-                  )
-                }
-                disabled={
-                  savingProduct
-                }
+                onClick={() => {
+                  if (savingProduct) return;
+                  setShowAddProduct(false);
+                  setEditingProduct(null);
+                  resetProductForm();
+                }}
+                disabled={savingProduct}
                 className="text-gray-400 hover:text-gray-700 disabled:opacity-50"
                 aria-label="Close"
               >
@@ -2853,438 +2624,233 @@ export default function InventoryPage() {
             </div>
 
             {formError && (
-              <div className="mx-5 mt-5 flex items-start gap-3 border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-                <AlertCircle
-                  size={15}
-                  className="mt-0.5 shrink-0"
-                />
-
-                <span>
-                  {formError}
-                </span>
+              <div className="mx-5 mt-4 flex items-start gap-3 border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                <span>{formError}</span>
               </div>
             )}
 
-            <form
-              onSubmit={
-                handleCreateProduct
-              }
-              className="overflow-y-auto p-5"
-            >
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Product name
-                  </label>
-
-                  <input
-                    value={
-                      productForm.name
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'name',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="e.g. Wireless keyboard"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                    autoFocus
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Category
-                  </label>
-
-                  <select
-                    value={
-                      productForm.category_id
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'category_id',
-                        event.target
-                          .value
-                      )
-                    }
-                    className="h-11 w-full border border-gray-300 bg-white px-3 text-sm text-gray-700 outline-none focus:border-emerald-900"
-                  >
-                    <option value="">
-                      Uncategorized
-                    </option>
-
-                    {categories.map(
-                      (
-                        category: ProductCategory
-                      ) => (
-                        <option
-                          key={
-                            category.id
-                          }
-                          value={
-                            category.id
-                          }
-                        >
-                          {
-                            category.name
-                          }
-                        </option>
-                      )
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Unit
-                  </label>
-
-                  <input
-                    value={
-                      productForm.unit
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'unit',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="pcs"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    SKU
-                  </label>
-
-                  <input
-                    value={
-                      productForm.sku
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'sku',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="Optional"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Barcode
-                  </label>
-
-                  <input
-                    value={
-                      productForm.barcode
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'barcode',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="Optional"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Description
-                  </label>
-
-                  <textarea
-                    value={
-                      productForm.description
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'description',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="Optional product description"
-                    rows={3}
-                    className="w-full resize-none border border-gray-300 px-3 py-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Currency
-                  </label>
-
-                  <select
-                    value={
-                      productForm.currency
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'currency',
-                        event.target
-                          .value as Currency
-                      )
-                    }
-                    className="h-11 w-full border border-gray-300 bg-white px-3 text-sm text-gray-700 outline-none focus:border-emerald-900"
-                  >
-                    <option value="NGN">
-                      NGN — Naira
-                    </option>
-
-                    <option value="XOF">
-                      XOF — CFA Franc
-                    </option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Cost price
-                  </label>
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={
-                      productForm.cost_price
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'cost_price',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="0"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Selling price
-                  </label>
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={
-                      productForm.selling_price
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'selling_price',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="0"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Initial stock
-                  </label>
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={
-                      productForm.current_stock
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'current_stock',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="0"
-                    disabled={
-                      productForm.is_service
-                    }
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900 disabled:bg-gray-50 disabled:text-gray-400"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Reorder level
-                  </label>
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={
-                      productForm.reorder_level
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'reorder_level',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="0"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-gray-600">
-                    Minimum stock
-                  </label>
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={
-                      productForm.minimum_stock
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      updateProductForm(
-                        'minimum_stock',
-                        event.target
-                          .value
-                      )
-                    }
-                    placeholder="0"
-                    className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="flex cursor-pointer items-start gap-3 border border-gray-200 bg-gray-50 p-4">
-                    <input
-                      type="checkbox"
-                      checked={
-                        productForm.is_service
-                      }
-                      onChange={(
-                        event
-                      ) =>
-                        updateProductForm(
-                          'is_service',
-                          event.target
-                            .checked
-                        )
-                      }
-                      className="mt-0.5 h-4 w-4 accent-emerald-900"
-                    />
-
-                    <span>
-                      <span className="block text-sm font-medium text-gray-900">
-                        This is a service
-                      </span>
-
-                      <span className="mt-1 block text-xs leading-5 text-gray-500">
-                        Services do not use physical stock quantities.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <div className="border border-gray-200 bg-gray-50 p-4">
-                    <div className="flex items-start gap-3">
-                      <Boxes
-                        size={16}
-                        className="mt-0.5 shrink-0 text-emerald-800"
+            <form id="inventory-product-form" onSubmit={handleCreateProduct} className="overflow-y-auto p-5">
+              <div className="space-y-5">
+                <section>
+                  <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">1. Product details</p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-700">What is the product called? <span className="text-red-500">*</span></label>
+                      <input
+                        value={productForm.name}
+                        onChange={(event) => updateProductForm('name', event.target.value)}
+                        placeholder="e.g. Rice, bottled water, Ankara fabric"
+                        className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                        autoFocus
+                        required
                       />
-
-                      <div>
-                        <p className="text-xs font-medium text-gray-900">
-                          Basic inventory is included
-                        </p>
-
-                        <p className="mt-1 text-xs leading-5 text-gray-500">
-                          Retail Starter lets you record products, stock levels and reorder information manually. Automated inventory tracking and running-low alerts are available on Growing Merchant.
-                        </p>
+                    </div>
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <label className="block text-xs font-medium text-gray-700">Category</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNewCategory((value) => !value);
+                            setNewCategoryName('');
+                            setCategoryError(null);
+                          }}
+                          className="text-xs font-medium text-emerald-800 hover:text-emerald-950"
+                        >
+                          {showNewCategory ? 'Choose existing' : '+ Add your own'}
+                        </button>
                       </div>
+                      {!showNewCategory ? (
+                        <select
+                          value={productForm.category_id}
+                          onChange={(event) => updateProductForm('category_id', event.target.value)}
+                          className="h-11 w-full border border-gray-300 bg-white px-3 text-sm text-gray-700 outline-none focus:border-emerald-900"
+                        >
+                          <option value="">No category</option>
+                          {categories.map((category) => (
+                            <option key={category.id} value={category.id}>{category.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="space-y-2">
+                          <input
+                            value={newCategoryName}
+                            onChange={(event) => setNewCategoryName(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                handleAddCategory();
+                              }
+                            }}
+                            placeholder="e.g. Drinks, Groceries, Clothing"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                            maxLength={60}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCategory}
+                            disabled={savingCategory || !newCategoryName.trim()}
+                            className="h-9 border border-emerald-800 px-3 text-xs font-medium text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {savingCategory ? 'Adding category…' : 'Save category'}
+                          </button>
+                          {categoryError && <p className="text-xs text-amber-700">{categoryError}</p>}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-gray-700">What do you sell it by?</label>
+                      <input
+                        list="inventory-unit-suggestions"
+                        value={productForm.unit}
+                        onChange={(event) => updateProductForm('unit', event.target.value)}
+                        placeholder="e.g. bag, bottle, kg"
+                        className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      />
+                      <datalist id="inventory-unit-suggestions">
+                        {['piece', 'bag', 'bottle', 'carton', 'pack', 'box', 'kg', 'gram', 'litre', 'metre', 'pair', 'dozen', 'sachet', 'crate', 'roll'].map((unit) => (
+                          <option key={unit} value={unit} />
+                        ))}
+                      </datalist>
+                      <p className="mt-1 text-xs text-gray-400">Choose a suggestion or type the word your customers understand, such as “basket” or “cup”.</p>
                     </div>
                   </div>
-                </div>
+                  <label className="mt-4 flex cursor-pointer items-start gap-3 border border-gray-200 bg-gray-50 p-3">
+                    <input
+                      type="checkbox"
+                      checked={productForm.is_service}
+                      onChange={(event) => updateProductForm('is_service', event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-emerald-900"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-gray-900">This is a service, not a physical product</span>
+                      <span className="mt-1 block text-xs leading-5 text-gray-500">Use this for services that do not have stock quantities.</span>
+                    </span>
+                  </label>
+                </section>
+
+                <section className="border-t border-gray-100 pt-5">
+                  <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">2. Prices and stock</p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-gray-700">Currency</label>
+                      <select
+                        value={productForm.currency}
+                        onChange={(event) => updateProductForm('currency', event.target.value as Currency)}
+                        className="h-11 w-full border border-gray-300 bg-white px-3 text-sm text-gray-700 outline-none focus:border-emerald-900"
+                      >
+                        <option value="NGN">NGN — Naira</option>
+                        <option value="XOF">XOF — CFA Franc</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-gray-700">Selling price</label>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={productForm.selling_price}
+                        onChange={(event) => updateProductForm('selling_price', event.target.value)}
+                        placeholder="What do you sell it for?"
+                        className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-gray-700">Cost price <span className="font-normal text-gray-400">(optional)</span></label>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={productForm.cost_price}
+                        onChange={(event) => updateProductForm('cost_price', event.target.value)}
+                        placeholder="What does it cost you?"
+                        className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                      />
+                    </div>
+                    {!editingProduct && !productForm.is_service && (
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-700">How many do you have now?</label>
+                        <input
+                          type="number" min="0" step="1"
+                          value={productForm.current_stock}
+                          onChange={(event) => updateProductForm('current_stock', event.target.value)}
+                          placeholder="e.g. 25"
+                          className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                        />
+                      </div>
+                    )}
+                    {!productForm.is_service && (
+                      <div className="sm:col-span-2">
+                        <label className="mb-1.5 block text-xs font-medium text-gray-700">Show a low-stock warning when quantity reaches</label>
+                        <input
+                          type="number" min="0" step="1"
+                          value={productForm.reorder_level || productForm.minimum_stock}
+                          onChange={(event) => {
+                            updateProductForm('reorder_level', event.target.value);
+                            updateProductForm('minimum_stock', event.target.value);
+                          }}
+                          placeholder="e.g. 5"
+                          className="h-11 w-full border border-gray-300 px-3 text-sm text-gray-900 outline-none focus:border-emerald-900"
+                        />
+                        <p className="mt-1 text-xs text-gray-400">Leave blank if you do not need a warning level.</p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                <section className="border-t border-gray-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalDetails((value) => !value)}
+                    className="flex w-full items-center justify-between gap-3 text-left text-sm font-medium text-gray-700 hover:text-gray-950"
+                    aria-expanded={showOptionalDetails}
+                  >
+                    <span>
+                      <span className="block">Extra product information <span className="font-normal text-gray-400">(optional)</span></span>
+                      <span className="mt-1 block text-xs font-normal leading-5 text-gray-500">Add a product code, barcode, or a short description to help you identify this item. You can skip this if you do not need them.</span>
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-emerald-900">{showOptionalDetails ? 'Hide details' : 'Show details'}</span>
+                  </button>
+                  {showOptionalDetails && (
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-700">SKU / product code</label>
+                        <input value={productForm.sku} onChange={(event) => updateProductForm('sku', event.target.value)} placeholder="e.g. RICE-001" className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900" />
+                        <p className="mt-1 text-xs text-gray-400">A short code you create to find this product quickly.</p>
+                      </div>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-700">Barcode</label>
+                        <input value={productForm.barcode} onChange={(event) => updateProductForm('barcode', event.target.value)} placeholder="Scan or enter the barcode" className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900" />
+                        <p className="mt-1 text-xs text-gray-400">Use the number printed under the product barcode, if it has one.</p>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1.5 block text-xs font-medium text-gray-700">Description</label>
+                        <textarea value={productForm.description} onChange={(event) => updateProductForm('description', event.target.value)} placeholder="e.g. 5kg bag of locally sourced rice" rows={3} className="w-full resize-none border border-gray-300 px-3 py-3 text-sm outline-none focus:border-emerald-900" />
+                        <p className="mt-1 text-xs text-gray-400">Add details that help you or your staff recognise the product.</p>
+                      </div>
+                    </div>
+                  )}
+                </section>
               </div>
             </form>
 
             <div className="flex justify-end gap-3 border-t border-gray-200 px-5 py-4">
               <button
                 type="button"
-                onClick={() =>
-                  setShowAddProduct(
-                    false
-                  )
-                }
-                disabled={
-                  savingProduct
-                }
+                onClick={() => {
+                  if (savingProduct) return;
+                  setShowAddProduct(false);
+                  setEditingProduct(null);
+                  resetProductForm();
+                }}
+                disabled={savingProduct}
                 className="h-10 border border-gray-300 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-
+              >Cancel</button>
               <button
-                type="button"
-                onClick={() =>
-                  handleCreateProduct()
-                }
-                disabled={
-                  savingProduct
-                }
+                type="submit"
+                form="inventory-product-form"
+                disabled={savingProduct}
                 className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {savingProduct && (
-                  <Loader2
-                    size={15}
-                    className="animate-spin"
-                  />
-                )}
-
-                Add product
+                {savingProduct && <Loader2 size={15} className="animate-spin" />}
+                {editingProduct ? 'Save changes' : 'Add product'}
               </button>
             </div>
           </div>
@@ -3300,8 +2866,8 @@ export default function InventoryPage() {
                 <h2 className="text-base font-semibold text-gray-950">
                   {stockAction ===
                   'add'
-                    ? 'Add stock'
-                    : 'Adjust stock'}
+                    ? 'Record stock received'
+                    : 'Correct stock quantity'}
                 </h2>
 
                 <p className="mt-1 text-xs text-gray-500">
@@ -3397,7 +2963,7 @@ export default function InventoryPage() {
                               )
                             )}{' '}
                             {product.unit ||
-                              'units'}{' '}
+                              'pieces'}{' '}
                             in stock
                           </option>
                         )
@@ -3458,7 +3024,7 @@ export default function InventoryPage() {
                                 )
                               )}{' '}
                               {product.unit ||
-                                'units'}{' '}
+                                'pieces'}{' '}
                               in stock
                             </option>
                           )
@@ -3479,7 +3045,7 @@ export default function InventoryPage() {
                           )
                         )}{' '}
                         {selectedStockProduct.unit ||
-                          'units'}
+                          'pieces'}
                       </span>
                     </div>
 
@@ -3500,8 +3066,8 @@ export default function InventoryPage() {
                     <label className="mb-1.5 block text-xs font-medium text-gray-600">
                       {stockAction ===
                       'add'
-                        ? 'Quantity to add'
-                        : 'New stock quantity'}
+                        ? 'How many items did you receive?'
+                        : 'What is the correct total quantity?'}
                     </label>
 
                     <input
@@ -3538,7 +3104,7 @@ export default function InventoryPage() {
 
                   <div className="mt-4 border border-gray-200 bg-gray-50 p-3">
                     <p className="text-xs leading-5 text-gray-500">
-                      This is manual stock management included with Retail Starter. Automated stock updates, monitoring and running-low alerts are separate features.
+                      Your available quantity will update after you save. Use this when new items arrive or when you correct a stock count.
                     </p>
                   </div>
                 </>
@@ -3575,8 +3141,8 @@ export default function InventoryPage() {
 
                   {stockAction ===
                   'add'
-                    ? 'Add stock'
-                    : 'Save adjustment'}
+                    ? 'Save received stock'
+                    : 'Save correction'}
                 </button>
               </div>
             </form>
