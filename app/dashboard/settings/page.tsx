@@ -1,3 +1,4 @@
+
 'use client';
 
 import {
@@ -20,7 +21,6 @@ import {
   Smartphone,
   User,
   WalletCards,
-  X,
 } from 'lucide-react';
 import {
   useCallback,
@@ -76,7 +76,6 @@ interface NotificationsState {
 
 interface SettingsMetadata {
   phone?: string;
-  business?: Partial<BusinessState>;
   preferences?: Partial<PreferencesState>;
   notifications?: Partial<NotificationsState>;
 }
@@ -192,6 +191,10 @@ export default function SettingsPage() {
   const [currentPlan, setCurrentPlan] =
     useState<Plan>('retail-starter');
 
+  // Stable ID of the canonical business record.
+  const [businessId, setBusinessId] =
+    useState<string | null>(null);
+
   const [profile, setProfile] =
     useState<ProfileState>({
       firstName: '',
@@ -257,6 +260,12 @@ export default function SettingsPage() {
             plan?: string;
           };
 
+        /*
+        |--------------------------------------------------------------------------
+        | Load personal profile
+        |--------------------------------------------------------------------------
+        */
+
         const metadataName =
           metadata.name?.trim() ?? '';
 
@@ -283,20 +292,55 @@ export default function SettingsPage() {
             metadata.phone?.trim() ?? '',
         });
 
+        /*
+        |--------------------------------------------------------------------------
+        | Load canonical business record
+        |--------------------------------------------------------------------------
+        */
+
+        const {
+          data: businessRecord,
+          error: businessError,
+        } = await supabase
+          .from('businesses')
+          .select(
+            'id, name, industry, country, currency',
+          )
+          .eq('owner_id', user.id)
+          .order('created_at', {
+            ascending: true,
+          })
+          .limit(1)
+          .maybeSingle();
+
+        if (businessError) {
+          throw businessError;
+        }
+
+        if (!businessRecord) {
+          throw new Error(
+            'Your business profile could not be found. Please contact support.',
+          );
+        }
+
+        setBusinessId(businessRecord.id);
+
         setBusiness({
           name:
-            metadata.business?.name?.trim() ??
-            '',
+            businessRecord.name?.trim() ?? '',
           type:
-            metadata.business?.type ??
-            'Retail',
+            businessRecord.industry ?? 'Retail',
           country:
-            metadata.business?.country ??
-            'Nigeria',
+            businessRecord.country ?? 'Nigeria',
           currency:
-            metadata.business?.currency ??
-            'NGN',
+            businessRecord.currency ?? 'NGN',
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Load preferences
+        |--------------------------------------------------------------------------
+        */
 
         setPreferences({
           language:
@@ -312,6 +356,12 @@ export default function SettingsPage() {
             metadata.preferences?.weekStarts ??
             'Monday',
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Load notifications
+        |--------------------------------------------------------------------------
+        */
 
         setNotifications({
           transactions:
@@ -333,6 +383,12 @@ export default function SettingsPage() {
               ?.productUpdates ??
             false,
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Load plan
+        |--------------------------------------------------------------------------
+        */
 
         setCurrentPlan(
           normalizePlan(
@@ -357,7 +413,17 @@ export default function SettingsPage() {
     void loadSettings();
   }, [loadSettings]);
 
+  /*
+  |--------------------------------------------------------------------------
+  | Save settings
+  |--------------------------------------------------------------------------
+  */
+
   const handleSave = async () => {
+    if (saving) {
+      return;
+    }
+
     setSaving(true);
     setSaved(false);
     setError(null);
@@ -365,13 +431,87 @@ export default function SettingsPage() {
     try {
       const {
         data: { user },
+        error: userError,
       } = await supabase.auth.getUser();
+
+      if (userError) {
+        throw userError;
+      }
 
       if (!user) {
         throw new Error(
           'Your session has expired. Please sign in again.',
         );
       }
+
+      if (!businessId) {
+        throw new Error(
+          'Your business profile could not be identified. Please reload the page.',
+        );
+      }
+
+      const businessName =
+        business.name.trim();
+
+      if (!businessName) {
+        throw new Error(
+          'Business name cannot be empty.',
+        );
+      }
+
+      /*
+      |--------------------------------------------------------------------------
+      | Update canonical business record
+      |--------------------------------------------------------------------------
+      |
+      | The business ID is preserved.
+      | The owner ID condition prevents updating another user's business.
+      |
+      */
+
+      const {
+        data: updatedBusiness,
+        error: businessUpdateError,
+      } = await supabase
+        .from('businesses')
+        .update({
+          name: businessName,
+          industry: business.type,
+          country: business.country,
+          currency: business.currency,
+        })
+        .eq('id', businessId)
+        .eq('owner_id', user.id)
+        .select('id')
+        .maybeSingle();
+
+      if (businessUpdateError) {
+        if (
+          businessUpdateError.code === '23505'
+        ) {
+          throw new Error(
+            'This business name is already in use on Monietar. Please choose another business name.',
+          );
+        }
+
+        throw businessUpdateError;
+      }
+
+      if (!updatedBusiness) {
+        throw new Error(
+          'Your business details could not be updated. Please refresh and try again.',
+        );
+      }
+
+      /*
+      |--------------------------------------------------------------------------
+      | Update personal profile and account preferences
+      |--------------------------------------------------------------------------
+      |
+      | Business details are deliberately excluded from Auth metadata.
+      | public.businesses is now the source of truth for business identity.
+      |
+      */
 
       const existingMetadata =
         user.user_metadata ?? {};
@@ -400,12 +540,6 @@ export default function SettingsPage() {
         phone:
           profile.phone.trim(),
 
-        business: {
-          ...(existingMetadata.business ??
-            {}),
-          ...business,
-        },
-
         preferences: {
           ...(existingMetadata.preferences ??
             {}),
@@ -419,14 +553,22 @@ export default function SettingsPage() {
         },
       };
 
-      const { error: updateError } =
-        await supabase.auth.updateUser({
-          data: nextMetadata,
-        });
+      const {
+        error: metadataUpdateError,
+      } = await supabase.auth.updateUser({
+        data: nextMetadata,
+      });
 
-      if (updateError) {
-        throw updateError;
+      if (metadataUpdateError) {
+        throw new Error(
+          `Your business details were saved, but your personal settings could not be saved: ${metadataUpdateError.message}`,
+        );
       }
+
+      setBusiness((current) => ({
+        ...current,
+        name: businessName,
+      }));
 
       setSaved(true);
 
@@ -481,7 +623,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || !businessId}
               className="flex w-fit items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {saved ? (
@@ -506,7 +648,9 @@ export default function SettingsPage() {
               className="mt-0.5 shrink-0"
             />
 
-            <p>{error}</p>
+            <p className="whitespace-pre-line">
+              {error}
+            </p>
           </div>
         )}
 
@@ -1333,6 +1477,7 @@ function SecuritySettings({
           </div>
         </div>
       </div>
+
       <ConfirmModal
         open={showSignOutOthersConfirm}
         title="Sign out other sessions?"
@@ -1386,17 +1531,29 @@ function ConnectionSettings() {
         data: { session },
         error: authError,
       } = await supabase.auth.getSession();
-      const currentUser = session?.user ?? null;
+
+      const currentUser =
+        session?.user ?? null;
 
       if (authError || !currentUser) {
-        throw authError ?? new Error('You must be signed in to view connected accounts.');
+        throw (
+          authError ??
+          new Error(
+            'You must be signed in to view connected accounts.',
+          )
+        );
       }
 
-      const { data: business, error: businessError } = await supabase
+      const {
+        data: business,
+        error: businessError,
+      } = await supabase
         .from('businesses')
         .select('id')
         .eq('owner_id', currentUser.id)
-        .order('created_at', { ascending: true })
+        .order('created_at', {
+          ascending: true,
+        })
         .limit(1)
         .maybeSingle();
 
@@ -1412,7 +1569,7 @@ function ConnectionSettings() {
       const { data, error } = await supabase
         .from('bank_connections')
         .select(
-          'id, business_id, mono_account_id, mono_display_id, institution, account_name, account_number, balance, status, last_sync, created_at'
+          'id, business_id, mono_account_id, mono_display_id, institution, account_name, account_number, balance, status, last_sync, created_at',
         )
         .eq('business_id', business.id)
         .in('status', ['active', 'connected'])
@@ -1426,12 +1583,15 @@ function ConnectionSettings() {
         throw error;
       }
 
-      setAccount(data as ConnectedAccount | null);
+      setAccount(
+        data as ConnectedAccount | null,
+      );
     } catch (caughtError) {
       console.error(
         'Failed to load connected account:',
         caughtError,
       );
+
       setConnectionError(
         caughtError instanceof Error
           ? caughtError.message
@@ -1443,7 +1603,7 @@ function ConnectionSettings() {
   };
 
   useEffect(() => {
-    loadAccount();
+    void loadAccount();
   }, []);
 
   const handleConnect = async () => {
@@ -1470,9 +1630,11 @@ function ConnectionSettings() {
 
       const widget = new MonoConnect({
         key: publicKey,
+
         onLoad: () => {
           widget.open();
         },
+
         onSuccess: async ({ code }) => {
           let accountSaved = false;
 
@@ -1487,6 +1649,7 @@ function ConnectionSettings() {
                 body: JSON.stringify({ code }),
               },
             );
+
             const connectData =
               await connectResponse.json();
 
@@ -1511,6 +1674,7 @@ function ConnectionSettings() {
                 }),
               },
             );
+
             const syncData =
               await syncResponse.json();
 
@@ -1547,6 +1711,7 @@ function ConnectionSettings() {
             setConnecting(false);
           }
         },
+
         onClose: () => {
           setConnecting(false);
         },
@@ -1558,7 +1723,9 @@ function ConnectionSettings() {
         'Unable to open Mono Connect:',
         caughtError,
       );
+
       setConnecting(false);
+
       setConnectionError(
         'Unable to open bank connection. Please try again.',
       );
@@ -1586,11 +1753,13 @@ function ConnectionSettings() {
           }),
         },
       );
+
       const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
-          data.error ?? 'Unable to sync your bank transactions.',
+          data.error ??
+            'Unable to sync your bank transactions.',
         );
       }
 
@@ -1600,6 +1769,7 @@ function ConnectionSettings() {
         'Bank account sync failed:',
         caughtError,
       );
+
       setConnectionError(
         caughtError instanceof Error
           ? caughtError.message
@@ -1632,11 +1802,13 @@ function ConnectionSettings() {
           }),
         },
       );
+
       const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
-          data.error ?? 'Unable to disconnect this bank account.',
+          data.error ??
+            'Unable to disconnect this bank account.',
         );
       }
 
@@ -1646,6 +1818,7 @@ function ConnectionSettings() {
         'Bank account disconnect failed:',
         caughtError,
       );
+
       setConnectionError(
         caughtError instanceof Error
           ? caughtError.message
@@ -1689,6 +1862,7 @@ function ConnectionSettings() {
             size={17}
             className="mt-0.5 shrink-0"
           />
+
           <p>{connectionError}</p>
         </div>
       )}
@@ -1741,6 +1915,7 @@ function ConnectionSettings() {
                         : undefined
                     }
                   />
+
                   {syncing
                     ? 'Syncing...'
                     : 'Sync now'}
@@ -1758,6 +1933,7 @@ function ConnectionSettings() {
                       className="animate-spin"
                     />
                   )}
+
                   {disconnecting
                     ? 'Disconnecting...'
                     : 'Disconnect'}
@@ -1778,9 +1954,11 @@ function ConnectionSettings() {
                     className="animate-spin"
                   />
                 )}
+
                 {connecting
                   ? 'Opening connection...'
                   : 'Connect account'}
+
                 {!connecting && (
                   <ChevronRight size={14} />
                 )}
@@ -1797,6 +1975,7 @@ function ConnectionSettings() {
                 {account.status}
               </span>
             </p>
+
             <p>
               Balance:{' '}
               <span className="font-medium text-gray-800">
@@ -1805,6 +1984,7 @@ function ConnectionSettings() {
                   : account.balance.toLocaleString()}
               </span>
             </p>
+
             <p>
               Last sync:{' '}
               <span className="font-medium text-gray-800">
@@ -2199,6 +2379,7 @@ function ActionRow({
 
       <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-900">
         {action}
+
         {!disabled && (
           <ChevronRight size={14} />
         )}

@@ -47,6 +47,12 @@ export default function Signup() {
     setFormMessage({ type: 'error', text });
   };
 
+  const duplicateBusinessMessage =
+    'This business name already exists on Monietar. Please choose another business name.';
+
+  const duplicateBusinessExplanation =
+    'Every business needs a distinct identity on Monietar. Unique names help prevent duplicate business records and ensure that transactions, financial reports, and account activities are associated with the correct business.';
+
   useEffect(() => {
     const checkSession = async () => {
       const {
@@ -118,6 +124,20 @@ export default function Signup() {
         [id]: '',
       }));
     }
+
+    if (id === 'business_name' && formMessage?.type === 'error') {
+      setFormMessage(null);
+    }
+  };
+
+  const isDuplicateBusinessError = (message: string) => {
+    const normalized = message.toLowerCase();
+
+    return (
+      normalized.includes('business name already exists') ||
+      normalized.includes('businesses_name_unique_ci') ||
+      normalized.includes('business_name_unique')
+    );
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -134,29 +154,84 @@ export default function Signup() {
     setFormMessage(null);
 
     try {
+      const businessName = formData.business_name.trim();
       const email = formData.email.trim().toLowerCase();
 
+      // Check business-name availability before signup.
+      const {
+        data: isAvailable,
+        error: availabilityError,
+      } = await (supabase as any).rpc(
+        'is_business_name_available',
+        { name: businessName }
+      );
+
+      if (availabilityError) {
+        console.error(
+          'Business name availability check failed:',
+          availabilityError
+        );
+
+        showError(
+          'We could not verify your business name right now. Please try again.'
+        );
+
+        return;
+      }
+
+      if (isAvailable !== true) {
+        setFormErrors((previous) => ({
+          ...previous,
+          business_name: 'This business name is already registered.',
+        }));
+
+        showError(
+          `${duplicateBusinessMessage}\n\nWhy unique names matter: ${duplicateBusinessExplanation}`
+        );
+
+        return;
+      }
+
+      // Create the account after confirming the name is available.
       const { data, error } = await supabase.auth.signUp({
         email,
         password: formData.password,
         options: {
           data: {
             name: formData.name.trim(),
-            business_name: formData.business_name.trim(),
+            business_name: businessName,
           },
-         emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard/overview&source=signup`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard/overview&source=signup`,
         },
       });
 
       if (error) {
-        if (error.message.toLowerCase().includes('already registered')) {
+        if (isDuplicateBusinessError(error.message)) {
+          setFormErrors((previous) => ({
+            ...previous,
+            business_name: 'This business name is already registered.',
+          }));
+
+          showError(
+            `${duplicateBusinessMessage}\n\nWhy unique names matter: ${duplicateBusinessExplanation}`
+          );
+        } else if (
+          error.message.toLowerCase().includes('already registered')
+        ) {
           showError('An account with this email already exists.');
         } else if (
           error.message.toLowerCase().includes('password should be')
         ) {
           showError('Password is too weak.');
+        } else if (
+          error.message.toLowerCase().includes('database error saving new user')
+        ) {
+          showError(
+            'We could not complete your registration. Please check your business name and try again. If the problem continues, contact support.'
+          );
         } else {
-          showError(error.message);
+          console.error('Signup error:', error);
+          showError('We could not create your account. Please try again.');
         }
 
         return;
@@ -298,13 +373,13 @@ export default function Signup() {
                   >
                     <form onSubmit={handleSubmit} className="space-y-5">
                       {formMessage && (
-                        <p
+                        <div
                           role="alert"
                           aria-live="polite"
-                          className="border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                          className="whitespace-pre-line border border-red-200 bg-red-50 px-3 py-3 text-sm leading-6 text-red-700"
                         >
                           {formMessage.text}
-                        </p>
+                        </div>
                       )}
 
                       {/* Business + Name */}
@@ -339,6 +414,12 @@ export default function Signup() {
                               {formErrors.business_name}
                             </p>
                           )}
+
+                          <p className="mt-2 text-[10px] leading-5 text-gray-400">
+                            Each business must have a unique name on Monietar.
+                            This helps keep business records and financial
+                            activities correctly separated.
+                          </p>
                         </div>
 
                         <div>
@@ -529,7 +610,7 @@ export default function Signup() {
                       >
                         <span>
                           {isSigningup
-                            ? 'Creating your account...'
+                            ? 'Checking details & creating account...'
                             : 'Create account'}
                         </span>
 
