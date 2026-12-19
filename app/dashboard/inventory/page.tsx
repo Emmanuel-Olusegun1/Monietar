@@ -432,6 +432,9 @@ export default function InventoryPage() {
   const [categories, setCategories] =
     useState<ProductCategory[]>([]);
 
+  const [activeBusinessId, setActiveBusinessId] =
+    useState<string | null>(null);
+
   const [showNewCategory, setShowNewCategory] =
     useState(false);
 
@@ -530,6 +533,59 @@ export default function InventoryPage() {
         return;
       }
 
+      // Categories belong to a business, not directly to a user.
+      // Match the business-selection convention used elsewhere in Monietar:
+      // the earliest active business is the user's active business.
+      const {
+        data: businesses,
+        error: businessError,
+      } = await supabase
+        .from('businesses')
+        .select('id')
+        .eq('owner_id', user.id)
+        .eq('is_active', true)
+        .order('created_at', { ascending: true })
+        .limit(1);
+
+      if (businessError) {
+        console.error('Inventory business query error:', businessError);
+        setError('We could not load your business information. Please try again.');
+        setLoading(false);
+        return;
+      }
+
+      let activeBusiness = businesses?.[0] ?? null;
+
+      // Keep Inventory consistent with the rest of Monietar by provisioning
+      // the default business profile if an authenticated user has none yet.
+      if (!activeBusiness) {
+        try {
+          const provisionResponse = await fetch('/api/business/provision', {
+            method: 'POST',
+          });
+          const provisionData = await provisionResponse.json();
+
+          if (!provisionResponse.ok || !provisionData.business?.id) {
+            console.error(
+              'Inventory business provisioning error:',
+              provisionData.error || 'Business profile unavailable'
+            );
+            setError('We could not find or set up your business profile. Please try again.');
+            setLoading(false);
+            return;
+          }
+
+          activeBusiness = { id: provisionData.business.id };
+        } catch (provisionError) {
+          console.error('Inventory business provisioning error:', provisionError);
+          setError('We could not find or set up your business profile. Please try again.');
+          setLoading(false);
+          return;
+        }
+      }
+
+      setActiveBusinessId(activeBusiness.id);
+
       const [
         productsResult,
         categoriesResult,
@@ -571,6 +627,7 @@ export default function InventoryPage() {
         supabase
           .from('product_categories')
           .select('id, name')
+          .eq('business_id', activeBusiness.id)
           .order('name', {
             ascending: true,
           }),
@@ -957,6 +1014,11 @@ export default function InventoryPage() {
       return;
     }
 
+    if (!activeBusinessId) {
+      setCategoryError('Your business profile is not ready. Refresh the page and try again.');
+      return;
+    }
+
     const existing = categories.find(
       (category) => category.name.trim().toLowerCase() === name.toLowerCase()
     );
@@ -972,7 +1034,10 @@ export default function InventoryPage() {
     setCategoryError(null);
     const { data, error: insertError } = await supabase
       .from('product_categories')
-      .insert({ name })
+      .insert({
+        business_id: activeBusinessId,
+        name,
+      })
       .select('id, name')
       .single();
 

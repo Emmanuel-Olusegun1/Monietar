@@ -14,7 +14,8 @@ type PaymentMethodType = 'card' | 'bank_transfer';
 type ProductType =
   | 'subscription'
   | 'cash_vault'
-  | 'capacity_upgrade';
+  | 'capacity_upgrade'
+  | 'receipt_export';
 
 type CustomerInput = {
   name: {
@@ -42,6 +43,7 @@ type InitializeInput = {
   currency: Currency;
   billingCycle?: BillingCycle;
   quantity?: number;
+  receiptTransactionId?: string;
   customer: CustomerInput;
   paymentMethod: {
     type: PaymentMethodType;
@@ -113,7 +115,7 @@ type BankTransferDetails = {
 
 const SUBSCRIPTION_PRICES = {
   growing_merchant: {
-    monthly: { NGN: 10, XOF: 2800 },
+    monthly: { NGN: 3500, XOF: 2800 },
     yearly: { NGN: 35000, XOF: 28000 },
   },
   borderless_pro: {
@@ -125,6 +127,11 @@ const SUBSCRIPTION_PRICES = {
 const ADDITIONAL_VAULT_PRICE = 500;
 const CAPACITY_INCREMENT = 10000;
 const CAPACITY_INCREMENT_PRICE = 10;
+
+const RECEIPT_WATERMARK_REMOVAL_PRICE = {
+  NGN: 100,
+  XOF: 100,
+} as const;
 
 const MAX_ADDITIONAL_VAULTS = 20;
 const MAX_CAPACITY_INCREMENTS = 1000;
@@ -151,6 +158,15 @@ function isNonEmptyString(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.trim().length > 0
+  );
+}
+
+function isValidUuid(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value.trim()
+    )
   );
 }
 
@@ -369,6 +385,29 @@ function getProductPrice(input: InitializeInput): ProductPrice {
         capacity_increment: CAPACITY_INCREMENT,
         total_capacity: quantity * CAPACITY_INCREMENT,
         unit_price: CAPACITY_INCREMENT_PRICE,
+      },
+    };
+  }
+
+  if (productType === 'receipt_export') {
+    if (productCode !== 'receipt_watermark_removal') {
+      throw new Error('Invalid receipt export purchase.');
+    }
+
+    if (!isValidUuid(input.receiptTransactionId)) {
+      throw new Error('A valid receipt transaction ID is required.');
+    }
+
+    return {
+      amount: RECEIPT_WATERMARK_REMOVAL_PRICE[currency],
+      currency,
+      productType: 'receipt_export',
+      productCode,
+      description: 'Monietar receipt watermark removal',
+      metadata: {
+        receiptTransactionId: input.receiptTransactionId.trim(),
+        quantity: 1,
+        unit_price: RECEIPT_WATERMARK_REMOVAL_PRICE[currency],
       },
     };
   }
@@ -789,6 +828,118 @@ export async function POST(request: NextRequest) {
       return jsonError('Invalid payment amount.');
     }
 
+    /*
+     * RECEIPT OWNERSHIP VALIDATION
+     *
+     * A user can only purchase watermark removal
+     * for their own completed sales transaction.
+     */
+
+    if (product.productType === 'receipt_export') {
+      const receiptTransactionId =
+        input.receiptTransactionId!.trim();
+
+      const { data: receiptTransaction, error: receiptError } =
+        await supabaseAdmin
+          .from('transactions')
+          .select('id')
+          .eq('id', receiptTransactionId)
+          .eq('user_id', user.id)
+          .eq('type', 'income')
+          .eq('category', 'Sales')
+          .maybeSingle();
+
+      if (receiptError) {
+        console.error(
+          'Receipt ownership validation failed:',
+          receiptError
+        );
+
+        return jsonError(
+          'Unable to validate this receipt. Please try again.',
+          500
+        );
+      }
+
+      if (!receiptTransaction) {
+        return jsonError(
+          'This receipt could not be found in your sales records.',
+          404
+        );
+      }
+
+      /*
+       * Prevent a second purchase for a receipt
+       * that already has watermark removal.
+       */
+
+      const { data: existingEntitlement, error: entitlementError } =
+        await supabaseAdmin
+          .from('user_entitlements')
+          .select('id')
+          .eq('user_id', user.id)
+          .eq('entitlement_key', 'receipt_watermark_removal')
+          .contains('metadata', {
+            receiptTransactionId,
+          })
+          .limit(1)
+          .maybeSingle();
+
+      if (entitlementError) {
+        console.error(
+          'Receipt entitlement lookup failed:',
+          entitlementError
+        );
+
+        return jsonError(
+          'Unable to check this receipt. Please try again.',
+          500
+        );
+      }
+
+      if (existingEntitlement) {
+        return jsonError(
+          'Watermark removal has already been purchased for this receipt.',
+          409
+        );
+      }
+
+      /*
+       * Check whether the user already has an active
+       * paid subscription that includes watermark-free exports.
+       */
+
+      const { data: activeSubscription, error: subscriptionError } =
+        await supabaseAdmin
+          .from('subscriptions')
+          .select('id, plan, status, ends_at')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .in('plan', ['growing_merchant', 'borderless_pro'])
+          .gt('ends_at', new Date().toISOString())
+          .limit(1)
+          .maybeSingle();
+
+      if (subscriptionError) {
+        console.error(
+          'Receipt subscription lookup failed:',
+          subscriptionError
+        );
+
+        return jsonError(
+          'Unable to check your subscription. Please try again.',
+          500
+        );
+      }
+
+      if (activeSubscription) {
+        return jsonError(
+          'Your current subscription already includes watermark-free receipt exports.',
+          409
+        );
+      }
+    }
+
     const customer = validateCustomer(
       input.customer,
       user.email
@@ -800,18 +951,22 @@ export async function POST(request: NextRequest) {
     );
 
     const datePart = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  year: '2-digit',
-  month: '2-digit',
-  day: '2-digit',
-}).format(new Date()).split('/').reverse().join('');
+      timeZone: 'Africa/Lagos',
+      year: '2-digit',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .format(new Date())
+      .split('/')
+      .reverse()
+      .join('');
 
-const randomPart = crypto.randomUUID()
-  .replace(/-/g, '')
-  .slice(-5)
-  .toUpperCase();
+    const randomPart = crypto.randomUUID()
+      .replace(/-/g, '')
+      .slice(-5)
+      .toUpperCase();
 
-const reference = `MTR-${datePart}-${randomPart}`;
+    const reference = `MTR-${datePart}-${randomPart}`;
 
     paymentReference = reference;
 
@@ -885,12 +1040,7 @@ const reference = `MTR-${datePart}-${randomPart}`;
      */
 
     if (paymentMethod.type === 'bank_transfer') {
-      /*
-       * Use the customer's full name as the virtual
-       * account narration.
-       */
-
-       const accountName = 'Monietar';
+      const accountName = 'Monietar';
 
       const {
         customerId,
@@ -913,11 +1063,6 @@ const reference = `MTR-${datePart}-${randomPart}`;
         virtualAccount.note ||
         'Transfer the exact amount to the bank account below before the account expires.';
 
-      /*
-       * Resolve the account name from Flutterwave's
-       * response, with the customer name as fallback.
-       */
-
       const resolvedAccountName =
         (isNonEmptyString(virtualAccount.account_name)
           ? virtualAccount.account_name.trim()
@@ -939,10 +1084,6 @@ const reference = `MTR-${datePart}-${randomPart}`;
         currency: 'NGN',
         amount: product.amount,
       };
-
-      /*
-       * SAVE THE GENERATED ACCOUNT DETAILS
-       */
 
       const { error: updateError } = await supabaseAdmin
         .from('payment_orders')
@@ -988,13 +1129,6 @@ const reference = `MTR-${datePart}-${randomPart}`;
         accountName: bankTransfer.account_name,
         amount: product.amount,
       });
-
-      /*
-       * RETURN A CONSISTENT BANK TRANSFER RESPONSE
-       *
-       * Both payment.bankTransfer and
-       * payment.nextAction.bankTransfer are populated.
-       */
 
       return NextResponse.json({
         success: true,
