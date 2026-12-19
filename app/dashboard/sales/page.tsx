@@ -1,4 +1,3 @@
-
 'use client';
 
 import {
@@ -9,6 +8,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  LockKeyhole,
   ArrowUpRight,
   CalendarDays,
   ChevronDown,
@@ -24,15 +24,30 @@ import {
   ShoppingBag,
   TrendingUp,
   X,
-  Minus,
   Receipt,
   Trash2,
+  Download,
+  Share2,
+  CreditCard,
+  Landmark,
+  ShieldCheck,
 } from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { createClient } from '@/lib/supabase/client';
 
 type SaleStatus = 'Completed' | 'Pending' | 'Cancelled' | string;
 type Currency = 'NGN' | 'XOF';
 type Period = 'Today' | 'This week' | 'This month' | 'Last month';
+type PaymentMethod = 'card' | 'bank_transfer';
+type AuthorizationType = 'pin' | 'otp' | null;
 
 const SUPPORTED_CURRENCIES: Currency[] = ['NGN', 'XOF'];
 
@@ -108,6 +123,31 @@ interface ProductPerformance {
   revenue: number;
   currency: Currency;
 }
+
+interface BankTransferDetails {
+  amount: number | string | null;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  expiry: string | null;
+  instructions: string | null;
+}
+
+interface CheckoutCustomer {
+  firstName: string;
+  lastName: string;
+  address: string;
+  city: string;
+  state: string;
+  phone: string;
+}
+
+const INITIAL_CARD = {
+  number: '',
+  expiryMonth: '',
+  expiryYear: '',
+  cvv: '',
+};
 
 const formatCurrency = (amount: number, currency: Currency = 'NGN') => {
   if (currency === 'XOF') {
@@ -269,11 +309,9 @@ function Metric({
         <span className="text-sm text-gray-500">{label}</span>
         <span className="text-gray-400">{icon}</span>
       </div>
-
       <span className="text-2xl font-semibold tracking-tight text-gray-950">
         {value}
       </span>
-
       <p className="mt-1 text-xs text-gray-500">{description}</p>
     </div>
   );
@@ -309,14 +347,12 @@ function StatusSummary({
           {percentage}%
         </span>
       </div>
-
       <div className="mb-2 h-1.5 bg-gray-100">
         <div
           className="h-full bg-emerald-900"
           style={{ width: `${percentage}%` }}
         />
       </div>
-
       <p className="text-xs font-medium text-gray-700">
         {formatNumber(count)} {count === 1 ? 'sale' : 'sales'}
       </p>
@@ -326,6 +362,187 @@ function StatusSummary({
 
 function makeCartKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function generatePaymentNonce(length = 12) {
+  const characters =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const randomValues = crypto.getRandomValues(new Uint8Array(length));
+
+  return Array.from(
+    randomValues,
+    (value) => characters[value % characters.length]
+  ).join('');
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+
+  return btoa(binary);
+}
+
+async function encryptPaymentValue(value: string, nonce: string) {
+  const encryptionKey = process.env.NEXT_PUBLIC_FLUTTERWAVE_ENCRYPTION_KEY;
+
+  if (!encryptionKey) {
+    throw new Error(
+      'Payment encryption is not configured. Please contact support.'
+    );
+  }
+
+  const keyBytes = Uint8Array.from(
+    atob(encryptionKey),
+    (character) => character.charCodeAt(0)
+  );
+
+  if (keyBytes.length !== 32) {
+    throw new Error('The payment encryption key must contain 32 bytes.');
+  }
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+
+  const encrypted = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv: new TextEncoder().encode(nonce),
+    },
+    key,
+    new TextEncoder().encode(value)
+  );
+
+  return arrayBufferToBase64(encrypted);
+}
+
+function getActionType(payment: any): string {
+  const visited = new Set<any>();
+  const challengeTypes: string[] = [];
+
+  function scan(value: any, depth = 0) {
+    if (!value || typeof value !== 'object' || depth > 10 || visited.has(value)) {
+      return;
+    }
+
+    visited.add(value);
+
+    if (Array.isArray(value)) {
+      value.forEach((item) => scan(item, depth + 1));
+      return;
+    }
+
+    for (const [key, nested] of Object.entries(value)) {
+      if (
+        typeof nested === 'string' &&
+        [
+          'type',
+          'action',
+          'authorization_type',
+          'authorizationType',
+          'next_action_type',
+          'nextActionType',
+        ].includes(key)
+      ) {
+        const normalized = nested.toLowerCase().replace(/[\s-]+/g, '_');
+
+        if (normalized.includes('requires_otp') || normalized === 'otp') {
+          challengeTypes.push('otp');
+        } else if (normalized.includes('requires_pin') || normalized === 'pin') {
+          challengeTypes.push('pin');
+        }
+      }
+
+      if (nested && typeof nested === 'object') {
+        scan(nested, depth + 1);
+      }
+    }
+  }
+
+  scan(payment);
+
+  if (challengeTypes.includes('otp')) return 'otp';
+  if (challengeTypes.includes('pin')) return 'pin';
+
+  const candidates = [
+    payment?.nextAction?.authorization?.type,
+    payment?.next_action?.authorization?.type,
+    payment?.nextAction?.authorize?.type,
+    payment?.next_action?.authorize?.type,
+    payment?.authorize?.authorization?.type,
+    payment?.authorize?.type,
+    payment?.authorization?.type,
+    payment?.authorization?.action,
+    payment?.nextAction?.type,
+    payment?.nextAction?.action,
+    payment?.next_action?.type,
+    payment?.next_action?.action,
+    payment?.type,
+    payment?.action,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.toLowerCase().replace(/[\s-]+/g, '_');
+    }
+  }
+
+  return '';
+}
+
+function getBankTransferDetails(payment: any) {
+  const candidates = [
+    payment?.bankTransfer,
+    payment?.bank_transfer,
+    payment?.nextAction?.bankTransfer,
+    payment?.nextAction?.bank_transfer,
+    payment?.next_action?.bankTransfer,
+    payment?.next_action?.bank_transfer,
+    payment?.paymentInstruction,
+    payment?.payment_instruction,
+    payment?.additional_details,
+    payment?.additionalDetails,
+    payment,
+  ];
+
+  const details = candidates.find(
+    (candidate) =>
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate)
+  );
+
+  if (!details) return null;
+
+  const nestedDetails =
+    details.additional_details ?? details.additionalDetails ?? null;
+
+  return {
+    ...(nestedDetails && typeof nestedDetails === 'object'
+      ? nestedDetails
+      : {}),
+    ...details,
+  };
+}
+
+function getVerifiedStatus(result: any) {
+  const data = result?.data ?? result;
+  const payment = result?.payment ?? data?.payment ?? data;
+  const paymentStatus = String(
+    payment?.status ?? payment?.payment_status ?? ''
+  ).toLowerCase();
+
+  const verified = result?.verified === true || data?.verified === true;
+
+  return verified && paymentStatus === 'succeeded';
 }
 
 export default function SalesPage() {
@@ -362,6 +579,36 @@ export default function SalesPage() {
   const [receiptUnlocked, setReceiptUnlocked] = useState(false);
   const [hasPaidPlan, setHasPaidPlan] = useState(false);
 
+  const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null);
+  const [receiptImageUrl, setReceiptImageUrl] = useState('');
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptMessage, setReceiptMessage] = useState('');
+
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>('card');
+  const [authorizationType, setAuthorizationType] =
+    useState<AuthorizationType>(null);
+  const [pendingPaymentReference, setPendingPaymentReference] =
+    useState<string | null>(null);
+  const [pin, setPin] = useState('');
+  const [otp, setOtp] = useState('');
+  const [card, setCard] = useState(INITIAL_CARD);
+  const [bankTransferDetails, setBankTransferDetails] =
+    useState<BankTransferDetails | null>(null);
+
+  const [checkoutCustomer, setCheckoutCustomer] =
+    useState<CheckoutCustomer>({
+      firstName: '',
+      lastName: '',
+      address: '',
+      city: '',
+      state: '',
+      phone: '',
+    });
+
   const loadSales = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError(null);
@@ -381,7 +628,7 @@ export default function SalesPage() {
       return;
     }
 
-    const [salesResult, productsResult, subscriptionResult, entitlementResult] =
+    const [salesResult, productsResult, subscriptionResult] =
       await Promise.all([
         supabase
           .from('sales')
@@ -435,12 +682,6 @@ export default function SalesPage() {
           .in('plan', ['growing_merchant', 'borderless_pro'])
           .gt('ends_at', new Date().toISOString())
           .limit(1),
-
-        supabase
-          .from('user_entitlements')
-          .select('id,entitlement_key,metadata')
-          .eq('user_id', user.id)
-          .eq('entitlement_key', 'receipt_watermark_removal'),
       ]);
 
     if (salesResult.error) {
@@ -518,14 +759,7 @@ export default function SalesPage() {
 
     setSales(normalizedSales);
     setProducts(normalizedProducts);
-
-    const activeSubscription = subscriptionResult.data?.[0];
-    setHasPaidPlan(Boolean(activeSubscription));
-
-    // Entitlements are tied to an individual transaction.
-    // They are checked again when a particular receipt is opened.
-    void entitlementResult;
-
+    setHasPaidPlan(Boolean(subscriptionResult.data?.[0]));
     setLoading(false);
   }, [supabase]);
 
@@ -605,7 +839,9 @@ export default function SalesPage() {
     const currency = normalizeCurrency(product.currency);
 
     if (!currency) {
-      setSaleFormError('This product does not have a supported NGN or XOF currency.');
+      setSaleFormError(
+        'This product does not have a supported NGN or XOF currency.'
+      );
       setSaleUnitPrice('');
       return;
     }
@@ -637,7 +873,9 @@ export default function SalesPage() {
     }
 
     if (cartItems.length > 0 && cartItems[0].currency !== currency) {
-      setSaleFormError('A single purchase cannot contain both NGN and XOF products.');
+      setSaleFormError(
+        'A single purchase cannot contain both NGN and XOF products.'
+      );
       return;
     }
 
@@ -669,11 +907,15 @@ export default function SalesPage() {
     }
 
     if (!selectedProduct.is_service && selectedProduct.cost_price === null) {
-      setSaleFormError('Add a cost price to this inventory product before recording a sale.');
+      setSaleFormError(
+        'Add a cost price to this inventory product before recording a sale.'
+      );
       return;
     }
 
-    const existing = cartItems.find((item) => item.productId === selectedProduct.id);
+    const existing = cartItems.find(
+      (item) => item.productId === selectedProduct.id
+    );
 
     if (existing) {
       const nextQuantity = toNumber(existing.quantity) + quantity;
@@ -691,7 +933,11 @@ export default function SalesPage() {
       setCartItems((current) =>
         current.map((item) =>
           item.productId === selectedProduct.id
-            ? { ...item, quantity: String(nextQuantity), unitPrice: String(unitPrice) }
+            ? {
+                ...item,
+                quantity: String(nextQuantity),
+                unitPrice: String(unitPrice),
+              }
             : item
         )
       );
@@ -718,7 +964,11 @@ export default function SalesPage() {
     setSaleUnitPrice('');
   }
 
-  function updateCartItem(key: string, field: 'quantity' | 'unitPrice', value: string) {
+  function updateCartItem(
+    key: string,
+    field: 'quantity' | 'unitPrice',
+    value: string
+  ) {
     setCartItems((current) =>
       current.map((item) =>
         item.key === key ? { ...item, [field]: value } : item
@@ -775,7 +1025,9 @@ export default function SalesPage() {
       }
 
       if (!item.isService && item.costPrice === null) {
-        setSaleFormError(`Add a cost price to ${item.productName} before recording this sale.`);
+        setSaleFormError(
+          `Add a cost price to ${item.productName} before recording this sale.`
+        );
         return;
       }
     }
@@ -787,7 +1039,9 @@ export default function SalesPage() {
       currency === 'XOF' &&
       (!Number.isFinite(exchangeRate) || exchangeRate <= 0)
     ) {
-      setSaleFormError('Enter the actual agreed exchange rate in NGN per 1 XOF.');
+      setSaleFormError(
+        'Enter the actual agreed exchange rate in NGN per 1 XOF.'
+      );
       return;
     }
 
@@ -808,8 +1062,6 @@ export default function SalesPage() {
         throw new Error('You need to be signed in to record a sale.');
       }
 
-      // One RPC call creates one transaction and all its sale lines.
-      // The database function handles stock deduction atomically.
       const { data, error: rpcError } = await supabase.rpc(
         'record_inventory_sale_multi',
         {
@@ -860,8 +1112,6 @@ export default function SalesPage() {
     [supportedSales, selectedCurrency]
   );
 
-  // A transaction_id represents one purchase. Legacy rows without a transaction
-  // ID remain separate purchases and are keyed by their individual sale ID.
   const allSaleGroups = useMemo(() => {
     const groups = new Map<string, SaleGroup>();
 
@@ -997,7 +1247,9 @@ export default function SalesPage() {
 
       return {
         key: getDateKey(date),
-        day: new Intl.DateTimeFormat('en-NG', { weekday: 'short' }).format(date),
+        day: new Intl.DateTimeFormat('en-NG', {
+          weekday: 'short',
+        }).format(date),
         amount: 0,
       };
     });
@@ -1011,6 +1263,15 @@ export default function SalesPage() {
   }, [completedGroups]);
 
   const highestDay = Math.max(...dailySales.map((item) => item.amount), 0);
+
+  const chartSales = useMemo(
+    () =>
+      dailySales.map((item) => ({
+        label: item.day,
+        moneyIn: item.amount,
+      })),
+    [dailySales]
+  );
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1034,43 +1295,853 @@ export default function SalesPage() {
     loadSales(true).finally(() => setRefreshing(false));
   }
 
+  function revokeReceiptImage() {
+    if (receiptImageUrl) URL.revokeObjectURL(receiptImageUrl);
+    setReceiptImageUrl('');
+    setReceiptBlob(null);
+  }
+
+  async function createReceiptPng(
+    group: SaleGroup,
+    withWatermark: boolean
+  ): Promise<Blob> {
+    const width = 1080;
+    const left = 88;
+    const right = width - 88;
+    const rowHeight = 112;
+    const itemStart = 760;
+    const itemHeight = Math.max(group.items.length, 1) * rowHeight;
+    const detailsHeight = 520;
+    const height = Math.max(1700, itemStart + itemHeight + detailsHeight);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('Your browser could not create the receipt image.');
+    }
+
+    const ctx = context;
+    const primary = '#064e3b';
+    const pale = '#ecfdf5';
+
+    ctx.fillStyle = '#f1f5f3';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, width, 360);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 54px Arial, sans-serif';
+    ctx.fillText('monietar', left, 110);
+
+    ctx.fillStyle = '#c8e8dc';
+    ctx.font = '24px Arial, sans-serif';
+    ctx.fillText('BUSINESS FINANCE, CLEARLY.', left, 154);
+
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '600 22px Arial, sans-serif';
+    ctx.fillText('SALES RECEIPT', left, 238);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 38px Arial, sans-serif';
+    ctx.fillText('Purchase recorded', left, 300);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(48, 330, width - 96, height - 430);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 22px Arial, sans-serif';
+    ctx.fillText('TOTAL AMOUNT', left, 430);
+
+    ctx.fillStyle = primary;
+    ctx.font = '700 68px Arial, sans-serif';
+    ctx.fillText(formatCurrency(group.totalAmount, group.currency), left, 530);
+
+    ctx.fillStyle = pale;
+    ctx.fillRect(left, 568, 310, 50);
+    ctx.fillStyle = '#047857';
+    ctx.font = '700 20px Arial, sans-serif';
+    ctx.fillText('COMPLETED PURCHASE', left + 18, 601);
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(left, 670);
+    ctx.lineTo(right, 670);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 18px Arial, sans-serif';
+    ctx.fillText('PURCHASE REFERENCE', left, 720);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '500 26px Arial, sans-serif';
+    ctx.fillText(group.reference, left, 754);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 18px Arial, sans-serif';
+    ctx.fillText('ITEM', left, itemStart);
+    ctx.textAlign = 'right';
+    ctx.fillText('AMOUNT', right, itemStart);
+    ctx.textAlign = 'left';
+
+    let y = itemStart + 54;
+
+    for (const item of group.items) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 25px Arial, sans-serif';
+      ctx.fillText(item.product_name.slice(0, 46), left, y);
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '21px Arial, sans-serif';
+      ctx.fillText(
+        `${formatNumber(item.quantity)} × ${formatCurrency(item.unit_price, item.currency)}`,
+        left,
+        y + 36
+      );
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 24px Arial, sans-serif';
+      ctx.fillText(
+        formatCurrency(item.total_amount, item.currency),
+        right,
+        y + 8
+      );
+      ctx.textAlign = 'left';
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(left, y + 58);
+      ctx.lineTo(right, y + 58);
+      ctx.stroke();
+
+      y += rowHeight;
+    }
+
+    y += 28;
+
+    const details: Array<[string, string]> = [
+      ['Customer', group.customerName || 'Walk-in customer'],
+      ['Customer reference', group.customerReference || '—'],
+      ['Purchase date', formatSaleDate(group.saleDate)],
+      ['Currency', group.currency],
+      ['Total quantity', formatNumber(group.totalQuantity)],
+    ];
+
+    if (group.notes) details.push(['Notes', group.notes]);
+
+    for (const [label, value] of details) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 17px Arial, sans-serif';
+      ctx.fillText(label.toUpperCase(), left, y);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '500 23px Arial, sans-serif';
+      ctx.fillText(String(value).slice(0, 76), left, y + 32);
+
+      y += 78;
+    }
+
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.moveTo(left, y + 10);
+    ctx.lineTo(right, y + 10);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '21px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Thank you for your purchase.', width / 2, y + 72);
+
+    ctx.fillStyle = primary;
+    ctx.font = '700 24px Arial, sans-serif';
+    ctx.fillText('monietar.com.ng', width / 2, y + 118);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '17px Arial, sans-serif';
+    ctx.fillText('RECORDED WITH MONIETAR', width / 2, y + 154);
+    ctx.textAlign = 'left';
+
+    if (withWatermark) {
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(-Math.PI / 5);
+      ctx.globalAlpha = 0.13;
+      ctx.fillStyle = '#64748b';
+      ctx.font = '900 112px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('MONIETAR', 0, 0);
+      ctx.restore();
+    }
+
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) =>
+          blob
+            ? resolve(blob)
+            : reject(new Error('Could not render the receipt image.')),
+        'image/png'
+      );
+    });
+  }
+
+  async function setReceiptImage(group: SaleGroup, unlocked: boolean) {
+    revokeReceiptImage();
+
+    const blob = await createReceiptPng(
+      group,
+      !unlocked && !hasPaidPlan
+    );
+
+    const url = URL.createObjectURL(blob);
+    setReceiptBlob(blob);
+    setReceiptImageUrl(url);
+  }
+
   async function openReceipt(group: SaleGroup) {
     setReceiptSale(group);
+    setReceiptMessage('');
     setReceiptUnlocked(hasPaidPlan);
+    setReceiptImageUrl('');
+    setReceiptBlob(null);
 
-    if (hasPaidPlan) return;
+    let unlocked = hasPaidPlan;
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!hasPaidPlan && group.transactionId) {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    const { data, error: entitlementError } = await supabase
+      if (user) {
+        const { data, error: entitlementError } = await supabase
+          .from('user_entitlements')
+          .select('id,metadata')
+          .eq('user_id', user.id)
+          .eq('entitlement_key', 'receipt_watermark_removal');
+
+        if (entitlementError) {
+          console.error(
+            'Receipt entitlement lookup failed:',
+            entitlementError
+          );
+        } else {
+          unlocked = (data ?? []).some((entitlement: any) => {
+            const metadata = entitlement.metadata ?? {};
+            return (
+              metadata.receiptTransactionId === group.transactionId ||
+              metadata.receipt_transaction_id === group.transactionId
+            );
+          });
+        }
+      }
+    }
+
+    setReceiptUnlocked(unlocked);
+
+    try {
+      const blob = await createReceiptPng(group, !unlocked && !hasPaidPlan);
+      const url = URL.createObjectURL(blob);
+      setReceiptBlob(blob);
+      setReceiptImageUrl(url);
+    } catch (receiptError) {
+      setReceiptMessage(
+        receiptError instanceof Error
+          ? receiptError.message
+          : 'Unable to prepare this receipt.'
+      );
+    }
+  }
+
+  function downloadReceiptBlob(blob: Blob, group: SaleGroup) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `monietar-sales-receipt-${group.reference}.png`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function handleDownloadReceipt() {
+    if (!receiptSale) return;
+
+    setReceiptBusy(true);
+    setReceiptMessage('');
+
+    try {
+      const blob = await createReceiptPng(
+        receiptSale,
+        !receiptUnlocked && !hasPaidPlan
+      );
+      downloadReceiptBlob(blob, receiptSale);
+      setReceiptMessage('Receipt image downloaded.');
+    } catch (downloadError) {
+      setReceiptMessage(
+        downloadError instanceof Error
+          ? downloadError.message
+          : 'Unable to download this receipt.'
+      );
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  async function handleShareReceipt() {
+    if (!receiptSale) return;
+
+    setReceiptBusy(true);
+    setReceiptMessage('');
+
+    try {
+      const blob = await createReceiptPng(
+        receiptSale,
+        !receiptUnlocked && !hasPaidPlan
+      );
+      const file = new File(
+        [blob],
+        `monietar-sales-receipt-${receiptSale.reference}.png`,
+        { type: 'image/png' }
+      );
+
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: 'Monietar sales receipt',
+          text: 'Purchase recorded with Monietar.',
+        });
+        setReceiptMessage('Receipt shared.');
+      } else {
+        downloadReceiptBlob(blob, receiptSale);
+        setReceiptMessage(
+          'Receipt image downloaded. You can now share it on WhatsApp or another app.'
+        );
+      }
+    } catch (shareError) {
+      if (shareError instanceof Error && shareError.name === 'AbortError') {
+        return;
+      }
+      setReceiptMessage(
+        shareError instanceof Error
+          ? shareError.message
+          : 'Unable to share this receipt.'
+      );
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  async function handlePrintReceipt() {
+    if (!receiptSale) return;
+
+    const printWindow = window.open('', '_blank', 'width=700,height=900');
+
+    if (!printWindow) {
+      setReceiptMessage(
+        'Allow pop-ups to print or save this receipt as PDF.'
+      );
+      return;
+    }
+
+    setReceiptBusy(true);
+
+    try {
+      const blob = await createReceiptPng(
+        receiptSale,
+        !receiptUnlocked && !hasPaidPlan
+      );
+
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () =>
+          reject(new Error('Could not prepare the receipt for printing.'));
+        reader.readAsDataURL(blob);
+      });
+
+      printWindow.document.write(`
+        <!doctype html>
+        <html>
+          <head>
+            <title>Monietar sales receipt</title>
+            <style>
+              body{margin:0;padding:24px;background:#f1f5f3;text-align:center}
+              img{display:block;width:min(100%,540px);height:auto;margin:0 auto}
+              @media print{body{padding:0;background:#fff}img{width:100%;max-width:none}}
+            </style>
+          </head>
+          <body>
+            <img src="${dataUrl}" alt="Monietar sales receipt" />
+            <script>window.onload=()=>window.print();</script>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+    } catch (printError) {
+      printWindow.close();
+      setReceiptMessage(
+        printError instanceof Error
+          ? printError.message
+          : 'Unable to print this receipt.'
+      );
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  function resetCheckout() {
+    setCheckoutOpen(false);
+    setCheckoutError('');
+    setCheckoutBusy(false);
+    setAuthorizationType(null);
+    setPendingPaymentReference(null);
+    setPin('');
+    setOtp('');
+    setCard(INITIAL_CARD);
+    setBankTransferDetails(null);
+  }
+
+  async function verifyReceiptPayment(reference: string) {
+    const response = await fetch('/api/payments/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || 'Unable to verify this payment.');
+    }
+
+    if (!getVerifiedStatus(result)) {
+      return false;
+    }
+
+    const data = result?.data ?? result;
+    const payment = result?.payment ?? data?.payment ?? data;
+    const fulfilment =
+      result?.fulfilment ??
+      result?.fulfillment ??
+      data?.fulfilment ??
+      data?.fulfillment ??
+      payment?.fulfilment ??
+      payment?.fulfillment;
+
+    if (
+      fulfilment &&
+      String(fulfilment.status ?? '').toLowerCase() !== 'completed'
+    ) {
+      throw new Error(
+        'Payment is confirmed, but the receipt entitlement is still being activated. Check again shortly.'
+      );
+    }
+
+    if (!receiptSale?.transactionId) {
+      throw new Error(
+        'This receipt does not have a linked purchase transaction and cannot be unlocked.'
+      );
+    }
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const { data: entitlements, error: entitlementError } = await supabase
       .from('user_entitlements')
       .select('id,metadata')
       .eq('user_id', user.id)
       .eq('entitlement_key', 'receipt_watermark_removal');
 
-    if (entitlementError) {
-      console.error('Receipt entitlement lookup failed:', entitlementError);
-      return;
-    }
+    if (entitlementError) throw entitlementError;
 
-    const unlocked = (data ?? []).some((entitlement: any) => {
+    const unlocked = (entitlements ?? []).some((entitlement: any) => {
       const metadata = entitlement.metadata ?? {};
       return (
-        metadata.receiptTransactionId === group.transactionId ||
-        metadata.receipt_transaction_id === group.transactionId
+        metadata.receiptTransactionId === receiptSale.transactionId ||
+        metadata.receipt_transaction_id === receiptSale.transactionId
       );
     });
 
-    setReceiptUnlocked(unlocked);
+    if (!unlocked) {
+      throw new Error(
+        'Payment was confirmed, but the receipt unlock is not yet available. Please check again shortly.'
+      );
+    }
+
+    setReceiptUnlocked(true);
+    const blob = await createReceiptPng(receiptSale, false);
+    revokeReceiptImage();
+    const url = URL.createObjectURL(blob);
+    setReceiptBlob(blob);
+    setReceiptImageUrl(url);
+
+    setReceiptMessage('Payment confirmed. This receipt is now watermark-free.');
+    resetCheckout();
+
+    return true;
   }
 
-  function printReceipt() {
-    if (!receiptSale) return;
-    window.print();
+  async function handleCardPaymentResponse(
+    payment: any,
+    reference: string
+  ) {
+    const actionType = getActionType(payment);
+
+    if (actionType.includes('requires_pin') || actionType === 'pin') {
+      setAuthorizationType('pin');
+      setCheckoutOpen(true);
+      return;
+    }
+
+    if (actionType.includes('requires_otp') || actionType === 'otp') {
+      setAuthorizationType('otp');
+      setCheckoutOpen(true);
+      return;
+    }
+
+    if (
+      actionType.includes('requires_additional_fields') ||
+      actionType === 'authorize'
+    ) {
+      throw new Error(
+        'The payment provider requires another authorization step that could not be identified. The payment remains pending.'
+      );
+    }
+
+    const redirectUrl =
+      payment?.redirectUrl ??
+      payment?.redirect_url ??
+      payment?.nextAction?.redirectUrl ??
+      payment?.nextAction?.redirect_url ??
+      payment?.next_action?.redirectUrl ??
+      payment?.next_action?.redirect_url;
+
+    if (redirectUrl) {
+      window.location.assign(redirectUrl);
+      return;
+    }
+
+    await verifyReceiptPayment(reference);
   }
 
-  return (
+  async function startReceiptCheckout() {
+    if (!receiptSale?.transactionId) {
+      setCheckoutError(
+        'This receipt cannot be unlocked because it has no linked purchase transaction.'
+      );
+      return;
+    }
+
+    if (paymentMethod === 'bank_transfer' && receiptSale.currency !== 'NGN') {
+      setCheckoutError(
+        'Bank transfer is currently available for NGN receipts only. Select card to pay in XOF.'
+      );
+      return;
+    }
+
+    const required = [
+      checkoutCustomer.firstName,
+      checkoutCustomer.lastName,
+      checkoutCustomer.address,
+      checkoutCustomer.city,
+      checkoutCustomer.state,
+      checkoutCustomer.phone,
+    ];
+
+    if (required.some((value) => !value.trim())) {
+      setCheckoutError('Complete the required billing details.');
+      return;
+    }
+
+    setCheckoutBusy(true);
+    setCheckoutError('');
+    setBankTransferDetails(null);
+
+    try {
+      let paymentMethodPayload: any = { type: 'bank_transfer' };
+
+      if (paymentMethod === 'card') {
+        const cardNumber = card.number.replace(/\D/g, '');
+        const expiryMonth = card.expiryMonth.trim().padStart(2, '0');
+        const rawYear = card.expiryYear.trim();
+        const expiryYear =
+          rawYear.length === 4 ? rawYear.slice(-2) : rawYear.padStart(2, '0');
+        const cvv = card.cvv.replace(/\D/g, '');
+
+        if (cardNumber.length < 12 || cardNumber.length > 19) {
+          throw new Error('Enter a valid card number.');
+        }
+
+        if (!/^(0[1-9]|1[0-2])$/.test(expiryMonth)) {
+          throw new Error('Enter a valid card expiry month.');
+        }
+
+        if (!/^\d{2}$/.test(expiryYear)) {
+          throw new Error('Enter a valid card expiry year.');
+        }
+
+        if (!/^\d{3,4}$/.test(cvv)) {
+          throw new Error('Enter a valid card CVV.');
+        }
+
+        const nonce = generatePaymentNonce();
+
+        const [
+          encryptedCardNumber,
+          encryptedExpiryMonth,
+          encryptedExpiryYear,
+          encryptedCvv,
+        ] = await Promise.all([
+          encryptPaymentValue(cardNumber, nonce),
+          encryptPaymentValue(expiryMonth, nonce),
+          encryptPaymentValue(expiryYear, nonce),
+          encryptPaymentValue(cvv, nonce),
+        ]);
+
+        paymentMethodPayload = {
+          type: 'card',
+          card: {
+            nonce,
+            encrypted_card_number: encryptedCardNumber,
+            encrypted_expiry_month: encryptedExpiryMonth,
+            encrypted_expiry_year: encryptedExpiryYear,
+            encrypted_cvv: encryptedCvv,
+          },
+        };
+      }
+
+      const response = await fetch('/api/payments/initialize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productType: 'receipt_export',
+          productCode: 'receipt_watermark_removal',
+          currency: receiptSale.currency,
+          quantity: 1,
+          receiptTransactionId: receiptSale.transactionId,
+          customer: {
+            name: {
+              first: checkoutCustomer.firstName.trim(),
+              last: checkoutCustomer.lastName.trim(),
+            },
+            address: {
+              line1: checkoutCustomer.address.trim(),
+              city: checkoutCustomer.city.trim(),
+              state: checkoutCustomer.state.trim(),
+              postal_code: '000000',
+              country: 'NG',
+            },
+            phone: {
+              country_code: '+234',
+              number: checkoutCustomer.phone.replace(/\D/g, ''),
+            },
+          },
+          paymentMethod: paymentMethodPayload,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || 'Unable to initialize payment.');
+      }
+
+      const payment = result.payment;
+
+      if (!payment) {
+        throw new Error(
+          'The payment service returned an incomplete response.'
+        );
+      }
+
+      const reference = payment.reference ?? result.reference ?? null;
+
+      if (!reference) {
+        throw new Error(
+          'The payment service did not return a payment reference.'
+        );
+      }
+
+      setPendingPaymentReference(String(reference));
+
+      if (paymentMethod === 'bank_transfer') {
+        const details = getBankTransferDetails(payment);
+
+        const accountNumber =
+          details?.account_number ??
+          details?.accountNumber ??
+          details?.account_no ??
+          details?.accountNo;
+
+        const bankName =
+          details?.account_bank_name ??
+          details?.bank_name ??
+          details?.bankName ??
+          details?.bank;
+
+        if (!accountNumber || !bankName) {
+          throw new Error(
+            'The payment service did not return complete bank account details. Do not transfer money yet.'
+          );
+        }
+
+        setBankTransferDetails({
+          amount: details?.amount ?? payment.amount ?? 100,
+          bankName: String(bankName),
+          accountName: String(
+            details?.account_name ?? details?.accountName ?? ''
+          ),
+          accountNumber: String(accountNumber),
+          expiry:
+            details?.account_expiration_datetime ??
+            details?.expiry ??
+            details?.expires_at ??
+            null,
+          instructions:
+            details?.note ?? details?.instructions ?? details?.instruction ?? null,
+        });
+
+        setAuthorizationType(null);
+        return;
+      }
+
+      await handleCardPaymentResponse(payment, String(reference));
+    } catch (paymentError) {
+      setCheckoutError(
+        paymentError instanceof Error
+          ? paymentError.message
+          : 'Unable to start payment.'
+      );
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
+  async function submitCardAuthorization() {
+    if (!pendingPaymentReference || !authorizationType) {
+      setCheckoutError('The payment authorization session is missing.');
+      return;
+    }
+
+    setCheckoutBusy(true);
+    setCheckoutError('');
+
+    try {
+      let authorization: any;
+
+      if (authorizationType === 'pin') {
+        const normalizedPin = pin.replace(/\D/g, '');
+
+        if (!/^\d{4,6}$/.test(normalizedPin)) {
+          throw new Error('Enter a valid card PIN.');
+        }
+
+        const nonce = generatePaymentNonce();
+        const encryptedPin = await encryptPaymentValue(normalizedPin, nonce);
+
+        authorization = {
+          type: 'pin',
+          pin: {
+            nonce,
+            encrypted_pin: encryptedPin,
+          },
+        };
+      } else {
+        const normalizedOtp = otp.trim();
+
+        if (!/^\d{4,8}$/.test(normalizedOtp)) {
+          throw new Error('Enter a valid OTP.');
+        }
+
+        authorization = {
+          type: 'otp',
+          otp: { code: normalizedOtp },
+        };
+      }
+
+      const response = await fetch('/api/payments/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reference: pendingPaymentReference,
+          authorization,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || 'Card authorization could not be completed.'
+        );
+      }
+
+      setPin('');
+      setOtp('');
+
+      const payment =
+        result.payment ?? result.data?.payment ?? result.data ?? result;
+
+      const authorizationResponse = {
+        ...result,
+        ...(result.data && typeof result.data === 'object'
+          ? result.data
+          : {}),
+        ...(payment && typeof payment === 'object' ? payment : {}),
+        payment,
+        data: result.data,
+      };
+
+      await handleCardPaymentResponse(
+        authorizationResponse,
+        pendingPaymentReference
+      );
+    } catch (authorizationError) {
+      setCheckoutError(
+        authorizationError instanceof Error
+          ? authorizationError.message
+          : 'Card authorization failed.'
+      );
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
+  async function verifyPendingBankTransfer() {
+    if (!pendingPaymentReference) return;
+
+    setCheckoutBusy(true);
+    setCheckoutError('');
+
+    try {
+      const verified = await verifyReceiptPayment(pendingPaymentReference);
+
+      if (!verified) {
+        setCheckoutError(
+          'Your payment is not yet confirmed. Check again shortly after completing the transfer.'
+        );
+      }
+    } catch (verificationError) {
+      setCheckoutError(
+        verificationError instanceof Error
+          ? verificationError.message
+          : 'Unable to verify this payment.'
+      );
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+    return (
     <div className="min-h-screen bg-[#f1f1f1] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
       <div className="mx-auto max-w-[1600px]">
         <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
@@ -1078,18 +2149,17 @@ export default function SalesPage() {
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">
               Revenue
             </p>
-
             <h1 className="text-3xl font-semibold tracking-tight text-gray-950 sm:text-4xl">
               Sales
             </h1>
-
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600">
               Record sales and see what is moving across your business.
             </p>
-
             <p className="mt-2 text-xs text-gray-500">
               Reporting in{' '}
-              <span className="font-semibold text-gray-700">{selectedCurrency}</span>.
+              <span className="font-semibold text-gray-700">
+                {selectedCurrency}
+              </span>.
               NGN and XOF sales are kept separate.
             </p>
           </div>
@@ -1204,10 +2274,13 @@ export default function SalesPage() {
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-6">
+            {/* Transactions-style sales chart */}
             <section className="border border-gray-200 bg-white p-5 sm:p-6">
               <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <p className="text-sm font-semibold text-gray-900">Sales movement</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    Sales movement
+                  </p>
                   <p className="mt-1 text-xs text-gray-500">
                     Daily completed {selectedCurrency} sales for the current week
                   </p>
@@ -1221,49 +2294,118 @@ export default function SalesPage() {
               </div>
 
               {loading ? (
-                <div className="flex h-[230px] items-center justify-center text-sm text-gray-500">
+                <div className="flex h-64 items-center justify-center text-sm text-gray-500">
                   <Loader2 size={17} className="mr-2 animate-spin" />
                   Loading sales...
                 </div>
               ) : (
-                <div className="flex h-[230px] items-end gap-2 border-b border-gray-200 pb-0 sm:gap-4">
-                  {dailySales.map((item) => {
-                    const height =
-                      highestDay === 0
-                        ? 8
-                        : Math.max(8, Math.round((item.amount / highestDay) * 100));
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={chartSales}
+                      margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <defs>
+                        <linearGradient
+                          id="sales-revenue-fill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="5%"
+                            stopColor="#16A34A"
+                            stopOpacity={0.24}
+                          />
+                          <stop
+                            offset="95%"
+                            stopColor="#16A34A"
+                            stopOpacity={0.02}
+                          />
+                        </linearGradient>
+                      </defs>
 
-                    return (
-                      <div
-                        key={item.key}
-                        className="flex h-full flex-1 flex-col items-center justify-end"
-                      >
-                        <div className="mb-2 hidden text-[10px] text-gray-500 sm:block">
-                          {item.amount > 0
-                            ? formatCurrency(item.amount, selectedCurrency)
-                            : '—'}
-                        </div>
-                        <div
-                          className="w-full max-w-[54px] bg-emerald-900 transition hover:bg-emerald-800"
-                          style={{ height: `${height}%` }}
-                        />
-                        <span className="mt-3 text-[11px] text-gray-500">
-                          {item.day}
-                        </span>
-                      </div>
-                    );
-                  })}
+                      <CartesianGrid
+                        vertical={false}
+                        stroke="#E5E7EB"
+                        strokeDasharray="3 3"
+                      />
+
+                      <XAxis
+                        dataKey="label"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: '#6B7280', fontSize: 10 }}
+                        tickMargin={9}
+                        minTickGap={18}
+                      />
+
+                      <YAxis
+                        width={54}
+                        domain={[0, 'auto']}
+                        axisLine={false}
+                        tickLine={false}
+                        tickCount={4}
+                        tick={{ fill: '#9CA3AF', fontSize: 9 }}
+                        tickFormatter={(value: number) =>
+                          value >= 1000000
+                            ? `${(value / 1000000).toFixed(1)}m`
+                            : value >= 1000
+                              ? `${(value / 1000).toFixed(0)}k`
+                              : String(value)
+                        }
+                      />
+
+                      <Tooltip
+                        cursor={{
+                          stroke: '#CBD5E1',
+                          strokeDasharray: '4 4',
+                        }}
+                        content={({ active, payload, label }) =>
+                          active && payload?.length ? (
+                            <div className="border border-gray-200 bg-white px-3 py-2 shadow-lg">
+                              <p className="mb-2 text-[10px] font-semibold text-gray-500">
+                                {label}
+                              </p>
+                              <p className="text-xs font-medium text-emerald-700">
+                                Sales revenue:{' '}
+                                {formatCurrency(
+                                  Number(payload[0]?.value || 0),
+                                  selectedCurrency
+                                )}
+                              </p>
+                            </div>
+                          ) : null
+                        }
+                      />
+
+                      <Area
+                        type="monotone"
+                        dataKey="moneyIn"
+                        name="Sales revenue"
+                        stroke="#16A34A"
+                        strokeWidth={2.5}
+                        fill="url(#sales-revenue-fill)"
+                        activeDot={{ r: 4 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
                 </div>
               )}
             </section>
 
+            {/* Recent sales */}
             <section className="border border-gray-200 bg-white">
               <div className="border-b border-gray-200 p-4 sm:p-5">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-gray-900">Recent sales</p>
+                    <p className="text-sm font-semibold text-gray-900">
+                      Recent sales
+                    </p>
                     <p className="mt-1 text-xs text-gray-500">
-                      Purchases recorded in {selectedCurrency} for {period.toLowerCase()}
+                      Purchases recorded in {selectedCurrency} for{' '}
+                      {period.toLowerCase()}
                     </p>
                   </div>
 
@@ -1386,7 +2528,8 @@ export default function SalesPage() {
                           </td>
 
                           <td className="px-4 py-4 text-sm text-gray-700">
-                            {group.items.length} {group.items.length === 1 ? 'line' : 'lines'}
+                            {group.items.length}{' '}
+                            {group.items.length === 1 ? 'line' : 'lines'}
                             <p className="mt-1 text-xs text-gray-400">
                               {formatNumber(group.totalQuantity)} units
                             </p>
@@ -1441,7 +2584,7 @@ export default function SalesPage() {
                                   type="button"
                                   onClick={() => {
                                     setOpenSaleMenu(null);
-                                    openReceipt(group);
+                                    void openReceipt(group);
                                   }}
                                   className="w-full px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
                                 >
@@ -1510,7 +2653,8 @@ export default function SalesPage() {
                         <div>
                           <p className="text-xs text-gray-500">Items</p>
                           <p className="mt-1 text-sm text-gray-800">
-                            {group.items.length} lines · {formatNumber(group.totalQuantity)} units
+                            {group.items.length} lines ·{' '}
+                            {formatNumber(group.totalQuantity)} units
                           </p>
                         </div>
                         <div>
@@ -1537,7 +2681,7 @@ export default function SalesPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openReceipt(group)}
+                          onClick={() => void openReceipt(group)}
                           className="flex-1 border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900"
                         >
                           Receipt
@@ -1550,7 +2694,8 @@ export default function SalesPage() {
 
               <div className="border-t border-gray-200 px-5 py-4">
                 <p className="text-xs text-gray-500">
-                  Showing {filteredGroups.length} of {periodGroups.length} {selectedCurrency} purchases
+                  Showing {filteredGroups.length} of {periodGroups.length}{' '}
+                  {selectedCurrency} purchases
                 </p>
               </div>
             </section>
@@ -1559,7 +2704,9 @@ export default function SalesPage() {
           <aside className="space-y-6">
             <section className="border border-gray-200 bg-white p-5">
               <div className="mb-5">
-                <p className="text-sm font-semibold text-gray-900">Sales status</p>
+                <p className="text-sm font-semibold text-gray-900">
+                  Sales status
+                </p>
                 <p className="mt-1 text-xs text-gray-500">
                   {selectedCurrency} purchases by status
                 </p>
@@ -1641,11 +2788,15 @@ export default function SalesPage() {
 
               {periodGroups.length === 0 ? (
                 <p className="text-sm leading-6 text-emerald-50">
-                  Once you start recording {selectedCurrency} sales, Monietar will use them to give you a clearer view of what is moving and how sales contribute to your cash flow.
+                  Once you start recording {selectedCurrency} sales, Monietar
+                  will use them to give you a clearer view of what is moving and
+                  how sales contribute to your cash flow.
                 </p>
               ) : completedCount === 0 ? (
                 <p className="text-sm leading-6 text-emerald-50">
-                  You have recorded {periodGroups.length} {selectedCurrency} purchases for this period, but none are marked as completed yet.
+                  You have recorded {periodGroups.length} {selectedCurrency}{' '}
+                  purchases for this period, but none are marked as completed
+                  yet.
                 </p>
               ) : (
                 <p className="text-sm leading-6 text-emerald-50">
@@ -1668,7 +2819,9 @@ export default function SalesPage() {
 
             <section className="border border-gray-200 bg-white">
               <div className="border-b border-gray-200 px-5 py-4">
-                <p className="text-sm font-semibold text-gray-900">Quick actions</p>
+                <p className="text-sm font-semibold text-gray-900">
+                  Quick actions
+                </p>
               </div>
               <div className="divide-y divide-gray-100">
                 <button
@@ -1708,12 +2861,17 @@ export default function SalesPage() {
                   <Clock3 size={16} />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-gray-900">Live sales data</p>
-                  <p className="text-xs text-gray-500">Connected to your account</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    Live sales data
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    Connected to your account
+                  </p>
                 </div>
               </div>
               <p className="text-xs leading-5 text-gray-500">
-                Sales shown here come directly from your Monietar sales records and are filtered to your account and selected currency.
+                Sales shown here come directly from your Monietar sales records
+                and are filtered to your account and selected currency.
               </p>
             </section>
           </aside>
@@ -1723,7 +2881,8 @@ export default function SalesPage() {
           <div className="flex flex-col gap-2 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
             <p>Sales are linked directly to your account.</p>
             <p className="text-gray-400">
-              Revenue is calculated from completed {selectedCurrency} purchases only.
+              Revenue is calculated from completed {selectedCurrency} purchases
+              only.
             </p>
           </div>
         </div>
@@ -1735,7 +2894,9 @@ export default function SalesPage() {
           <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 sm:px-6">
               <div>
-                <p className="text-sm font-semibold text-gray-900">Record a sale</p>
+                <p className="text-sm font-semibold text-gray-900">
+                  Record a sale
+                </p>
                 <p className="mt-1 text-xs text-gray-500">
                   Add every product included in this customer's purchase.
                 </p>
@@ -1766,7 +2927,8 @@ export default function SalesPage() {
                       No supported products are available in your inventory.
                     </p>
                     <p className="mt-1 text-xs leading-5 text-amber-800">
-                      Add an active product priced in NGN or XOF before recording a sale.
+                      Add an active product priced in NGN or XOF before
+                      recording a sale.
                     </p>
                   </div>
                 ) : (
@@ -1785,14 +2947,19 @@ export default function SalesPage() {
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="sm:col-span-2">
-                          <label htmlFor="sale-product" className="mb-2 block text-xs font-medium text-gray-700">
+                          <label
+                            htmlFor="sale-product"
+                            className="mb-2 block text-xs font-medium text-gray-700"
+                          >
                             Product
                           </label>
                           <div className="relative">
                             <select
                               id="sale-product"
                               value={selectedProductId}
-                              onChange={(event) => handleProductChange(event.target.value)}
+                              onChange={(event) =>
+                                handleProductChange(event.target.value)
+                              }
                               disabled={recordingSale}
                               className="w-full appearance-none border border-gray-200 bg-white px-3 py-2.5 pr-9 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                             >
@@ -1821,7 +2988,10 @@ export default function SalesPage() {
                         </div>
 
                         <div>
-                          <label htmlFor="sale-quantity" className="mb-2 block text-xs font-medium text-gray-700">
+                          <label
+                            htmlFor="sale-quantity"
+                            className="mb-2 block text-xs font-medium text-gray-700"
+                          >
                             Quantity
                           </label>
                           <input
@@ -1830,14 +3000,19 @@ export default function SalesPage() {
                             min="0"
                             step={selectedProduct?.is_service ? '0.01' : '1'}
                             value={saleQuantity}
-                            onChange={(event) => setSaleQuantity(event.target.value)}
+                            onChange={(event) =>
+                              setSaleQuantity(event.target.value)
+                            }
                             disabled={recordingSale}
                             className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                           />
                         </div>
 
                         <div>
-                          <label htmlFor="sale-unit-price" className="mb-2 block text-xs font-medium text-gray-700">
+                          <label
+                            htmlFor="sale-unit-price"
+                            className="mb-2 block text-xs font-medium text-gray-700"
+                          >
                             Unit price
                           </label>
                           <input
@@ -1846,7 +3021,9 @@ export default function SalesPage() {
                             min="0"
                             step="0.01"
                             value={saleUnitPrice}
-                            onChange={(event) => setSaleUnitPrice(event.target.value)}
+                            onChange={(event) =>
+                              setSaleUnitPrice(event.target.value)
+                            }
                             disabled={recordingSale}
                             placeholder="0"
                             className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
@@ -1864,7 +3041,11 @@ export default function SalesPage() {
                             Currency: {selectedProduct.currency}
                           </div>
                           <div className="text-xs font-medium text-gray-800">
-                            Line total: {formatCurrency(currentLineTotal, selectedProduct.currency ?? 'NGN')}
+                            Line total:{' '}
+                            {formatCurrency(
+                              currentLineTotal,
+                              selectedProduct.currency ?? 'NGN'
+                            )}
                           </div>
                         </div>
                       )}
@@ -1886,13 +3067,17 @@ export default function SalesPage() {
                           Products in this sale
                         </p>
                         <span className="text-xs text-gray-500">
-                          {cartItems.length} {cartItems.length === 1 ? 'product' : 'products'}
+                          {cartItems.length}{' '}
+                          {cartItems.length === 1 ? 'product' : 'products'}
                         </span>
                       </div>
 
                       {cartItems.length === 0 ? (
                         <div className="border border-dashed border-gray-300 px-4 py-8 text-center">
-                          <ShoppingBag size={22} className="mx-auto text-gray-300" />
+                          <ShoppingBag
+                            size={22}
+                            className="mx-auto text-gray-300"
+                          />
                           <p className="mt-3 text-sm font-medium text-gray-700">
                             No products added yet
                           </p>
@@ -1910,7 +3095,9 @@ export default function SalesPage() {
                                     {item.productName}
                                   </p>
                                   <p className="mt-1 text-xs text-gray-500">
-                                    {item.currency} · {item.unit || (item.isService ? 'service' : 'unit')}
+                                    {item.currency} ·{' '}
+                                    {item.unit ||
+                                      (item.isService ? 'service' : 'unit')}
                                   </p>
                                 </div>
                                 <button
@@ -1935,7 +3122,11 @@ export default function SalesPage() {
                                     step={item.isService ? '0.01' : '1'}
                                     value={item.quantity}
                                     onChange={(event) =>
-                                      updateCartItem(item.key, 'quantity', event.target.value)
+                                      updateCartItem(
+                                        item.key,
+                                        'quantity',
+                                        event.target.value
+                                      )
                                     }
                                     disabled={recordingSale}
                                     className="w-full border border-gray-200 px-2.5 py-2 text-sm outline-none focus:border-emerald-900"
@@ -1951,7 +3142,11 @@ export default function SalesPage() {
                                     step="0.01"
                                     value={item.unitPrice}
                                     onChange={(event) =>
-                                      updateCartItem(item.key, 'unitPrice', event.target.value)
+                                      updateCartItem(
+                                        item.key,
+                                        'unitPrice',
+                                        event.target.value
+                                      )
                                     }
                                     disabled={recordingSale}
                                     className="w-full border border-gray-200 px-2.5 py-2 text-sm outline-none focus:border-emerald-900"
@@ -1960,10 +3155,13 @@ export default function SalesPage() {
                               </div>
 
                               <div className="mt-3 flex items-center justify-between">
-                                <span className="text-xs text-gray-500">Line total</span>
+                                <span className="text-xs text-gray-500">
+                                  Line total
+                                </span>
                                 <span className="text-sm font-semibold text-gray-900">
                                   {formatCurrency(
-                                    toNumber(item.quantity) * toNumber(item.unitPrice),
+                                    toNumber(item.quantity) *
+                                      toNumber(item.unitPrice),
                                     item.currency
                                   )}
                                 </span>
@@ -1976,7 +3174,10 @@ export default function SalesPage() {
 
                     {cartItems.length > 0 && cartCurrency === 'XOF' && (
                       <div className="space-y-2 border border-amber-200 bg-amber-50/60 p-3">
-                        <label htmlFor="sale-exchange-rate" className="block text-xs font-medium text-gray-700">
+                        <label
+                          htmlFor="sale-exchange-rate"
+                          className="block text-xs font-medium text-gray-700"
+                        >
                           Actual exchange rate
                         </label>
                         <div className="flex border border-gray-200 bg-white">
@@ -1990,7 +3191,9 @@ export default function SalesPage() {
                             step="any"
                             inputMode="decimal"
                             value={saleExchangeRate}
-                            onChange={(event) => setSaleExchangeRate(event.target.value)}
+                            onChange={(event) =>
+                              setSaleExchangeRate(event.target.value)
+                            }
                             disabled={recordingSale}
                             required
                             placeholder="Enter agreed rate"
@@ -1998,11 +3201,17 @@ export default function SalesPage() {
                           />
                         </div>
                         <p className="text-[11px] leading-5 text-gray-600">
-                          Use the actual rate agreed for this purchase. The naira value is calculated from the combined sale total.
+                          Use the actual rate agreed for this purchase. The
+                          naira value is calculated from the combined sale
+                          total.
                         </p>
                         {cartTotal > 0 && Number(saleExchangeRate) > 0 && (
                           <p className="text-xs font-medium text-gray-800">
-                            Naira value: {formatCurrency(cartTotal * Number(saleExchangeRate), 'NGN')}
+                            Naira value:{' '}
+                            {formatCurrency(
+                              cartTotal * Number(saleExchangeRate),
+                              'NGN'
+                            )}
                           </p>
                         )}
                       </div>
@@ -2010,14 +3219,19 @@ export default function SalesPage() {
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
-                        <label htmlFor="customer-name" className="mb-2 block text-xs font-medium text-gray-700">
+                        <label
+                          htmlFor="customer-name"
+                          className="mb-2 block text-xs font-medium text-gray-700"
+                        >
                           Customer
                         </label>
                         <input
                           id="customer-name"
                           type="text"
                           value={customerName}
-                          onChange={(event) => setCustomerName(event.target.value)}
+                          onChange={(event) =>
+                            setCustomerName(event.target.value)
+                          }
                           disabled={recordingSale}
                           placeholder="Walk-in customer"
                           className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-emerald-900 disabled:bg-gray-50"
@@ -2025,14 +3239,19 @@ export default function SalesPage() {
                       </div>
 
                       <div>
-                        <label htmlFor="customer-reference" className="mb-2 block text-xs font-medium text-gray-700">
+                        <label
+                          htmlFor="customer-reference"
+                          className="mb-2 block text-xs font-medium text-gray-700"
+                        >
                           Reference
                         </label>
                         <input
                           id="customer-reference"
                           type="text"
                           value={customerReference}
-                          onChange={(event) => setCustomerReference(event.target.value)}
+                          onChange={(event) =>
+                            setCustomerReference(event.target.value)
+                          }
                           disabled={recordingSale}
                           placeholder="Optional"
                           className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-emerald-900 disabled:bg-gray-50"
@@ -2041,7 +3260,10 @@ export default function SalesPage() {
                     </div>
 
                     <div>
-                      <label htmlFor="sale-date" className="mb-2 block text-xs font-medium text-gray-700">
+                      <label
+                        htmlFor="sale-date"
+                        className="mb-2 block text-xs font-medium text-gray-700"
+                      >
                         Sale date
                       </label>
                       <input
@@ -2055,7 +3277,10 @@ export default function SalesPage() {
                     </div>
 
                     <div>
-                      <label htmlFor="sale-notes" className="mb-2 block text-xs font-medium text-gray-700">
+                      <label
+                        htmlFor="sale-notes"
+                        className="mb-2 block text-xs font-medium text-gray-700"
+                      >
                         Notes
                       </label>
                       <textarea
@@ -2105,7 +3330,9 @@ export default function SalesPage() {
                   disabled={recordingSale || cartItems.length === 0}
                   className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {recordingSale && <Loader2 size={16} className="animate-spin" />}
+                  {recordingSale && (
+                    <Loader2 size={16} className="animate-spin" />
+                  )}
                   {recordingSale ? 'Recording...' : 'Record purchase'}
                 </button>
               </div>
@@ -2120,7 +3347,9 @@ export default function SalesPage() {
           <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
-                <p className="text-sm font-semibold text-gray-900">Purchase details</p>
+                <p className="text-sm font-semibold text-gray-900">
+                  Purchase details
+                </p>
                 <p className="mt-1 text-xs text-gray-500">
                   Reference {selectedSale.reference}
                 </p>
@@ -2169,13 +3398,17 @@ export default function SalesPage() {
                 </p>
                 <div className="divide-y divide-gray-100 border border-gray-200">
                   {selectedSale.items.map((item) => (
-                    <div key={item.id} className="flex items-start justify-between gap-4 p-3">
+                    <div
+                      key={item.id}
+                      className="flex items-start justify-between gap-4 p-3"
+                    >
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-gray-900">
                           {item.product_name}
                         </p>
                         <p className="mt-1 text-xs text-gray-500">
-                          {formatNumber(item.quantity)} × {formatCurrency(item.unit_price, item.currency)}
+                          {formatNumber(item.quantity)} ×{' '}
+                          {formatCurrency(item.unit_price, item.currency)}
                         </p>
                       </div>
                       <p className="shrink-0 text-sm font-semibold text-gray-900">
@@ -2198,7 +3431,10 @@ export default function SalesPage() {
               <div className="flex items-center justify-between border border-gray-200 bg-gray-50 px-4 py-3">
                 <span className="text-xs text-gray-500">Purchase total</span>
                 <span className="text-base font-semibold text-gray-950">
-                  {formatCurrency(selectedSale.totalAmount, selectedSale.currency)}
+                  {formatCurrency(
+                    selectedSale.totalAmount,
+                    selectedSale.currency
+                  )}
                 </span>
               </div>
 
@@ -2207,7 +3443,7 @@ export default function SalesPage() {
                 onClick={() => {
                   const group = selectedSale;
                   setSelectedSale(null);
-                  openReceipt(group);
+                  void openReceipt(group);
                 }}
                 className="inline-flex w-full items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-3 text-sm font-medium text-white hover:bg-emerald-800"
               >
@@ -2219,13 +3455,15 @@ export default function SalesPage() {
         </div>
       )}
 
-      {/* Receipt preview */}
+      {/* Receipt preview and export */}
       {receiptSale && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 px-4 py-6">
           <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 print:hidden">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
-                <p className="text-sm font-semibold text-gray-900">Receipt preview</p>
+                <p className="text-sm font-semibold text-gray-900">
+                  Receipt preview
+                </p>
                 <p className="mt-1 text-xs text-gray-500">
                   {receiptUnlocked || hasPaidPlan
                     ? 'Watermark-free receipt'
@@ -2234,7 +3472,11 @@ export default function SalesPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setReceiptSale(null)}
+                onClick={() => {
+                  setReceiptSale(null);
+                  setReceiptMessage('');
+                  revokeReceiptImage();
+                }}
                 className="p-1.5 text-gray-400 hover:bg-gray-100"
                 aria-label="Close receipt"
               >
@@ -2242,101 +3484,567 @@ export default function SalesPage() {
               </button>
             </div>
 
-            <div id="monietar-receipt" className="relative overflow-hidden bg-white p-6 sm:p-9">
+            <div className="bg-[#f1f5f3] p-3 sm:p-5">
+              {receiptImageUrl ? (
+                <img
+                  src={receiptImageUrl}
+                  alt="Monietar sales receipt"
+                  className="mx-auto block h-auto w-full max-w-[440px] border border-gray-200 bg-white shadow-sm"
+                />
+              ) : (
+                <div className="flex min-h-[360px] items-center justify-center text-sm text-gray-500">
+                  <Loader2 size={18} className="mr-2 animate-spin" />
+                  Preparing receipt...
+                </div>
+              )}
+            </div>
+
+            {receiptMessage && (
+              <div className="mx-4 mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800 sm:mx-5">
+                {receiptMessage}
+              </div>
+            )}
+
+            <div className="space-y-4 border-t border-gray-200 p-4 sm:p-5">
               {!receiptUnlocked && !hasPaidPlan && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-                  <span className="-rotate-[32deg] whitespace-nowrap text-5xl font-black tracking-[0.18em] text-gray-200/70 sm:text-6xl">
-                    MONIETAR
-                  </span>
+                <div className="border border-emerald-200 bg-emerald-50 p-4">
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck
+                      size={19}
+                      className="mt-0.5 shrink-0 text-emerald-800"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-gray-900">
+                        Remove the Monietar watermark
+                      </p>
+                      <p className="mt-1 text-xs leading-5 text-gray-600">
+                        Unlock this receipt individually and export a clean
+                        copy without the watermark.
+                      </p>
+                      <p className="mt-2 text-sm font-semibold text-emerald-900">
+                        {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCheckoutError('');
+                          setPaymentMethod('card');
+                          setCheckoutOpen(true);
+                        }}
+                        disabled={
+                          !receiptSale.transactionId ||
+                          receiptSale.status.toLowerCase() !== 'completed'
+                        }
+                        className="mt-3 inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <LockKeyhole size={14} />
+                        Unlock watermark-free receipt
+                      </button>
+                      {(!receiptSale.transactionId ||
+                        receiptSale.status.toLowerCase() !== 'completed') && (
+                        <p className="mt-2 text-[11px] text-amber-800">
+                          Only completed purchases linked to a transaction can
+                          be unlocked.
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
 
-              <div className="relative">
-                <div className="border-b border-gray-200 pb-5 text-center">
-                  <p className="text-xl font-bold tracking-tight text-emerald-900">
-                    MONIETAR
-                  </p>
-                  <p className="mt-1 text-xs text-gray-500">Sales receipt</p>
-                </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleShareReceipt()}
+                  disabled={!receiptSale || receiptBusy || !receiptImageUrl}
+                  className="inline-flex flex-1 items-center justify-center gap-2 border border-gray-200 bg-white px-3 py-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  {receiptBusy ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Share2 size={15} />
+                  )}
+                  Share
+                </button>
 
-                <div className="mt-5 flex justify-between gap-4">
-                  <div>
-                    <p className="text-xs text-gray-500">Receipt reference</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900">
-                      {receiptSale.reference}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-gray-500">Date</p>
-                    <p className="mt-1 text-sm font-medium text-gray-900">
-                      {formatSaleDate(receiptSale.saleDate)}
-                    </p>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadReceipt()}
+                  disabled={!receiptSale || receiptBusy || !receiptImageUrl}
+                  className="inline-flex flex-1 items-center justify-center gap-2 border border-gray-200 bg-white px-3 py-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  <Download size={15} />
+                  Download PNG
+                </button>
 
-                <div className="mt-5">
-                  <p className="text-xs text-gray-500">Customer</p>
-                  <p className="mt-1 text-sm font-medium text-gray-900">
-                    {receiptSale.customerName || 'Walk-in customer'}
-                  </p>
-                </div>
-
-                <div className="mt-6">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] border-b border-gray-200 pb-2 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                    <span>Item</span>
-                    <span className="text-right">Amount</span>
-                  </div>
-
-                  {receiptSale.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-gray-100 py-3"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">
-                          {item.product_name}
-                        </p>
-                        <p className="mt-1 text-xs text-gray-500">
-                          {formatNumber(item.quantity)} × {formatCurrency(item.unit_price, item.currency)}
-                        </p>
-                      </div>
-                      <p className="text-sm font-medium text-gray-900">
-                        {formatCurrency(item.total_amount, item.currency)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-5 flex items-center justify-between border-t border-gray-300 pt-4">
-                  <span className="text-sm font-semibold text-gray-900">Total paid</span>
-                  <span className="text-lg font-bold text-gray-950">
-                    {formatCurrency(receiptSale.totalAmount, receiptSale.currency)}
-                  </span>
-                </div>
-
-                <div className="mt-8 border-t border-gray-200 pt-4 text-center">
-                  <p className="text-xs text-gray-500">Thank you for your purchase.</p>
-                  <p className="mt-1 text-[10px] text-gray-400">
-                    Generated with Monietar
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void handlePrintReceipt()}
+                  disabled={!receiptSale || receiptBusy || !receiptImageUrl}
+                  className="inline-flex flex-1 items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-3 py-2.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <Printer size={15} />
+                  Print / Save PDF
+                </button>
               </div>
-            </div>
 
-            <div className="flex flex-col gap-2 border-t border-gray-200 p-4 print:hidden sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-xs text-gray-500">
+              <p className="text-[11px] leading-5 text-gray-500">
                 {receiptUnlocked || hasPaidPlan
-                  ? 'This receipt is eligible for watermark-free printing.'
-                  : 'Free receipts include a Monietar watermark.'}
+                  ? 'This receipt is available without the Monietar watermark.'
+                  : 'Free receipts can be shared, downloaded and printed with the Monietar watermark.'}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Receipt watermark-removal checkout */}
+      {checkoutOpen && receiptSale && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 px-4 py-6">
+          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto border border-gray-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-gray-900">
+                  Unlock receipt
+                </p>
+                <p className="mt-1 text-xs text-gray-500">
+                  One-time payment ·{' '}
+                  {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={printReceipt}
-                className="inline-flex items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
+                onClick={resetCheckout}
+                disabled={checkoutBusy}
+                className="p-1.5 text-gray-400 hover:bg-gray-100 disabled:opacity-50"
+                aria-label="Close checkout"
               >
-                <Printer size={16} />
-                Print / Save PDF
+                <X size={18} />
               </button>
+            </div>
+
+            <div className="space-y-5 p-5">
+              {checkoutError && (
+                <div className="flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-3 text-xs text-red-700">
+                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                  <span>{checkoutError}</span>
+                </div>
+              )}
+
+              {bankTransferDetails ? (
+                <div className="space-y-4">
+                  <div className="border border-emerald-200 bg-emerald-50 p-4">
+                    <div className="flex items-center gap-2 text-emerald-900">
+                      <Landmark size={18} />
+                      <p className="text-sm font-semibold">
+                        Transfer account generated
+                      </p>
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-gray-600">
+                      Transfer the exact amount to the account below. Your
+                      receipt will be unlocked after the payment is verified.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 border border-gray-200 p-4">
+                    <div>
+                      <p className="text-[11px] text-gray-500">Bank</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-900">
+                        {bankTransferDetails.bankName}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-gray-500">Account name</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-900">
+                        {bankTransferDetails.accountName || '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-gray-500">Account number</p>
+                      <div className="mt-1 flex items-center justify-between gap-3">
+                        <p className="text-lg font-bold tracking-wider text-gray-950">
+                          {bankTransferDetails.accountNumber}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void navigator.clipboard.writeText(
+                              bankTransferDetails.accountNumber
+                            )
+                          }
+                          className="border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    </div>
+                    <div className="border-t border-gray-100 pt-3">
+                      <p className="text-[11px] text-gray-500">
+                        Amount to transfer
+                      </p>
+                      <p className="mt-1 text-lg font-bold text-emerald-900">
+                        {formatCurrency(
+                          toNumber(bankTransferDetails.amount) || 100,
+                          'NGN'
+                        )}
+                      </p>
+                    </div>
+                    {bankTransferDetails.expiry && (
+                      <p className="text-[11px] text-gray-500">
+                        Account expiry: {bankTransferDetails.expiry}
+                      </p>
+                    )}
+                    {bankTransferDetails.instructions && (
+                      <p className="text-xs leading-5 text-gray-600">
+                        {bankTransferDetails.instructions}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void verifyPendingBankTransfer()}
+                    disabled={checkoutBusy}
+                    className="inline-flex w-full items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {checkoutBusy && (
+                      <Loader2 size={16} className="animate-spin" />
+                    )}
+                    I've transferred — verify payment
+                  </button>
+                </div>
+              ) : authorizationType ? (
+                <div className="space-y-4">
+                  <div className="border border-amber-200 bg-amber-50 p-4">
+                    <p className="text-sm font-semibold text-amber-900">
+                      {authorizationType === 'pin'
+                        ? 'Card PIN authorization required'
+                        : 'One-time password required'}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-amber-800">
+                      {authorizationType === 'pin'
+                        ? 'Enter your card PIN to continue the payment.'
+                        : 'Enter the OTP sent by your bank to complete the payment.'}
+                    </p>
+                  </div>
+
+                  {authorizationType === 'pin' ? (
+                    <div>
+                      <label className="mb-2 block text-xs font-medium text-gray-700">
+                        Card PIN
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={6}
+                        value={pin}
+                        onChange={(event) =>
+                          setPin(event.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        className="w-full border border-gray-200 px-3 py-3 text-sm outline-none focus:border-emerald-900"
+                        placeholder="Enter card PIN"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="mb-2 block text-xs font-medium text-gray-700">
+                        OTP
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={8}
+                        value={otp}
+                        onChange={(event) =>
+                          setOtp(event.target.value.replace(/\D/g, '').slice(0, 8))
+                        }
+                        className="w-full border border-gray-200 px-3 py-3 text-sm outline-none focus:border-emerald-900"
+                        placeholder="Enter OTP"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void submitCardAuthorization()}
+                    disabled={checkoutBusy}
+                    className="inline-flex w-full items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {checkoutBusy && (
+                      <Loader2 size={16} className="animate-spin" />
+                    )}
+                    Continue payment
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="border border-emerald-200 bg-emerald-50 p-4">
+                    <p className="text-sm font-semibold text-emerald-900">
+                      Receipt watermark removal
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-gray-600">
+                      This payment unlocks the watermark-free export for this
+                      receipt only. Your original sales record will not change.
+                    </p>
+                    <p className="mt-3 text-lg font-bold text-emerald-900">
+                      {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-600">
+                      Billing details
+                    </p>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <input
+                        value={checkoutCustomer.firstName}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            firstName: event.target.value,
+                          }))
+                        }
+                        placeholder="First name"
+                        autoComplete="given-name"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
+                      />
+                      <input
+                        value={checkoutCustomer.lastName}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            lastName: event.target.value,
+                          }))
+                        }
+                        placeholder="Last name"
+                        autoComplete="family-name"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
+                      />
+                      <input
+                        value={checkoutCustomer.address}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            address: event.target.value,
+                          }))
+                        }
+                        placeholder="Street address"
+                        autoComplete="street-address"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 sm:col-span-2"
+                      />
+                      <input
+                        value={checkoutCustomer.city}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            city: event.target.value,
+                          }))
+                        }
+                        placeholder="City"
+                        autoComplete="address-level2"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
+                      />
+                      <input
+                        value={checkoutCustomer.state}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            state: event.target.value,
+                          }))
+                        }
+                        placeholder="State"
+                        autoComplete="address-level1"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
+                      />
+                      <input
+                        value={checkoutCustomer.phone}
+                        onChange={(event) =>
+                          setCheckoutCustomer((current) => ({
+                            ...current,
+                            phone: event.target.value.replace(/[^\d\s]/g, ''),
+                          }))
+                        }
+                        placeholder="Phone number"
+                        autoComplete="tel"
+                        className="w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 sm:col-span-2"
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] leading-5 text-gray-500">
+                      Use your Nigerian phone number. The country calling code
+                      is sent as +234.
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-600">
+                      Payment method
+                    </p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('card')}
+                        className={`flex items-center gap-3 border p-3 text-left ${
+                          paymentMethod === 'card'
+                            ? 'border-emerald-900 bg-emerald-50'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <CreditCard
+                          size={19}
+                          className={
+                            paymentMethod === 'card'
+                              ? 'text-emerald-900'
+                              : 'text-gray-500'
+                          }
+                        />
+                        <span>
+                          <span className="block text-sm font-medium text-gray-900">
+                            Card
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-gray-500">
+                            Debit or credit
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('bank_transfer')}
+                        disabled={receiptSale.currency !== 'NGN'}
+                        className={`flex items-center gap-3 border p-3 text-left disabled:cursor-not-allowed disabled:opacity-40 ${
+                          paymentMethod === 'bank_transfer'
+                            ? 'border-emerald-900 bg-emerald-50'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <Landmark
+                          size={19}
+                          className={
+                            paymentMethod === 'bank_transfer'
+                              ? 'text-emerald-900'
+                              : 'text-gray-500'
+                          }
+                        />
+                        <span>
+                          <span className="block text-sm font-medium text-gray-900">
+                            Bank transfer
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-gray-500">
+                            NGN only
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {paymentMethod === 'card' && (
+                    <div className="space-y-3 border-t border-gray-100 pt-4">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                          Card number
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="cc-number"
+                          value={card.number}
+                          onChange={(event) =>
+                            setCard((current) => ({
+                              ...current,
+                              number: event.target.value
+                                .replace(/[^\d\s]/g, '')
+                                .slice(0, 23),
+                            }))
+                          }
+                          placeholder="0000 0000 0000 0000"
+                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-3">
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            Expiry month
+                          </label>
+                          <input
+                            value={card.expiryMonth}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                expiryMonth: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 2),
+                              }))
+                            }
+                            placeholder="MM"
+                            inputMode="numeric"
+                            autoComplete="cc-exp-month"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            Expiry year
+                          </label>
+                          <input
+                            value={card.expiryYear}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                expiryYear: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 4),
+                              }))
+                            }
+                            placeholder="YY"
+                            inputMode="numeric"
+                            autoComplete="cc-exp-year"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-600">
+                            CVV
+                          </label>
+                          <input
+                            type="password"
+                            value={card.cvv}
+                            onChange={(event) =>
+                              setCard((current) => ({
+                                ...current,
+                                cvv: event.target.value
+                                  .replace(/\D/g, '')
+                                  .slice(0, 4),
+                              }))
+                            }
+                            placeholder="CVV"
+                            inputMode="numeric"
+                            autoComplete="cc-csc"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void startReceiptCheckout()}
+                    disabled={checkoutBusy}
+                    className="inline-flex w-full items-center justify-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {checkoutBusy && (
+                      <Loader2 size={16} className="animate-spin" />
+                    )}
+                    {paymentMethod === 'card'
+                      ? 'Pay with card'
+                      : 'Generate transfer account'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
