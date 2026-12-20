@@ -1,9 +1,10 @@
+
 'use client';
 
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChevronDown, X } from 'lucide-react';
+import { Bell, ChevronDown, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { sidebarNavigation } from '@/config/sidebar.config';
@@ -32,6 +33,8 @@ const PLAN_CONFIG: Record<Plan, PlanConfig> = {
     name: 'Borderless Pro',
   },
 };
+
+const NOTIFICATIONS_HREF = '/dashboard/notifications';
 
 const normalizePlan = (value: unknown): Plan => {
   if (typeof value !== 'string') {
@@ -136,41 +139,56 @@ export default function Sidebar() {
     const loadUser = async () => {
       try {
         const {
-          data: { session },
-          error,
-        } = await supabase.auth.getSession();
-
-        const user = session?.user ?? null;
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
         if (!mounted) {
           return;
         }
 
-        if (error || !user) {
+        if (authError || !user) {
           setUserName('Account');
           setPlan('RETAIL_STARTER');
           return;
         }
 
-        const metadata = user.user_metadata || {};
-
-        /*
-         * Plan is read from Supabase Auth metadata.
-         *
-         * Supported values:
-         * - RETAIL_STARTER
-         * - GROWING_MERCHANT
-         * - BORDERLESS_PRO
-         *
-         * Both `subscription_plan` and `plan`
-         * are supported for compatibility.
-         */
-        const userPlan = normalizePlan(
-          metadata.subscription_plan ?? metadata.plan
-        );
-
         setUserName(getUserName(user));
-        setPlan(userPlan);
+
+        // The subscriptions table is the source of truth
+        // for the user's current paid plan.
+        const {
+          data: subscription,
+          error: subscriptionError,
+        } = await supabase
+          .from('subscriptions')
+          .select('plan')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (subscriptionError) {
+          console.error(
+            'Failed to fetch user subscription:',
+            subscriptionError
+          );
+
+          if (mounted) {
+            setPlan('RETAIL_STARTER');
+          }
+
+          return;
+        }
+
+        if (mounted) {
+          setPlan(
+            subscription
+              ? normalizePlan(subscription.plan)
+              : 'RETAIL_STARTER'
+          );
+        }
       } catch (error) {
         console.error('Failed to load sidebar user:', error);
 
@@ -199,6 +217,16 @@ export default function Sidebar() {
     setMobileOpen(false);
     router.push(href);
   };
+
+  const isNotificationsActive =
+    pathname === NOTIFICATIONS_HREF ||
+    pathname.startsWith(`${NOTIFICATIONS_HREF}/`);
+
+  // Prevent a duplicate Notifications link if it is
+  // already present in sidebarNavigation.
+  const hasNotificationsLink = sidebarNavigation.some((section) =>
+    section.items.some((item) => item.href === NOTIFICATIONS_HREF)
+  );
 
   return (
     <>
@@ -286,7 +314,6 @@ export default function Sidebar() {
               key={section.title}
               className="mb-7 last:mb-0"
             >
-              {/* Section Label */}
               {!collapsed && (
                 <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-400">
                   {section.title}
@@ -371,6 +398,64 @@ export default function Sidebar() {
               </div>
             </div>
           ))}
+
+          {/* Notifications */}
+          {!hasNotificationsLink && (
+            <div className="mb-7">
+              {!collapsed && (
+                <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-400">
+                  Updates
+                </p>
+              )}
+
+              <Link
+                href={NOTIFICATIONS_HREF}
+                title={collapsed ? 'Notifications' : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  handleNavigate(NOTIFICATIONS_HREF);
+                }}
+                className={`
+                  group flex min-h-[42px] items-center
+                  border transition-colors duration-150
+                  ${
+                    collapsed
+                      ? 'justify-center px-0'
+                      : 'justify-between px-3'
+                  }
+                  ${
+                    isNotificationsActive
+                      ? 'border-emerald-900 bg-emerald-900 text-white'
+                      : 'border-transparent text-gray-600 hover:border-gray-200 hover:bg-white hover:text-gray-900'
+                  }
+                `}
+              >
+                <div
+                  className={`
+                    flex items-center
+                    ${collapsed ? '' : 'gap-3'}
+                  `}
+                >
+                  <Bell
+                    size={18}
+                    strokeWidth={isNotificationsActive ? 2 : 1.7}
+                    className="shrink-0"
+                  />
+
+                  {!collapsed && (
+                    <span
+                      className={`
+                        text-[13px]
+                        ${isNotificationsActive ? 'font-medium' : 'font-normal'}
+                      `}
+                    >
+                      Notifications
+                    </span>
+                  )}
+                </div>
+              </Link>
+            </div>
+          )}
         </nav>
 
         {/* User / Plan */}
