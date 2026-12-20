@@ -34,6 +34,11 @@ const NAV: { id: Section; label: string; description: string; icon: typeof User 
   { id: 'plan', label: 'Plan & billing', description: 'Your Monietar subscription', icon: CreditCard },
 ];
 
+function normalizeBusinessType(value?: string | null): string {
+  const legacy: Record<string, string> = { Retail: 'Retail and Commerce', Wholesale: 'Wholesales and Distribution', Services: 'Professional Services' };
+  return legacy[value ?? ''] ?? value ?? 'Retail and Commerce';
+}
+
 function planFromSubscription(plan?: string | null): Plan {
   if (plan === 'growing_merchant') return 'growing-merchant';
   if (plan === 'borderless_pro') return 'borderless-pro';
@@ -87,7 +92,7 @@ export default function SettingsPage() {
       if (bizError) throw bizError;
       if (!biz) throw new Error('Your business profile could not be found. Please contact support.');
       setBusinessId(biz.id);
-      setBusiness({ name: biz.name?.trim() ?? '', type: biz.industry ?? 'Retail', country: biz.country ?? 'Nigeria', currency: biz.currency ?? 'NGN' });
+      setBusiness({ name: biz.name?.trim() ?? '', type: normalizeBusinessType(biz.industry), country: biz.country ?? 'Nigeria', currency: biz.currency ?? 'NGN' });
       setPreferences({ ...DEFAULT_PREFERENCES, ...(meta.preferences ?? {}) });
       setNotifications({ ...DEFAULT_NOTIFICATIONS, ...(meta.notifications ?? {}) });
 
@@ -114,14 +119,18 @@ export default function SettingsPage() {
       if (!businessId) throw new Error('Your business profile could not be identified. Please reload the page.');
       const name = business.name.trim();
       if (!name) throw new Error('Business name cannot be empty.');
+      if (!BUSINESS_TYPES.includes(business.type as typeof BUSINESS_TYPES[number])) throw new Error('Please choose a valid business type.');
+      const expectedCurrency = COUNTRY_CURRENCY[business.country];
+      if (!expectedCurrency) throw new Error('Please choose a supported business country.');
       const { data: updated, error: bizError } = await supabase.from('businesses').update({
-        name, industry: business.type, country: business.country, currency: business.currency,
+        name, industry: business.type, country: business.country, currency: expectedCurrency,
       }).eq('id', businessId).eq('owner_id', user.id).select('id').maybeSingle();
       if (bizError) {
         if (bizError.code === '23505') throw new Error('This business name is already in use on Monietar. Please choose another business name.');
         throw bizError;
       }
       if (!updated) throw new Error('Your business details could not be updated. Please refresh and try again.');
+      setBusiness(current => ({ ...current, name, currency: expectedCurrency }));
       const existing = user.user_metadata ?? {};
       const displayName = [profile.firstName.trim(), profile.lastName.trim()].filter(Boolean).join(' ');
       const { error: metadataError } = await supabase.auth.updateUser({ data: {
@@ -157,9 +166,47 @@ function ProfilePanel({ profile, setProfile }: { profile: Profile; setProfile: R
   const initials = `${profile.firstName[0] ?? ''}${profile.lastName[0] ?? ''}`.toUpperCase() || 'M';
   return <Panel eyebrow="Personal" title="Profile" description="Keep your personal account information up to date."><div className="mb-8 flex items-center gap-4 border-b border-gray-200 pb-6"><div className="flex h-16 w-16 items-center justify-center bg-emerald-900 text-xl font-semibold text-white">{initials}</div><div><p className="font-semibold">{`${profile.firstName} ${profile.lastName}`.trim() || 'Monietar account'}</p><p className="mt-1 text-sm text-gray-500">Monietar account owner</p></div></div><div className="grid gap-5 sm:grid-cols-2"><Input label="First name" value={profile.firstName} onChange={v => setProfile(s => ({ ...s, firstName: v }))} /><Input label="Last name" value={profile.lastName} onChange={v => setProfile(s => ({ ...s, lastName: v }))} /><div><label className="block"><span className="mb-2 block text-xs font-medium text-gray-600">Email address</span><input type="email" value={profile.email} disabled className="w-full border border-gray-300 bg-gray-50 px-3 py-3 text-sm text-gray-500" /></label><p className="mt-1.5 text-[11px] text-gray-400">Your login email is managed by authentication.</p></div><Input label="Phone number" value={profile.phone} placeholder="+234..." onChange={v => setProfile(s => ({ ...s, phone: v }))} /></div><div className="mt-8 border-t border-gray-200 pt-6"><p className="text-xs font-semibold uppercase tracking-[0.15em] text-gray-500">Account identity</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><Info icon={Mail} label="Email verification" value={profile.emailConfirmed ? 'Verified' : 'Not verified'} positive={profile.emailConfirmed} /><Info icon={User} label="Account role" value="Owner" /></div>{!profile.emailConfirmed && <p className="mt-3 text-xs text-amber-700">Confirm your email using the verification message sent to your inbox. Email changes are managed through account authentication.</p>}</div></Panel>;
 }
+const BUSINESS_TYPES = [
+  'Transportation and Logistics', 'Fashion and Beauty', 'Technology and Startup',
+  'Healthcare', 'Professional Services', 'Wholesales and Distribution', 'Education',
+  'Import and Export', 'Food and Hospitality', 'Agriculture', 'Manufacturing',
+  'Construction and Real Estate', 'Retail and Commerce',
+] as const;
+
+// Monietar supports NGN for Nigeria and XOF for West African CFA countries.
+const COUNTRY_CURRENCY: Record<string, 'NGN' | 'XOF'> = {
+  Nigeria: 'NGN', Benin: 'XOF', 'Burkina Faso': 'XOF', "Côte d’Ivoire": 'XOF',
+  'Guinea-Bissau': 'XOF', Mali: 'XOF', Niger: 'XOF', Senegal: 'XOF', Togo: 'XOF',
+};
+const BUSINESS_COUNTRIES = Object.keys(COUNTRY_CURRENCY);
+const CURRENCY_LABELS: Record<'NGN' | 'XOF', string> = {
+  NGN: 'NGN — Nigerian Naira', XOF: 'XOF — West African CFA Franc',
+};
+
 function BusinessPanel({ business, setBusiness }: { business: Business; setBusiness: React.Dispatch<React.SetStateAction<Business>> }) {
   const update = (key: keyof Business, value: string) => setBusiness(s => ({ ...s, [key]: value }));
-  return <Panel eyebrow="Business" title="Business information" description="Tell Monietar about the business behind your financial activity."><div className="grid gap-5 sm:grid-cols-2"><div className="sm:col-span-2"><Input label="Business name" value={business.name} onChange={v => update('name', v)} placeholder="Enter your business name" /></div><Select label="Business type" value={business.type} options={['Retail', 'Wholesale', 'Services', 'Manufacturing', 'Other']} onChange={v => update('type', v)} /><Select label="Country" value={business.country} options={['Nigeria', 'Benin', 'Togo', 'Côte d’Ivoire']} onChange={v => update('country', v)} /><Select label="Primary currency" value={business.currency} options={['NGN', 'XOF']} onChange={v => update('currency', v)} /></div><div className="mt-8 border-t border-gray-200 pt-6"><Info icon={Building2} label="Business profile" value="Used to organise reports, currency settings, and insights" /><p className="mt-3 text-xs leading-5 text-gray-500">Changing your primary currency does not automatically convert existing transactions.</p></div></Panel>;
+  const handleCountryChange = (country: string) => setBusiness(current => ({
+    ...current, country, currency: COUNTRY_CURRENCY[country] ?? 'NGN',
+  }));
+  const availableCurrency = COUNTRY_CURRENCY[business.country] ?? 'NGN';
+  return <Panel eyebrow="Business" title="Business information" description="Tell Monietar about the business behind your financial activity.">
+    <div className="grid gap-5 sm:grid-cols-2">
+      <div className="sm:col-span-2"><Input label="Business name" value={business.name} onChange={v => update('name', v)} placeholder="Enter your business name" /></div>
+      <Select label="Business type" value={business.type} options={[...BUSINESS_TYPES]} onChange={v => update('type', v)} />
+      <Select label="Country" value={business.country} options={BUSINESS_COUNTRIES} onChange={handleCountryChange} />
+      <label className="block">
+        <span className="mb-2 block text-xs font-medium text-gray-600">Primary currency</span>
+        <select value={availableCurrency} disabled className="w-full border border-gray-300 bg-gray-50 px-3 py-3 text-sm text-gray-700 outline-none disabled:cursor-not-allowed">
+          <option value={availableCurrency}>{CURRENCY_LABELS[availableCurrency]}</option>
+        </select>
+        <span className="mt-1.5 block text-[11px] leading-5 text-gray-500">Currency is set automatically based on the selected country.</span>
+      </label>
+    </div>
+    <div className="mt-8 border-t border-gray-200 pt-6">
+      <Info icon={Building2} label="Business profile" value="Used to organise reports, currency settings, and insights" />
+      <p className="mt-3 text-xs leading-5 text-gray-500">Changing your business country updates its primary currency. Existing transactions are not automatically converted; their recorded currencies remain unchanged.</p>
+    </div>
+  </Panel>;
 }
 function PreferencesPanel({ preferences, setPreferences }: { preferences: Preferences; setPreferences: React.Dispatch<React.SetStateAction<Preferences>> }) {
   const update = (key: keyof Preferences, value: string) => setPreferences(s => ({ ...s, [key]: value }));
