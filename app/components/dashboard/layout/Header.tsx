@@ -1,577 +1,238 @@
-
 'use client';
 
 import {
-  ChevronDown,
-  Menu,
-  Settings,
-  HelpCircle,
-  LogOut,
-  User,
-  Plus,
+  Bell, CheckCheck, ChevronDown, ExternalLink, HelpCircle,
+  LogOut, Menu, Plus, Settings, User, X,
 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSidebar } from '@/context/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
 import { ConfirmModal } from '@/app/components/dashboard/ConfirmModal';
 
-type Plan =
-  | 'RETAIL_STARTER'
-  | 'GROWING_MERCHANT'
-  | 'BORDERLESS_PRO';
+type Plan = 'RETAIL_STARTER' | 'GROWING_MERCHANT' | 'BORDERLESS_PRO';
+type Profile = { first_name: string | null; last_name: string | null; display_name: string | null; email: string | null; avatar_url: string | null };
+type Notification = { id: string; title: string; message: string | null; category: string | null; type: string | null; action_url: string | null; read_at: string | null; created_at: string };
 
-type Profile = {
-  first_name: string | null;
-  last_name: string | null;
-  display_name: string | null;
-  email: string | null;
-  avatar_url: string | null;
-};
-
-const PLAN_CONFIG = {
+const PLAN_CONFIG: Record<Plan, { name: string }> = {
   RETAIL_STARTER: { name: 'Retail Starter' },
   GROWING_MERCHANT: { name: 'Growing Merchant' },
   BORDERLESS_PRO: { name: 'Borderless Pro' },
 };
-
 const titles: Record<string, string> = {
-  '/dashboard/overview': 'Overview',
-  '/dashboard/transactions': 'Transactions',
-  '/dashboard/cash-vault': 'Cash Vault',
-  '/dashboard/reports': 'Reports',
-  '/dashboard/dual-currency': 'Dual Currency',
-  '/dashboard/products': 'Products',
-  '/dashboard/sales': 'Sales',
-  '/dashboard/inventory': 'Inventory',
-  '/dashboard/analytics': 'Analytics',
-  '/dashboard/ai-cfo': 'AI CFO',
-  '/dashboard/settings': 'Settings',
-  '/dashboard/help': 'Help',
+  '/dashboard/overview': 'Overview', '/dashboard/transactions': 'Transactions',
+  '/dashboard/cash-vault': 'Cash Vault', '/dashboard/reports': 'Reports',
+  '/dashboard/dual-currency': 'Dual Currency', '/dashboard/products': 'Products',
+  '/dashboard/sales': 'Sales', '/dashboard/inventory': 'Inventory',
+  '/dashboard/analytics': 'Analytics', '/dashboard/ai-cfo': 'AI CFO',
+  '/dashboard/settings': 'Settings', '/dashboard/help': 'Help',
+  '/dashboard/notifications': 'Notifications',
 };
-
 function normalizePlan(value: unknown): Plan {
-  if (typeof value !== 'string') {
-    return 'RETAIL_STARTER';
-  }
-
-  const normalized = value.toLowerCase().trim();
-
-  switch (normalized) {
-    case 'growing-merchant':
-    case 'growing_merchant':
-    case 'growing merchant':
-    case 'growingmerchant':
-      return 'GROWING_MERCHANT';
-
-    case 'borderless-pro':
-    case 'borderless_pro':
-    case 'borderless pro':
-    case 'borderlesspro':
-      return 'BORDERLESS_PRO';
-
-    case 'retail-starter':
-    case 'retail_starter':
-    case 'retail starter':
-    case 'retailstarter':
-    default:
-      return 'RETAIL_STARTER';
-  }
+  const v = typeof value === 'string' ? value.toLowerCase().trim().replace(/-/g, '_').replace(/\s+/g, '_') : '';
+  if (v === 'growing_merchant' || v === 'pro') return 'GROWING_MERCHANT';
+  if (v === 'borderless_pro' || v === 'premium') return 'BORDERLESS_PRO';
+  return 'RETAIL_STARTER';
 }
-
-function getDisplayName(
-  profile: Profile | null,
-  email: string | null
-) {
-  if (profile?.display_name?.trim()) {
-    return profile.display_name.trim();
-  }
-
-  const fullName = [
-    profile?.first_name?.trim(),
-    profile?.last_name?.trim(),
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  if (fullName) {
-    return fullName;
-  }
-
-  if (email) {
-    return email.split('@')[0];
-  }
-
-  return 'User';
+function getDisplayName(profile: Profile | null, email: string | null) {
+  if (profile?.display_name?.trim()) return profile.display_name.trim();
+  const full = [profile?.first_name?.trim(), profile?.last_name?.trim()].filter(Boolean).join(' ');
+  return full || email?.split('@')[0] || 'User';
 }
-
 function getInitials(name: string) {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-
-  if (parts.length === 0) {
-    return 'U';
-  }
-
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  const p = name.trim().split(/\s+/).filter(Boolean);
+  return p.length > 1 ? `${p[0][0]}${p[p.length - 1][0]}`.toUpperCase() : (p[0]?.slice(0, 2).toUpperCase() || 'U');
+}
+function timeAgo(value: string) {
+  const date = new Date(value);
+  const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return 'Just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+  return date.toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
 }
 
 export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
-
   const { setMobileOpen } = useSidebar();
-
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [showSignOutConfirm, setShowSignOutConfirm] =
-    useState(false);
-
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [email, setEmail] = useState<string | null>(null);
-
-  const [currentPlan, setCurrentPlan] =
-    useState<Plan>('RETAIL_STARTER');
-
-  const [loadingHeaderData, setLoadingHeaderData] =
-    useState(true);
-
+  const [currentPlan, setCurrentPlan] = useState<Plan>('RETAIL_STARTER');
+  const [loadingHeaderData, setLoadingHeaderData] = useState(true);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [busyNotification, setBusyNotification] = useState<string | null>(null);
   const profileRef = useRef<HTMLDivElement>(null);
-
+  const notificationRef = useRef<HTMLDivElement>(null);
   const plan = PLAN_CONFIG[currentPlan];
   const title = titles[pathname] ?? 'Dashboard';
-
   const displayName = getDisplayName(profile, email);
   const initials = getInitials(displayName);
+  const unreadCount = notifications.filter(n => !n.read_at).length;
+
+  const loadNotifications = useCallback(async (userId: string) => {
+    setNotificationsLoading(true);
+    setNotificationError(null);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.from('notifications')
+        .select('id,title,message,category,type,action_url,read_at,created_at')
+        .eq('user_id', userId).order('created_at', { ascending: false }).limit(30);
+      if (error) throw error;
+      setNotifications((data ?? []) as Notification[]);
+    } catch (error) {
+      console.error('Failed to load notifications:', error);
+      setNotificationError('Notifications could not be loaded. Check that the notifications table migration has been applied.');
+    } finally { setNotificationsLoading(false); }
+  }, []);
 
   useEffect(() => {
     let mounted = true;
-
+    let notificationChannel: ReturnType<ReturnType<typeof createClient>['channel']> | null = null;
+    const supabase = createClient();
     const loadHeaderData = async () => {
       try {
-        const supabase = createClient();
-
-        const {
-          data: { session },
-          error: userError,
-        } = await supabase.auth.getSession();
-
-        const user = session?.user ?? null;
-
-        if (userError || !user) return;
-        if (!mounted) return;
-
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError || !user || !mounted) return;
         setEmail(user.email ?? null);
-
-        setCurrentPlan(
-          normalizePlan(
-            user.user_metadata?.subscription_plan ??
-              user.user_metadata?.plan
-          )
-        );
-
-        const { data, error } = await supabase
-          .from('profiles')
-          .select(
-            'first_name, last_name, display_name, email, avatar_url'
-          )
-          .eq('id', user.id)
-          .maybeSingle();
-
+        const [{ data: profileData, error: profileError }, { data: subscription, error: subscriptionError }] = await Promise.all([
+          supabase.from('profiles').select('first_name,last_name,display_name,email,avatar_url').eq('id', user.id).maybeSingle(),
+          supabase.from('subscriptions').select('plan,starts_at,created_at').eq('user_id', user.id).eq('status', 'active').order('starts_at', { ascending: false }).limit(1).maybeSingle(),
+        ]);
         if (!mounted) return;
-
-        if (!error && data) {
-          setProfile(data);
+        if (!profileError && profileData) setProfile(profileData as Profile);
+        if (subscriptionError) {
+          console.error('Failed to load active subscription:', subscriptionError);
+          setCurrentPlan('RETAIL_STARTER');
+        } else {
+          setCurrentPlan(normalizePlan(subscription?.plan));
         }
+        await loadNotifications(user.id);
+        if (!mounted) return;
+        notificationChannel = supabase.channel(`monietar-notifications-${user.id}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` }, () => {
+            void loadNotifications(user.id);
+          }).subscribe();
       } catch (error) {
         console.error('Failed to load header data:', error);
-      } finally {
-        if (mounted) {
-          setLoadingHeaderData(false);
-        }
-      }
+      } finally { if (mounted) setLoadingHeaderData(false); }
     };
-
-    loadHeaderData();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    void loadHeaderData();
+    return () => { mounted = false; if (notificationChannel) void supabase.removeChannel(notificationChannel); };
+  }, [loadNotifications]);
 
   useEffect(() => {
-    const handleClickOutside = (
-      event: MouseEvent
-    ) => {
-      if (
-        profileRef.current &&
-        !profileRef.current.contains(
-          event.target as Node
-        )
-      ) {
-        setProfileOpen(false);
-      }
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (profileRef.current && !profileRef.current.contains(target)) setProfileOpen(false);
+      if (notificationRef.current && !notificationRef.current.contains(target)) setNotificationsOpen(false);
     };
-
-    document.addEventListener(
-      'mousedown',
-      handleClickOutside
-    );
-
-    return () => {
-      document.removeEventListener(
-        'mousedown',
-        handleClickOutside
-      );
-    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+  useEffect(() => { setProfileOpen(false); setNotificationsOpen(false); }, [pathname]);
 
-  useEffect(() => {
-    setProfileOpen(false);
-  }, [pathname]);
-
-  const handleSignOut = async () => {
-    if (signingOut) return;
-
-    setSigningOut(true);
-
+  const markAsRead = async (notification: Notification) => {
+    if (notification.read_at || busyNotification) return;
+    setBusyNotification(notification.id);
+    const readAt = new Date().toISOString();
+    setNotifications(items => items.map(item => item.id === notification.id ? { ...item, read_at: readAt } : item));
     try {
       const supabase = createClient();
-
-      await supabase.auth.signOut();
-
-      router.replace('/auth/signin');
+      const { error } = await supabase.from('notifications').update({ read_at: readAt }).eq('id', notification.id);
+      if (error) throw error;
     } catch (error) {
-      console.error(
-        'Failed to sign out:',
-        error
-      );
-
-      setSigningOut(false);
-      setShowSignOutConfirm(false);
-    }
+      console.error('Failed to mark notification as read:', error);
+      setNotifications(items => items.map(item => item.id === notification.id ? { ...item, read_at: null } : item));
+    } finally { setBusyNotification(null); }
   };
-
+  const markAllAsRead = async () => {
+    if (!unreadCount || busyNotification) return;
+    setBusyNotification('all');
+    const ids = notifications.filter(n => !n.read_at).map(n => n.id);
+    const readAt = new Date().toISOString();
+    setNotifications(items => items.map(item => ids.includes(item.id) ? { ...item, read_at: readAt } : item));
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('notifications').update({ read_at: readAt }).in('id', ids);
+      if (error) throw error;
+    } catch (error) {
+      console.error('Failed to mark all notifications as read:', error);
+      await loadNotificationsForCurrentUser();
+    } finally { setBusyNotification(null); }
+  };
+  const loadNotificationsForCurrentUser = async () => {
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) await loadNotifications(user.id);
+  };
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try { const supabase = createClient(); await supabase.auth.signOut(); router.replace('/auth/signin'); }
+    catch (error) { console.error('Failed to sign out:', error); setSigningOut(false); setShowSignOutConfirm(false); }
+  };
   const handleAddRecord = () => {
-    if (pathname === '/dashboard/transactions') {
-      window.dispatchEvent(
-        new Event('monietar:open-add-transaction')
-      );
-      return;
-    }
-
+    if (pathname === '/dashboard/transactions') { window.dispatchEvent(new Event('monietar:open-add-transaction')); return; }
     router.push('/dashboard/transactions?addTransaction=1');
+  };
+  const openNotification = async (notification: Notification) => {
+    await markAsRead(notification);
+    setNotificationsOpen(false);
+    if (notification.action_url?.startsWith('/')) router.push(notification.action_url);
   };
 
   return (
-    <header
-      className="
-        fixed
-        inset-x-0
-        top-0
-        z-40
-        w-full
-        border-b
-        border-gray-200
-        bg-[#f1f1f1]/95
-        backdrop-blur
-      "
-    >
+    <header className="fixed inset-x-0 top-0 z-40 w-full border-b border-gray-200 bg-[#f1f1f1]/95 backdrop-blur">
       <div className="flex h-[72px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Left */}
         <div className="flex min-w-0 items-center gap-3">
-          {/* Mobile Sidebar */}
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            aria-label="Open navigation"
-            className="
-              flex h-10 w-10 shrink-0
-              items-center justify-center
-              border border-gray-200
-              bg-white
-              text-gray-700
-              transition-colors
-              hover:bg-gray-50
-              lg:hidden
-            "
-          >
-            <Menu
-              size={19}
-              strokeWidth={1.8}
-            />
-          </button>
-
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold tracking-tight text-gray-900 sm:text-xl">
-              {title}
-            </h1>
-
-            <p className="hidden text-xs text-gray-400 sm:block">
-              A clearer view of your business finances.
-            </p>
-          </div>
+          <button type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" className="flex h-10 w-10 shrink-0 items-center justify-center border border-gray-200 bg-white text-gray-700 transition-colors hover:bg-gray-50 lg:hidden"><Menu size={19} strokeWidth={1.8} /></button>
+          <div className="min-w-0"><h1 className="truncate text-lg font-semibold tracking-tight text-gray-900 sm:text-xl">{title}</h1><p className="hidden text-xs text-gray-400 sm:block">A clearer view of your business finances.</p></div>
         </div>
-
-        {/* Right */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={handleAddRecord}
-            className="
-              inline-flex h-10 items-center justify-center gap-2
-              bg-emerald-900 px-3 sm:px-4
-              text-xs font-medium text-white
-              transition-colors hover:bg-emerald-800
-            "
-            title="Add a money record"
-          >
-            <Plus size={15} strokeWidth={1.9} />
-            <span className="hidden sm:inline">Add record</span>
-          </button>
+          <button type="button" onClick={handleAddRecord} className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-800 sm:px-4" title="Add a money record"><Plus size={15} strokeWidth={1.9} /><span className="hidden sm:inline">Add record</span></button>
 
-          {/* Profile */}
-          <div
-            ref={profileRef}
-            className="relative"
-          >
-            <button
-              type="button"
-              onClick={() =>
-                setProfileOpen((open) => !open)
-              }
-              aria-expanded={profileOpen}
-              aria-haspopup="menu"
-              aria-label="Open account menu"
-              className="
-                flex h-10 items-center gap-2
-                border border-gray-200
-                bg-white
-                px-2 sm:px-3
-                transition-colors
-                hover:bg-gray-50
-              "
-            >
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-900 text-[10px] font-semibold text-white">
-                {profile?.avatar_url ? (
-                  <img
-                    src={profile.avatar_url}
-                    alt={displayName}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  initials
-                )}
-              </div>
-
-              <div className="hidden min-w-0 text-left lg:block">
-                <p className="max-w-[120px] truncate text-xs font-medium text-gray-900">
-                  {loadingHeaderData
-                    ? 'Loading...'
-                    : displayName}
-                </p>
-
-                <p className="text-[10px] text-gray-400">
-                  {plan.name}
-                </p>
-              </div>
-
-              <ChevronDown
-                size={15}
-                strokeWidth={1.7}
-                className={`
-                  hidden text-gray-400 transition-transform lg:block
-                  ${profileOpen ? 'rotate-180' : ''}
-                `}
-              />
+          {/* Notification bell and centre */}
+          <div ref={notificationRef} className="relative">
+            <button type="button" onClick={() => { setNotificationsOpen(v => !v); setProfileOpen(false); }} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`} aria-expanded={notificationsOpen} aria-haspopup="dialog" className="relative flex h-10 w-10 items-center justify-center border border-gray-200 bg-white text-gray-700 transition-colors hover:bg-gray-50">
+              <Bell size={18} strokeWidth={1.8} />
+              {unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-[#f1f1f1] bg-emerald-900 px-1 text-[9px] font-semibold text-white">{unreadCount > 99 ? '99+' : unreadCount}</span>}
             </button>
-
-            {/* Profile Dropdown */}
-            {profileOpen && (
-              <div
-                role="menu"
-                className="
-                  absolute right-0 top-[calc(100%+8px)]
-                  z-50
-                  w-[250px]
-                  border border-gray-200
-                  bg-white
-                  shadow-[0_12px_35px_rgba(0,0,0,0.08)]
-                "
-              >
-                <div className="border-b border-gray-200 px-4 py-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-900 text-xs font-semibold text-white">
-                      {profile?.avatar_url ? (
-                        <img
-                          src={profile.avatar_url}
-                          alt={displayName}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        initials
-                      )}
-                    </div>
-
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-gray-900">
-                        {displayName}
-                      </p>
-
-                      <p className="truncate text-[11px] text-gray-400">
-                        {email ?? 'No email available'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-2">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      router.push('/dashboard/settings')
-                    }
-                    className="
-                      flex w-full items-center gap-3
-                      px-3 py-2.5
-                      text-left
-                      text-[13px] text-gray-600
-                      transition-colors
-                      hover:bg-[#f1f1f1]
-                      hover:text-gray-900
-                    "
-                  >
-                    <User
-                      size={16}
-                      strokeWidth={1.7}
-                    />
-
-                    <span>Profile</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      router.push('/dashboard/settings')
-                    }
-                    className="
-                      flex w-full items-center gap-3
-                      px-3 py-2.5
-                      text-left
-                      text-[13px] text-gray-600
-                      transition-colors
-                      hover:bg-[#f1f1f1]
-                      hover:text-gray-900
-                    "
-                  >
-                    <Settings
-                      size={16}
-                      strokeWidth={1.7}
-                    />
-
-                    <span>Settings</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      router.push('/dashboard/help')
-                    }
-                    className="
-                      flex w-full items-center gap-3
-                      px-3 py-2.5
-                      text-left
-                      text-[13px] text-gray-600
-                      transition-colors
-                      hover:bg-[#f1f1f1]
-                      hover:text-gray-900
-                    "
-                  >
-                    <HelpCircle
-                      size={16}
-                      strokeWidth={1.7}
-                    />
-
-                    <span>Help & Support</span>
-                  </button>
-                </div>
-
-                {/* Current Plan */}
-                <div className="border-t border-gray-200 px-4 py-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
-                        Current plan
-                      </p>
-
-                      <p className="mt-1 text-xs font-medium text-gray-900">
-                        {plan.name}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Sign Out */}
-                <div className="border-t border-gray-200 p-2">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      setShowSignOutConfirm(true)
-                    }
-                    disabled={signingOut}
-                    className="
-                      flex w-full items-center gap-3
-                      px-3 py-2.5
-                      text-left
-                      text-[13px] text-red-600
-                      transition-colors
-                      hover:bg-red-50
-                      disabled:cursor-not-allowed
-                      disabled:opacity-50
-                    "
-                  >
-                    <LogOut
-                      size={16}
-                      strokeWidth={1.7}
-                    />
-
-                    <span>
-                      {signingOut
-                        ? 'Signing out...'
-                        : 'Sign out'}
-                    </span>
-                  </button>
-                </div>
+            {notificationsOpen && <div role="dialog" aria-label="Notification centre" className="absolute right-0 top-[calc(100%+12px)] z-50 w-[min(390px,calc(100vw-24px))] border border-gray-200 bg-white shadow-[0_16px_45px_rgba(0,0,0,0.12)] sm:w-[390px]">
+              <div className="flex items-center justify-between border-b border-gray-200 px-4 py-4"><div><h2 className="text-sm font-semibold text-gray-900">Notifications</h2><p className="mt-0.5 text-[11px] text-gray-400">{unreadCount ? `${unreadCount} unread update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up'}</p></div><div className="flex items-center gap-2">{unreadCount > 0 && <button type="button" onClick={markAllAsRead} disabled={busyNotification !== null} className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-900 hover:text-emerald-700 disabled:opacity-50"><CheckCheck size={14} /> Mark all read</button>}<button type="button" onClick={() => setNotificationsOpen(false)} aria-label="Close notifications" className="flex h-7 w-7 items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-700"><X size={15} /></button></div></div>
+              <div className="max-h-[420px] overflow-y-auto">
+                {notificationsLoading ? <div className="px-5 py-12 text-center text-xs text-gray-400">Loading notifications...</div> : notificationError ? <div className="px-5 py-8 text-center"><p className="text-xs leading-5 text-amber-700">{notificationError}</p><button type="button" onClick={loadNotificationsForCurrentUser} className="mt-3 text-xs font-medium text-emerald-900 underline">Try again</button></div> : notifications.length === 0 ? <div className="px-5 py-12 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gray-100 text-gray-400"><Bell size={19} /></div><p className="mt-3 text-sm font-medium text-gray-800">No notifications yet</p><p className="mt-1 text-xs text-gray-400">Business updates and important alerts will appear here.</p></div> : notifications.map(item => <button key={item.id} type="button" onClick={() => void openNotification(item)} className={`flex w-full gap-3 border-b border-gray-100 px-4 py-3.5 text-left transition-colors hover:bg-gray-50 ${!item.read_at ? 'bg-emerald-50/40' : 'bg-white'}`}>
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${!item.read_at ? 'bg-emerald-800' : 'bg-transparent'}`} /><span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-3"><span className="text-xs font-semibold text-gray-900">{item.title}</span><span className="shrink-0 text-[10px] text-gray-400">{timeAgo(item.created_at)}</span></span>{item.message && <span className="mt-1 block text-[11px] leading-5 text-gray-500">{item.message}</span>}{item.category && <span className="mt-1.5 inline-block text-[9px] uppercase tracking-[0.1em] text-gray-400">{item.category.replace(/_/g, ' ')}</span>}</span>
+                </button>)}
               </div>
-            )}
+              <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3"><span className="text-[10px] text-gray-400">Showing latest {notifications.length} notifications</span><button type="button" onClick={() => void loadNotificationsForCurrentUser()} disabled={notificationsLoading} className="text-xs font-medium text-emerald-900 hover:text-emerald-700 disabled:opacity-50">Refresh</button></div>
+            </div>}
+          </div>
+
+          {/* Profile menu */}
+          <div ref={profileRef} className="relative">
+            <button type="button" onClick={() => { setProfileOpen(v => !v); setNotificationsOpen(false); }} aria-expanded={profileOpen} aria-haspopup="menu" aria-label="Open account menu" className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-2 transition-colors hover:bg-gray-50 sm:px-3">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-900 text-[10px] font-semibold text-white">{profile?.avatar_url ? <img src={profile.avatar_url} alt={displayName} className="h-full w-full object-cover" /> : initials}</div>
+              <div className="hidden min-w-0 text-left lg:block"><p className="max-w-[120px] truncate text-xs font-medium text-gray-900">{loadingHeaderData ? 'Loading...' : displayName}</p><p className="text-[10px] text-gray-400">{plan.name}</p></div>
+              <ChevronDown size={15} strokeWidth={1.7} className={`hidden text-gray-400 transition-transform lg:block ${profileOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {profileOpen && <div role="menu" className="absolute right-0 top-[calc(100%+8px)] z-50 w-[250px] border border-gray-200 bg-white shadow-[0_12px_35px_rgba(0,0,0,0.08)]">
+              <div className="border-b border-gray-200 px-4 py-4"><div className="flex items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-900 text-xs font-semibold text-white">{profile?.avatar_url ? <img src={profile.avatar_url} alt={displayName} className="h-full w-full object-cover" /> : initials}</div><div className="min-w-0"><p className="truncate text-sm font-medium text-gray-900">{displayName}</p><p className="truncate text-[11px] text-gray-400">{email ?? 'No email available'}</p></div></div></div>
+              <div className="p-2"><button type="button" role="menuitem" onClick={() => router.push('/dashboard/settings')} className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-gray-600 transition-colors hover:bg-[#f1f1f1] hover:text-gray-900"><User size={16} strokeWidth={1.7} /><span>Profile</span></button><button type="button" role="menuitem" onClick={() => router.push('/dashboard/settings')} className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-gray-600 transition-colors hover:bg-[#f1f1f1] hover:text-gray-900"><Settings size={16} strokeWidth={1.7} /><span>Settings</span></button><button type="button" role="menuitem" onClick={() => router.push('/dashboard/help')} className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-gray-600 transition-colors hover:bg-[#f1f1f1] hover:text-gray-900"><HelpCircle size={16} strokeWidth={1.7} /><span>Help &amp; Support</span></button></div>
+              <div className="border-t border-gray-200 px-4 py-3"><p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">Current plan</p><p className="mt-1 text-xs font-medium text-gray-900">{plan.name}</p></div>
+              <div className="border-t border-gray-200 p-2"><button type="button" role="menuitem" onClick={() => setShowSignOutConfirm(true)} disabled={signingOut} className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><LogOut size={16} strokeWidth={1.7} /><span>{signingOut ? 'Signing out...' : 'Sign out'}</span></button></div>
+            </div>}
           </div>
         </div>
       </div>
-
-      <ConfirmModal
-        open={showSignOutConfirm}
-        title="Sign out of Monietar?"
-        description="You will need to sign in again to access your dashboard."
-        confirmLabel="Sign out"
-        loading={signingOut}
-        onCancel={() => {
-          if (!signingOut) {
-            setShowSignOutConfirm(false);
-          }
-        }}
-        onConfirm={handleSignOut}
-      />
+      <ConfirmModal open={showSignOutConfirm} title="Sign out of Monietar?" description="You will need to sign in again to access your dashboard." confirmLabel="Sign out" loading={signingOut} onCancel={() => { if (!signingOut) setShowSignOutConfirm(false); }} onConfirm={handleSignOut} />
     </header>
   );
 }
