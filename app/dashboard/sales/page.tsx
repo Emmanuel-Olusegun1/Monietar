@@ -550,6 +550,13 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [businessProfile, setBusinessProfile] = useState({
+    name: 'Your business',
+    email: '',
+    phone: '',
+    address: '',
+    logoUrl: '',
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -627,6 +634,26 @@ export default function SalesPage() {
       setLoading(false);
       return;
     }
+
+    const metadata = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const metadataText = (...keys: string[]) => {
+      for (const key of keys) {
+        const value = metadata[key];
+        if (typeof value === 'string' && value.trim()) return value.trim();
+      }
+      return '';
+    };
+
+    setBusinessProfile({
+      name:
+        metadataText('business_name', 'company_name', 'store_name', 'full_name', 'name') ||
+        user.email?.split('@')[0] ||
+        'Your business',
+      email: metadataText('business_email') || user.email || '',
+      phone: metadataText('business_phone', 'phone', 'phone_number'),
+      address: metadataText('business_address', 'address'),
+      logoUrl: metadataText('business_logo_url', 'logo_url', 'avatar_url'),
+    });
 
     const [salesResult, productsResult, subscriptionResult] =
       await Promise.all([
@@ -1305,14 +1332,15 @@ export default function SalesPage() {
     group: SaleGroup,
     withWatermark: boolean
   ): Promise<Blob> {
-    const width = 1080;
-    const left = 88;
-    const right = width - 88;
-    const rowHeight = 112;
-    const itemStart = 760;
+    const width = 1200;
+    const left = 84;
+    const right = width - 84;
+    const contentWidth = right - left;
+    const rowHeight = 104;
+    const tableTop = 760;
     const itemHeight = Math.max(group.items.length, 1) * rowHeight;
-    const detailsHeight = 520;
-    const height = Math.max(1700, itemStart + itemHeight + detailsHeight);
+    const detailsTop = tableTop + 78 + itemHeight + 62;
+    const height = Math.max(1700, detailsTop + 570);
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -1320,160 +1348,259 @@ export default function SalesPage() {
 
     const context = canvas.getContext('2d');
     if (!context) {
-      throw new Error('Your browser could not create the receipt image.');
+      throw new Error('Your browser could not create the invoice.');
     }
 
     const ctx = context;
     const primary = '#064e3b';
-    const pale = '#ecfdf5';
+    const muted = '#64748b';
+    const ink = '#0f172a';
+    const line = '#e2e8f0';
+    const businessName = businessProfile.name || 'Your business';
+    const businessInitials = businessName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join('')
+      .toUpperCase() || 'B';
 
-    ctx.fillStyle = '#f1f5f3';
+    let logo: HTMLImageElement | null = null;
+    if (businessProfile.logoUrl) {
+      try {
+        logo = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const image = new Image();
+          image.crossOrigin = 'anonymous';
+          image.onload = () => resolve(image);
+          image.onerror = () => reject(new Error('Business logo could not be loaded.'));
+          image.src = businessProfile.logoUrl;
+        });
+      } catch (logoError) {
+        console.warn('Receipt business logo unavailable:', logoError);
+        logo = null;
+      }
+    }
+
+    const drawLogo = (x: number, y: number, size: number, alpha = 1) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (logo) {
+        const ratio = Math.min(size / logo.width, size / logo.height);
+        const drawWidth = logo.width * ratio;
+        const drawHeight = logo.height * ratio;
+        ctx.drawImage(
+          logo,
+          x + (size - drawWidth) / 2,
+          y + (size - drawHeight) / 2,
+          drawWidth,
+          drawHeight
+        );
+      } else {
+        ctx.fillStyle = primary;
+        ctx.beginPath();
+        ctx.roundRect(x, y, size, size, 18);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${Math.round(size * 0.34)}px Arial, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(businessInitials, x + size / 2, y + size / 2 + 1);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+      }
+      ctx.restore();
+    };
+
+    ctx.fillStyle = '#eef2f0';
     ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(36, 36, width - 72, height - 72);
+
+    // Soft brand mark behind the invoice content. The actual business logo is
+    // used when the account has one; otherwise a business-name monogram is used.
+    drawLogo(width / 2 - 190, height / 2 - 190, 380, 0.055);
 
     ctx.fillStyle = primary;
-    ctx.fillRect(0, 0, width, 360);
+    ctx.fillRect(36, 36, width - 72, 14);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 54px Arial, sans-serif';
-    ctx.fillText('monietar', left, 110);
+    drawLogo(left, 92, 76, 1);
+    ctx.fillStyle = ink;
+    ctx.font = '700 34px Arial, sans-serif';
+    ctx.fillText(businessName.slice(0, 42), left + 98, 126);
 
-    ctx.fillStyle = '#c8e8dc';
-    ctx.font = '24px Arial, sans-serif';
-    ctx.fillText('BUSINESS FINANCE, CLEARLY.', left, 154);
+    ctx.fillStyle = muted;
+    ctx.font = '18px Arial, sans-serif';
+    let businessLineY = 160;
+    for (const value of [businessProfile.address, businessProfile.phone, businessProfile.email]) {
+      if (!value) continue;
+      ctx.fillText(value.slice(0, 72), left + 98, businessLineY);
+      businessLineY += 26;
+    }
 
-    ctx.fillStyle = '#d1fae5';
-    ctx.font = '600 22px Arial, sans-serif';
-    ctx.fillText('SALES RECEIPT', left, 238);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 38px Arial, sans-serif';
-    ctx.fillText('Purchase recorded', left, 300);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(48, 330, width - 96, height - 430);
-
-    ctx.fillStyle = '#64748b';
-    ctx.font = '600 22px Arial, sans-serif';
-    ctx.fillText('TOTAL AMOUNT', left, 430);
-
-    ctx.fillStyle = primary;
-    ctx.font = '700 68px Arial, sans-serif';
-    ctx.fillText(formatCurrency(group.totalAmount, group.currency), left, 530);
-
-    ctx.fillStyle = pale;
-    ctx.fillRect(left, 568, 310, 50);
-    ctx.fillStyle = '#047857';
-    ctx.font = '700 20px Arial, sans-serif';
-    ctx.fillText('COMPLETED PURCHASE', left + 18, 601);
-
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(left, 670);
-    ctx.lineTo(right, 670);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 18px Arial, sans-serif';
-    ctx.fillText('PURCHASE REFERENCE', left, 720);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '500 26px Arial, sans-serif';
-    ctx.fillText(group.reference, left, 754);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 18px Arial, sans-serif';
-    ctx.fillText('ITEM', left, itemStart);
     ctx.textAlign = 'right';
-    ctx.fillText('AMOUNT', right, itemStart);
+    ctx.fillStyle = primary;
+    ctx.font = '700 48px Arial, sans-serif';
+    ctx.fillText('INVOICE', right, 112);
+    ctx.fillStyle = muted;
+    ctx.font = '600 17px Arial, sans-serif';
+    ctx.fillText('SALES RECEIPT', right, 146);
     ctx.textAlign = 'left';
 
-    let y = itemStart + 54;
-
-    for (const item of group.items) {
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '600 25px Arial, sans-serif';
-      ctx.fillText(item.product_name.slice(0, 46), left, y);
-
-      ctx.fillStyle = '#64748b';
-      ctx.font = '21px Arial, sans-serif';
-      ctx.fillText(
-        `${formatNumber(item.quantity)} × ${formatCurrency(item.unit_price, item.currency)}`,
-        left,
-        y + 36
-      );
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '600 24px Arial, sans-serif';
-      ctx.fillText(
-        formatCurrency(item.total_amount, item.currency),
-        right,
-        y + 8
-      );
-      ctx.textAlign = 'left';
-
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.beginPath();
-      ctx.moveTo(left, y + 58);
-      ctx.lineTo(right, y + 58);
-      ctx.stroke();
-
-      y += rowHeight;
-    }
-
-    y += 28;
-
-    const details: Array<[string, string]> = [
-      ['Customer', group.customerName || 'Walk-in customer'],
-      ['Customer reference', group.customerReference || '—'],
-      ['Purchase date', formatSaleDate(group.saleDate)],
-      ['Currency', group.currency],
-      ['Total quantity', formatNumber(group.totalQuantity)],
-    ];
-
-    if (group.notes) details.push(['Notes', group.notes]);
-
-    for (const [label, value] of details) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 17px Arial, sans-serif';
-      ctx.fillText(label.toUpperCase(), left, y);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '500 23px Arial, sans-serif';
-      ctx.fillText(String(value).slice(0, 76), left, y + 32);
-
-      y += 78;
-    }
-
-    ctx.strokeStyle = '#cbd5e1';
+    const headerBottom = Math.max(250, businessLineY + 30);
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(left, y + 10);
-    ctx.lineTo(right, y + 10);
+    ctx.moveTo(left, headerBottom);
+    ctx.lineTo(right, headerBottom);
     ctx.stroke();
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '21px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Thank you for your purchase.', width / 2, y + 72);
+    const metaY = headerBottom + 54;
+    const meta = [
+      ['INVOICE / REFERENCE', group.reference],
+      ['ISSUE DATE', formatSaleDate(group.saleDate)],
+      ['PAYMENT STATUS', group.status.toUpperCase()],
+    ];
+    const metaColumn = contentWidth / 3;
+    meta.forEach(([label, value], index) => {
+      const x = left + index * metaColumn;
+      ctx.fillStyle = muted;
+      ctx.font = '600 15px Arial, sans-serif';
+      ctx.fillText(label, x, metaY);
+      ctx.fillStyle = ink;
+      ctx.font = '700 21px Arial, sans-serif';
+      ctx.fillText(value.slice(0, 30), x, metaY + 34);
+    });
 
-    ctx.fillStyle = primary;
-    ctx.font = '700 24px Arial, sans-serif';
-    ctx.fillText('monietar.com.ng', width / 2, y + 118);
-
-    ctx.fillStyle = '#94a3b8';
+    const partiesY = metaY + 110;
+    ctx.fillStyle = '#f8faf9';
+    ctx.fillRect(left, partiesY - 26, contentWidth, 150);
+    ctx.fillStyle = muted;
+    ctx.font = '600 15px Arial, sans-serif';
+    ctx.fillText('BILLED BY', left + 22, partiesY + 4);
+    ctx.fillText('BILLED TO', left + contentWidth / 2 + 22, partiesY + 4);
+    ctx.fillStyle = ink;
+    ctx.font = '700 21px Arial, sans-serif';
+    ctx.fillText(businessName.slice(0, 40), left + 22, partiesY + 40);
+    ctx.fillText((group.customerName || 'Walk-in customer').slice(0, 40), left + contentWidth / 2 + 22, partiesY + 40);
+    ctx.fillStyle = muted;
     ctx.font = '17px Arial, sans-serif';
-    ctx.fillText('RECORDED WITH MONIETAR', width / 2, y + 154);
+    ctx.fillText((businessProfile.email || businessProfile.phone || 'Business seller').slice(0, 48), left + 22, partiesY + 72);
+    ctx.fillText((group.customerReference || 'Customer').slice(0, 48), left + contentWidth / 2 + 22, partiesY + 72);
+
+    const itemsTop = partiesY + 206;
+    ctx.fillStyle = ink;
+    ctx.font = '700 26px Arial, sans-serif';
+    ctx.fillText('Items and services', left, itemsTop);
+
+    const tableY = itemsTop + 34;
+    ctx.fillStyle = primary;
+    ctx.fillRect(left, tableY, contentWidth, 58);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 16px Arial, sans-serif';
+    ctx.fillText('DESCRIPTION', left + 20, tableY + 36);
+    ctx.textAlign = 'right';
+    ctx.fillText('QTY', left + contentWidth * 0.59, tableY + 36);
+    ctx.fillText('UNIT PRICE', left + contentWidth * 0.79, tableY + 36);
+    ctx.fillText('AMOUNT', right - 20, tableY + 36);
+    ctx.textAlign = 'left';
+
+    let y = tableY + 58;
+    group.items.forEach((item, index) => {
+      if (index % 2 === 1) {
+        ctx.fillStyle = '#fbfcfb';
+        ctx.fillRect(left, y, contentWidth, rowHeight);
+      }
+      ctx.fillStyle = ink;
+      ctx.font = '600 20px Arial, sans-serif';
+      ctx.fillText(item.product_name.slice(0, 38), left + 20, y + 42);
+      ctx.fillStyle = muted;
+      ctx.font = '15px Arial, sans-serif';
+      ctx.fillText(`Line ${index + 1}`, left + 20, y + 68);
+
+      ctx.fillStyle = ink;
+      ctx.font = '18px Arial, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatNumber(item.quantity), left + contentWidth * 0.59, y + 48);
+      ctx.fillText(formatCurrency(item.unit_price, item.currency), left + contentWidth * 0.79, y + 48);
+      ctx.font = '700 18px Arial, sans-serif';
+      ctx.fillText(formatCurrency(item.total_amount, item.currency), right - 20, y + 48);
+      ctx.textAlign = 'left';
+
+      ctx.strokeStyle = line;
+      ctx.beginPath();
+      ctx.moveTo(left, y + rowHeight);
+      ctx.lineTo(right, y + rowHeight);
+      ctx.stroke();
+      y += rowHeight;
+    });
+
+    y += 42;
+    const totalBoxX = right - 420;
+    ctx.fillStyle = '#f8faf9';
+    ctx.fillRect(totalBoxX, y, 420, 142);
+    ctx.fillStyle = muted;
+    ctx.font = '600 16px Arial, sans-serif';
+    ctx.fillText('TOTAL QUANTITY', totalBoxX + 24, y + 40);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ink;
+    ctx.font = '600 19px Arial, sans-serif';
+    ctx.fillText(formatNumber(group.totalQuantity), right - 24, y + 40);
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(totalBoxX + 24, y + 62);
+    ctx.lineTo(right - 24, y + 62);
+    ctx.stroke();
+    ctx.fillStyle = primary;
+    ctx.font = '700 18px Arial, sans-serif';
+    ctx.fillText('TOTAL DUE', totalBoxX + 24, y + 108);
+    ctx.textAlign = 'right';
+    ctx.font = '700 29px Arial, sans-serif';
+    ctx.fillText(formatCurrency(group.totalAmount, group.currency), right - 24, y + 110);
+    ctx.textAlign = 'left';
+
+    const detailsY = y + 204;
+    ctx.fillStyle = muted;
+    ctx.font = '600 15px Arial, sans-serif';
+    ctx.fillText('ADDITIONAL DETAILS', left, detailsY);
+    ctx.fillStyle = ink;
+    ctx.font = '17px Arial, sans-serif';
+    ctx.fillText(`Currency: ${group.currency}`, left, detailsY + 34);
+    ctx.fillText(`Purchase date: ${formatSaleDate(group.saleDate)}`, left, detailsY + 64);
+    if (group.customerReference) {
+      ctx.fillText(`Customer reference: ${group.customerReference.slice(0, 64)}`, left, detailsY + 94);
+    }
+    if (group.notes) {
+      ctx.fillStyle = muted;
+      ctx.font = '15px Arial, sans-serif';
+      ctx.fillText(`Note: ${group.notes.slice(0, 100)}`, left, detailsY + 132);
+    }
+
+    const footerY = height - 132;
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(left, footerY - 28);
+    ctx.lineTo(right, footerY - 28);
+    ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.font = '17px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Thank you for your business.', width / 2, footerY + 8);
+    ctx.fillStyle = primary;
+    ctx.font = '700 18px Arial, sans-serif';
+    ctx.fillText('Recorded with Monietar', width / 2, footerY + 42);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '14px Arial, sans-serif';
+    ctx.fillText('monietar.com.ng', width / 2, footerY + 70);
     ctx.textAlign = 'left';
 
     if (withWatermark) {
       ctx.save();
       ctx.translate(width / 2, height / 2);
       ctx.rotate(-Math.PI / 5);
-      ctx.globalAlpha = 0.13;
+      ctx.globalAlpha = 0.12;
       ctx.fillStyle = '#64748b';
-      ctx.font = '900 112px Arial, sans-serif';
+      ctx.font = '900 100px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('MONIETAR', 0, 0);
       ctx.restore();
@@ -1484,7 +1611,7 @@ export default function SalesPage() {
         (blob) =>
           blob
             ? resolve(blob)
-            : reject(new Error('Could not render the receipt image.')),
+            : reject(new Error('Could not render the invoice image.')),
         'image/png'
       );
     });
@@ -1676,7 +1803,7 @@ export default function SalesPage() {
             </style>
           </head>
           <body>
-            <img src="${dataUrl}" alt="Monietar sales receipt" />
+            <img src="${dataUrl}" alt="Business sales invoice" />
             <script>window.onload=()=>window.print();</script>
           </body>
         </html>
@@ -3591,7 +3718,7 @@ export default function SalesPage() {
               <p className="text-[11px] leading-5 text-gray-500">
                 {receiptUnlocked || hasPaidPlan
                   ? 'This receipt is available without the Monietar watermark.'
-                  : 'Free receipts can be shared, downloaded and printed with the Monietar watermark.'}
+                  : 'Free invoices can be shared, downloaded and printed with the Monietar watermark.'}
               </p>
             </div>
           </div>
