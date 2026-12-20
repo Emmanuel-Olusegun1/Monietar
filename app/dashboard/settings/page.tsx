@@ -23,6 +23,35 @@ type Subscription = {
 
 type Metadata = { name?: string; first_name?: string; last_name?: string; phone?: string; preferences?: Partial<Preferences>; notifications?: Partial<Notifications> };
 const DEFAULT_PREFERENCES: Preferences = { language: 'English', timezone: 'Africa/Lagos', dateFormat: 'DD/MM/YYYY', weekStarts: 'Monday' };
+const PREFERENCE_TIMEZONES = [
+  'Africa/Lagos', 'Africa/Abidjan', 'Africa/Accra', 'Africa/Addis_Ababa',
+  'Africa/Cairo', 'Africa/Casablanca', 'Africa/Dakar', 'Africa/Johannesburg',
+  'Africa/Kampala', 'Africa/Khartoum', 'Africa/Kigali', 'Africa/Lome',
+  'Africa/Luanda', 'Africa/Maputo', 'Africa/Nairobi', 'Africa/Porto-Novo',
+  'Africa/Tripoli', 'Africa/Tunis', 'Europe/London', 'Europe/Paris',
+  'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles',
+  'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney',
+  'UTC',
+] as const;
+const PREFERENCE_DATE_FORMATS = ['DD/MM/YYYY', 'DD MMM YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] as const;
+
+function formatPreferenceDate(date: Date, format: string, timezone: string) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit', month: format === 'DD MMM YYYY' ? 'short' : '2-digit',
+    year: 'numeric', timeZone: timezone,
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
+  const day = part('day');
+  const month = part('month');
+  const year = part('year');
+  if (format === 'MM/DD/YYYY') return `${month}/${day}/${year}`;
+  if (format === 'YYYY-MM-DD') return `${year}-${month}-${day}`;
+  return format === 'DD MMM YYYY' ? `${day} ${month} ${year}` : `${day}/${month}/${year}`;
+}
+
+function getTimezoneLabel(timezone: string) {
+  return timezone.replaceAll('_', ' ').replaceAll('/', ' / ');
+}
 const DEFAULT_NOTIFICATIONS: Notifications = { transactions: true, lowStock: true, cashFlow: true, weeklyReport: true, productUpdates: false };
 const NAV: { id: Section; label: string; description: string; icon: typeof User }[] = [
   { id: 'profile', label: 'Profile', description: 'Your personal information', icon: User },
@@ -93,7 +122,8 @@ export default function SettingsPage() {
       if (!biz) throw new Error('Your business profile could not be found. Please contact support.');
       setBusinessId(biz.id);
       setBusiness({ name: biz.name?.trim() ?? '', type: normalizeBusinessType(biz.industry), country: biz.country ?? 'Nigeria', currency: biz.currency ?? 'NGN' });
-      setPreferences({ ...DEFAULT_PREFERENCES, ...(meta.preferences ?? {}) });
+      const savedPreferences = { ...DEFAULT_PREFERENCES, ...(meta.preferences ?? {}) };
+      setPreferences({ ...savedPreferences, language: 'English', timezone: PREFERENCE_TIMEZONES.includes(savedPreferences.timezone as typeof PREFERENCE_TIMEZONES[number]) ? savedPreferences.timezone : DEFAULT_PREFERENCES.timezone, dateFormat: PREFERENCE_DATE_FORMATS.includes(savedPreferences.dateFormat as typeof PREFERENCE_DATE_FORMATS[number]) ? savedPreferences.dateFormat : DEFAULT_PREFERENCES.dateFormat, weekStarts: savedPreferences.weekStarts === 'Sunday' ? 'Sunday' : 'Monday' });
       setNotifications({ ...DEFAULT_NOTIFICATIONS, ...(meta.notifications ?? {}) });
 
       // The subscriptions table, not auth metadata, determines the paid plan.
@@ -209,8 +239,39 @@ function BusinessPanel({ business, setBusiness }: { business: Business; setBusin
   </Panel>;
 }
 function PreferencesPanel({ preferences, setPreferences }: { preferences: Preferences; setPreferences: React.Dispatch<React.SetStateAction<Preferences>> }) {
-  const update = (key: keyof Preferences, value: string) => setPreferences(s => ({ ...s, [key]: value }));
-  return <Panel eyebrow="Preferences" title="Workspace preferences" description="Choose your preferred regional and display settings."><div className="grid gap-5 sm:grid-cols-2"><Select label="Language" value={preferences.language} options={['English']} onChange={v => update('language', v)} /><Select label="Timezone" value={preferences.timezone} options={['Africa/Lagos', 'Africa/Porto-Novo', 'Africa/Lome', 'Africa/Abidjan']} onChange={v => update('timezone', v)} /><Select label="Date format" value={preferences.dateFormat} options={['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']} onChange={v => update('dateFormat', v)} /><Select label="Week starts on" value={preferences.weekStarts} options={['Monday', 'Sunday']} onChange={v => update('weekStarts', v)} /></div><div className="mt-8 border-t border-gray-200 pt-6"><Info icon={Globe2} label="Selected timezone" value={preferences.timezone} /><p className="mt-3 text-xs leading-5 text-gray-500">These preferences are saved to your account. Individual pages must read these values to apply them consistently; changing them here does not rewrite historical transaction dates.</p></div></Panel>;
+  const update = (key: keyof Preferences, value: string) => setPreferences(current => ({ ...current, [key]: value }));
+  const now = new Date();
+  const safeTimezone = PREFERENCE_TIMEZONES.includes(preferences.timezone as typeof PREFERENCE_TIMEZONES[number]) ? preferences.timezone : DEFAULT_PREFERENCES.timezone;
+  const safeDateFormat = PREFERENCE_DATE_FORMATS.includes(preferences.dateFormat as typeof PREFERENCE_DATE_FORMATS[number]) ? preferences.dateFormat : DEFAULT_PREFERENCES.dateFormat;
+  let timePreview = 'Unable to preview this timezone';
+  try {
+    timePreview = new Intl.DateTimeFormat('en-NG', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: safeTimezone }).format(now);
+  } catch { /* use fallback preview text */ }
+  const datePreview = formatPreferenceDate(now, safeDateFormat, safeTimezone);
+  const weekdays = preferences.weekStarts === 'Sunday'
+    ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const timezoneOptions = [...new Set([...PREFERENCE_TIMEZONES, safeTimezone])];
+  return <Panel eyebrow="Preferences" title="Workspace preferences" description="Control the regional settings Monietar should use when displaying dates, times and calendar periods.">
+    <div className="grid gap-5 sm:grid-cols-2">
+      <Select label="Language" value={preferences.language} options={['English']} onChange={value => update('language', value)} />
+      <Select label="Timezone" value={safeTimezone} options={timezoneOptions} onChange={value => update('timezone', value)} />
+      <Select label="Date format" value={safeDateFormat} options={[...PREFERENCE_DATE_FORMATS]} onChange={value => update('dateFormat', value)} />
+      <Select label="Week starts on" value={preferences.weekStarts} options={['Monday', 'Sunday']} onChange={value => update('weekStarts', value)} />
+    </div>
+    <div className="mt-8 border border-gray-200 bg-[#fafafa] p-5 sm:p-6">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div><p className="text-xs font-semibold uppercase tracking-[0.15em] text-gray-500">Live preview</p><h3 className="mt-1 text-lg font-semibold">Your workspace display</h3><p className="mt-1 text-xs text-gray-500">Preview updates as you change the settings above.</p></div>
+        <span className="inline-flex w-fit items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900"><Globe2 size={13} />{getTimezoneLabel(safeTimezone)}</span>
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        <div className="border border-gray-200 bg-white p-4"><p className="text-xs text-gray-500">Date display</p><p className="mt-2 text-xl font-semibold tabular-nums">{datePreview}</p><p className="mt-1 text-[11px] text-gray-400">Format: {safeDateFormat}</p></div>
+        <div className="border border-gray-200 bg-white p-4"><p className="text-xs text-gray-500">Local time</p><p className="mt-2 text-xl font-semibold tabular-nums">{timePreview}</p><p className="mt-1 text-[11px] text-gray-400">Based on {safeTimezone}</p></div>
+      </div>
+      <div className="mt-4 border border-gray-200 bg-white p-4"><div className="flex items-center justify-between gap-3"><p className="text-xs font-medium text-gray-600">Calendar week preview</p><p className="text-xs text-gray-500">Starts on {preferences.weekStarts}</p></div><div className="mt-3 grid grid-cols-7 gap-1">{weekdays.map(day => <div key={day} className="bg-gray-100 px-1 py-2 text-center text-[11px] font-semibold text-gray-600">{day}</div>)}</div></div>
+    </div>
+    <div className="mt-6 border-t border-gray-200 pt-5"><div className="flex items-start gap-3"><Globe2 size={17} className="mt-0.5 shrink-0 text-emerald-900"/><div><p className="text-sm font-medium">Regional settings are saved to your Monietar account</p><p className="mt-1 text-xs leading-5 text-gray-500">Use the Save changes button at the top of Settings to store your choices. Dashboard pages and reports must read these saved preferences to apply them across the product. This does not change transaction timestamps or rewrite historical records. English is currently the available interface language.</p></div></div></div>
+  </Panel>;
 }
 function Toggle({ enabled, onChange }: { enabled: boolean; onChange: () => void }) { return <button type="button" onClick={onChange} aria-pressed={enabled} aria-label={enabled ? 'Disable notification' : 'Enable notification'} className={`relative h-6 w-11 shrink-0 border transition ${enabled ? 'border-emerald-900 bg-emerald-900' : 'border-gray-300 bg-gray-200'}`}><span className={`absolute top-1 h-4 w-4 bg-white transition ${enabled ? 'left-6' : 'left-1'}`} /></button>; }
 function NotificationsPanel({ notifications, setNotifications }: { notifications: Notifications; setNotifications: React.Dispatch<React.SetStateAction<Notifications>> }) {
