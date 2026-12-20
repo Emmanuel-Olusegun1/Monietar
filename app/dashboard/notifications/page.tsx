@@ -7,269 +7,289 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   Bell,
+  BellRing,
   Check,
   CheckCheck,
   ChevronRight,
-  CircleAlert,
-  Clock,
   FileText,
   RefreshCw,
-  TrendingUp,
   Wallet,
+  AlertCircle,
   Inbox,
+  CalendarDays,
 } from 'lucide-react';
-
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
-type Notification = {
+const BUSINESS_TIME_ZONE = 'Africa/Lagos';
+
+type NotificationRecord = {
   id: string;
   user_id: string;
   title: string;
   message: string;
   category: string | null;
-  type: string | null;
+  action_url: string | null;
   read_at: string | null;
   created_at: string;
 };
 
 type FilterType = 'all' | 'unread' | 'read';
 
-const formatDate = (value: string) => {
+function formatDate(value: string) {
   const date = new Date(value);
 
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
+  if (Number.isNaN(date.getTime())) return 'Date unavailable';
 
   return new Intl.DateTimeFormat('en-NG', {
-    timeZone: 'Africa/Lagos',
-    dateStyle: 'medium',
-    timeStyle: 'short',
+    timeZone: BUSINESS_TIME_ZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
   }).format(date);
-};
+}
 
-const getRelativeTime = (value: string) => {
+function formatTime(value: string) {
   const date = new Date(value);
-  const now = Date.now();
-  const difference = now - date.getTime();
 
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
+  if (Number.isNaN(date.getTime())) return '';
 
+  return new Intl.DateTimeFormat('en-NG', {
+    timeZone: BUSINESS_TIME_ZONE,
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function getRelativeTime(value: string) {
+  const date = new Date(value);
+  const timestamp = date.getTime();
+
+  if (Number.isNaN(timestamp)) return '';
+
+  const difference = Math.max(0, Date.now() - timestamp);
   const minutes = Math.floor(difference / 60000);
-  const hours = Math.floor(difference / 3600000);
-  const days = Math.floor(difference / 86400000);
 
   if (minutes < 1) return 'Just now';
   if (minutes < 60) return `${minutes}m ago`;
+
+  const hours = Math.floor(minutes / 60);
+
   if (hours < 24) return `${hours}h ago`;
+
+  const days = Math.floor(hours / 24);
+
   if (days < 7) return `${days}d ago`;
 
   return formatDate(value);
-};
+}
 
-const getNotificationIcon = (notification: Notification) => {
-  const category = (notification.category || '').toLowerCase();
-  const type = (notification.type || '').toLowerCase();
+function isWeeklyReport(notification: NotificationRecord) {
+  return notification.category === 'weekly_financial_summary';
+}
 
-  if (category.includes('weekly_financial_summary')) {
-    return TrendingUp;
+function getNotificationDestination(
+  notification: NotificationRecord
+) {
+  const actionUrl = notification.action_url?.trim();
+
+  // Only allow internal application routes.
+  if (
+    actionUrl &&
+    actionUrl.startsWith('/') &&
+    !actionUrl.startsWith('//')
+  ) {
+    return actionUrl;
   }
 
+  if (isWeeklyReport(notification)) {
+    return '/dashboard/reports';
+  }
+
+  return null;
+}
+
+function getNotificationIcon(notification: NotificationRecord) {
+  if (isWeeklyReport(notification)) return FileText;
+
   if (
-    category.includes('transaction') ||
-    type.includes('transaction')
+    notification.category?.toLowerCase().includes('payment') ||
+    notification.category?.toLowerCase().includes('billing')
   ) {
     return Wallet;
-  }
-
-  if (
-    category.includes('report') ||
-    type.includes('report')
-  ) {
-    return FileText;
-  }
-
-  if (
-    category.includes('payment') ||
-    type.includes('payment')
-  ) {
-    return Wallet;
-  }
-
-  if (
-    category.includes('security') ||
-    type.includes('security')
-  ) {
-    return CircleAlert;
   }
 
   return Bell;
-};
+}
 
-const getNotificationColor = (notification: Notification) => {
-  const category = (notification.category || '').toLowerCase();
+function getCategoryLabel(notification: NotificationRecord) {
+  if (isWeeklyReport(notification)) return 'Weekly financial report';
 
-  if (category.includes('weekly_financial_summary')) {
-    return 'bg-emerald-50 text-emerald-800';
-  }
+  if (!notification.category) return 'Notification';
 
-  if (category.includes('transaction')) {
-    return 'bg-blue-50 text-blue-700';
-  }
+  return notification.category
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
 
-  if (category.includes('payment')) {
-    return 'bg-amber-50 text-amber-700';
-  }
+function WeeklyReportMessage({
+  message,
+}: {
+  message: string;
+}) {
+  const lines = message
+    .replace(/\r\n/g, '\n')
+    .split('\n');
 
-  if (category.includes('security')) {
-    return 'bg-red-50 text-red-700';
-  }
+  const isHeading = (line: string) =>
+    [
+      'WEEKLY FINANCIAL REPORT',
+      'REPORTING PERIOD',
+      'FINANCIAL PERFORMANCE',
+      'TRANSACTION ACTIVITY',
+      'REPORT DETAILS',
+    ].includes(line.trim().toUpperCase());
 
-  return 'bg-gray-100 text-gray-600';
-};
+  const isDivider = (line: string) =>
+    /^={3,}$/.test(line.trim());
 
-const getNotificationLabel = (notification: Notification) => {
-  const category = (notification.category || '').toLowerCase();
+  return (
+    <div className="space-y-1">
+      {lines.map((line, index) => {
+        const trimmed = line.trim();
 
-  if (category.includes('weekly_financial_summary')) {
-    return 'Weekly financial report';
-  }
+        if (!trimmed) {
+          return <div key={index} className="h-2" />;
+        }
 
-  if (category.includes('transaction')) {
-    return 'Transaction';
-  }
+        if (isDivider(trimmed)) {
+          return (
+            <div
+              key={index}
+              className="my-3 border-t border-gray-200"
+            />
+          );
+        }
 
-  if (category.includes('payment')) {
-    return 'Payment';
-  }
+        if (isHeading(trimmed)) {
+          return (
+            <p
+              key={index}
+              className={
+                trimmed === 'WEEKLY FINANCIAL REPORT'
+                  ? 'mb-3 text-sm font-bold tracking-wide text-emerald-900'
+                  : 'pt-3 text-xs font-bold uppercase tracking-wider text-gray-500'
+              }
+            >
+              {trimmed}
+            </p>
+          );
+        }
 
-  if (category.includes('security')) {
-    return 'Security';
-  }
+        const separatorIndex = trimmed.indexOf(':');
 
-  return 'Notification';
-};
+        if (separatorIndex > 0) {
+          const label = trimmed.slice(0, separatorIndex);
+          const value = trimmed.slice(separatorIndex + 1).trim();
 
-const getActionUrl = (notification: Notification) => {
-  const url = notification.category === 'weekly_financial_summary'
-    ? '/dashboard/reports'
-    : null;
+          return (
+            <div
+              key={index}
+              className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-1 text-sm"
+            >
+              <span className="text-gray-600">{label}</span>
+              <span className="font-semibold text-gray-900">
+                {value}
+              </span>
+            </div>
+          );
+        }
 
-  // Only allow internal dashboard routes.
-  const suppliedUrl = (notification as Notification & {
-    action_url?: string | null;
-  }).action_url;
-
-  if (
-    suppliedUrl &&
-    suppliedUrl.startsWith('/') &&
-    !suppliedUrl.startsWith('//')
-  ) {
-    return suppliedUrl;
-  }
-
-  return url;
-};
+        return (
+          <p
+            key={index}
+            className="text-sm leading-6 text-gray-600"
+          >
+            {trimmed}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function NotificationsPage() {
   const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
 
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifications, setNotifications] = useState<
+    NotificationRecord[]
+  >([]);
   const [filter, setFilter] = useState<FilterType>('all');
-
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
-
-  const [userId, setUserId] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [userId, setUserId] = useState<string | null>(null);
 
-  const supabase = useMemo(() => createClient(), []);
-
-  const loadNotifications = useCallback(async (
-    showLoader = false
-  ) => {
-    if (showLoader) {
-      setLoading(true);
-    } else {
-      setRefreshing(true);
-    }
-
-    setError('');
-
-    try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-
-      if (authError || !user) {
-        setNotifications([]);
-        setUserId(null);
-        setError('Your session could not be verified. Please sign in again.');
-        return;
+  const fetchNotifications = useCallback(
+    async (showRefresh = false) => {
+      if (showRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
 
-      setUserId(user.id);
+      setError('');
 
-      const { data, error: queryError } = await supabase
-        .from('notifications')
-        .select(
-          'id, user_id, title, message, category, type, read_at, created_at'
-        )
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
-      if (queryError) {
-        throw queryError;
-      }
+        if (authError) throw authError;
 
-      setNotifications((data || []) as Notification[]);
-    } catch (err) {
-      console.error('Failed to load notifications:', err);
-
-      setError(
-        'We could not load your notifications. Please try again.'
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [supabase]);
-
-  useEffect(() => {
-    void loadNotifications(true);
-  }, [loadNotifications]);
-
-  // Listen for new and updated notifications.
-  useEffect(() => {
-    if (!userId) return;
-
-    const channel = supabase
-      .channel(`notifications-page-${userId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'notifications',
-          filter: `user_id=eq.${userId}`,
-        },
-        () => {
-          void loadNotifications(false);
+        if (!user) {
+          router.replace('/login');
+          return;
         }
-      )
-      .subscribe();
 
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [userId, supabase, loadNotifications]);
+        setUserId(user.id);
+
+        const { data, error: queryError } = await supabase
+          .from('notifications')
+          .select(
+            'id,user_id,title,message,category,action_url,read_at,created_at'
+          )
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false });
+
+        if (queryError) throw queryError;
+
+        setNotifications((data ?? []) as NotificationRecord[]);
+      } catch (err) {
+        console.error('Failed to load notifications:', err);
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load notifications. Please try again.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [router, supabase]
+  );
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
 
   const unreadCount = useMemo(
     () => notifications.filter((item) => !item.read_at).length,
@@ -288,77 +308,62 @@ export default function NotificationsPage() {
     }
 
     return notifications;
-  }, [notifications, filter]);
+  }, [filter, notifications]);
 
-  const markAsRead = async (id: string) => {
+  const markAsRead = async (notificationId: string) => {
     if (!userId) return;
 
-    const notification = notifications.find((item) => item.id === id);
+    const notification = notifications.find(
+      (item) => item.id === notificationId
+    );
 
-    if (!notification || notification.read_at) {
-      return;
-    }
+    if (!notification || notification.read_at) return;
 
+    const previousNotifications = notifications;
     const readAt = new Date().toISOString();
 
-    // Optimistic update.
+    setUpdatingId(notificationId);
+
+    // Update the interface immediately.
     setNotifications((current) =>
       current.map((item) =>
-        item.id === id
+        item.id === notificationId
           ? { ...item, read_at: readAt }
           : item
       )
     );
 
-    const { error: updateError } = await supabase
-      .from('notifications')
-      .update({ read_at: readAt })
-      .eq('id', id)
-      .eq('user_id', userId)
-      .is('read_at', null);
+    try {
+      const { error: updateError } = await supabase
+        .from('notifications')
+        .update({ read_at: readAt })
+        .eq('id', notificationId)
+        .eq('user_id', userId)
+        .is('read_at', null);
 
-    if (updateError) {
-      console.error('Failed to mark notification as read:', updateError);
-
-      setNotifications((current) =>
-        current.map((item) =>
-          item.id === id
-            ? { ...item, read_at: null }
-            : item
-        )
-      );
-
-      setError('Could not update the notification. Please try again.');
-    }
-  };
-
-  const handleOpenNotification = async (notification: Notification) => {
-    if (!notification.read_at) {
-      await markAsRead(notification.id);
-    }
-
-    const actionUrl = getActionUrl(notification);
-
-    if (actionUrl) {
-      router.push(actionUrl);
+      if (updateError) throw updateError;
+    } catch (err) {
+      console.error('Failed to mark notification as read:', err);
+      setNotifications(previousNotifications);
+      setError('Unable to update this notification. Please try again.');
+    } finally {
+      setUpdatingId(null);
     }
   };
 
   const markAllAsRead = async () => {
     if (!userId || unreadCount === 0 || markingAll) return;
 
+    const previousNotifications = notifications;
+    const readAt = new Date().toISOString();
+
     setMarkingAll(true);
     setError('');
 
-    const readAt = new Date().toISOString();
-
-    const previousNotifications = notifications;
-
     setNotifications((current) =>
-      current.map((item) => ({
-        ...item,
-        read_at: item.read_at || readAt,
-      }))
+      current.map((item) =>
+        item.read_at ? item : { ...item, read_at: readAt }
+      )
     );
 
     try {
@@ -368,55 +373,67 @@ export default function NotificationsPage() {
         .eq('user_id', userId)
         .is('read_at', null);
 
-      if (updateError) {
-        throw updateError;
-      }
+      if (updateError) throw updateError;
     } catch (err) {
       console.error('Failed to mark all notifications as read:', err);
-
       setNotifications(previousNotifications);
-      setError('Could not mark all notifications as read.');
+      setError('Unable to mark all notifications as read.');
     } finally {
       setMarkingAll(false);
     }
   };
 
-  const handleRefresh = () => {
-    void loadNotifications(false);
+  const openNotification = async (
+    notification: NotificationRecord
+  ) => {
+    if (!notification.read_at) {
+      await markAsRead(notification.id);
+    }
+
+    const destination = getNotificationDestination(notification);
+
+    if (destination) {
+      router.push(destination);
+    }
   };
 
+  const filters: {
+    label: string;
+    value: FilterType;
+    count: number;
+  }[] = [
+    { label: 'All', value: 'all', count: notifications.length },
+    { label: 'Unread', value: 'unread', count: unreadCount },
+    { label: 'Read', value: 'read', count: readCount },
+  ];
+
   return (
-    <main className="min-h-screen bg-[#f8faf9] px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-5xl">
-
-        {/* Page Header */}
-        <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+    <main className="min-h-screen bg-[#f1f1f1]">
+      <div className="mx-auto max-w-[1600px] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
+        {/* Page heading */}
+        <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <div className="mb-2 flex items-center gap-2">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-900">
-                <Bell size={18} />
-              </div>
-
-              <span className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">
-                Your updates
-              </span>
+            <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">
+              <BellRing size={15} />
+              Your updates
             </div>
 
-            <h1 className="text-2xl font-semibold tracking-tight text-gray-950 sm:text-3xl">
+            <h1 className="text-3xl font-bold tracking-tight text-gray-950 sm:text-4xl">
               Notifications
             </h1>
 
-            <p className="mt-1 text-sm text-gray-500">
-              Stay informed about your business activity and financial performance.
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600 sm:text-base">
+              Stay informed about your business activity, financial
+              reports, and important updates from Monietar.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={handleRefresh}
+              onClick={() => fetchNotifications(true)}
               disabled={refreshing || loading}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 transition hover:border-emerald-700 hover:text-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
                 size={15}
@@ -429,7 +446,7 @@ export default function NotificationsPage() {
               type="button"
               onClick={markAllAsRead}
               disabled={unreadCount === 0 || markingAll || loading}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-900 px-4 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-2 bg-emerald-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
             >
               <CheckCheck size={16} />
               {markingAll ? 'Updating...' : 'Mark all as read'}
@@ -437,157 +454,139 @@ export default function NotificationsPage() {
           </div>
         </div>
 
-        {/* Summary Cards */}
-        <div className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
+        {/* Summary cards */}
+        <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="border border-gray-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-gray-500">
+              <p className="text-sm font-medium text-gray-500">
                 Total notifications
               </p>
-
-              <Bell size={17} className="text-gray-400" />
+              <div className="flex h-9 w-9 items-center justify-center bg-gray-100 text-gray-700">
+                <Inbox size={18} />
+              </div>
             </div>
-
-            <p className="mt-3 text-2xl font-semibold tabular-nums text-gray-950">
+            <p className="mt-4 text-3xl font-bold tabular-nums text-gray-950">
               {loading ? '—' : notifications.length}
             </p>
-
-            <p className="mt-1 text-xs text-gray-400">
-              All your updates
+            <p className="mt-1 text-xs text-gray-500">
+              All your notifications
             </p>
           </div>
 
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
+          <div className="border border-gray-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-gray-500">
+              <p className="text-sm font-medium text-gray-500">
                 Unread
               </p>
-
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
+              <div className="flex h-9 w-9 items-center justify-center bg-emerald-50 text-emerald-800">
+                <BellRing size={18} />
+              </div>
             </div>
-
-            <p className="mt-3 text-2xl font-semibold tabular-nums text-emerald-800">
+            <p className="mt-4 text-3xl font-bold tabular-nums text-emerald-900">
               {loading ? '—' : unreadCount}
             </p>
-
-            <p className="mt-1 text-xs text-gray-400">
+            <p className="mt-1 text-xs text-gray-500">
               Awaiting your attention
             </p>
           </div>
 
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
+          <div className="border border-gray-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-gray-500">
+              <p className="text-sm font-medium text-gray-500">
                 Read
               </p>
-
-              <Check size={17} className="text-gray-400" />
+              <div className="flex h-9 w-9 items-center justify-center bg-gray-100 text-gray-700">
+                <Check size={18} />
+              </div>
             </div>
-
-            <p className="mt-3 text-2xl font-semibold tabular-nums text-gray-950">
+            <p className="mt-4 text-3xl font-bold tabular-nums text-gray-950">
               {loading ? '—' : readCount}
             </p>
-
-            <p className="mt-1 text-xs text-gray-400">
-              Previously viewed
+            <p className="mt-1 text-xs text-gray-500">
+              Notifications already viewed
             </p>
           </div>
-        </div>
+        </section>
 
-        {/* Error Message */}
+        {/* Error message */}
         {error && (
-          <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
-            <CircleAlert
-              size={18}
-              className="mt-0.5 shrink-0 text-red-600"
-            />
-
-            <div className="flex-1">
-              <p className="text-sm font-medium text-red-800">
-                Something went wrong
-              </p>
-
-              <p className="mt-1 text-xs text-red-700">
-                {error}
-              </p>
-            </div>
-
+          <div className="mb-6 flex items-start gap-3 border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <AlertCircle size={18} className="mt-0.5 shrink-0" />
+            <div className="flex-1">{error}</div>
             <button
               type="button"
-              onClick={() => void loadNotifications(true)}
-              className="text-xs font-semibold text-red-800 underline"
+              onClick={() => setError('')}
+              className="font-semibold underline"
             >
-              Retry
+              Dismiss
             </button>
           </div>
         )}
 
-        {/* Notification List Container */}
-        <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-
-          {/* List Header */}
-          <div className="flex flex-col justify-between gap-4 border-b border-gray-100 px-4 py-4 sm:flex-row sm:items-center sm:px-6">
+        {/* Notifications list */}
+        <section className="border border-gray-200 bg-white">
+          <div className="flex flex-col justify-between gap-4 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:px-6">
             <div>
-              <h2 className="text-sm font-semibold text-gray-900">
-                Your activity
+              <h2 className="text-lg font-bold text-gray-950">
+                Your notifications
               </h2>
-
-              <p className="mt-1 text-xs text-gray-400">
-                {loading
-                  ? 'Loading notifications...'
-                  : `${filteredNotifications.length} notification${filteredNotifications.length === 1 ? '' : 's'}`}
+              <p className="mt-1 text-sm text-gray-500">
+                Updates and reports related to your business.
               </p>
             </div>
 
-            {/* Filters */}
-            <div className="flex items-center gap-1 rounded-lg bg-gray-100 p-1">
-              {([
-                { value: 'all', label: 'All' },
-                { value: 'unread', label: 'Unread' },
-                { value: 'read', label: 'Read' },
-              ] as const).map((item) => (
+            <div className="flex flex-wrap items-center gap-1 border border-gray-200 bg-gray-50 p-1">
+              {filters.map((item) => (
                 <button
                   key={item.value}
                   type="button"
                   onClick={() => setFilter(item.value)}
-                  className={`
-                    rounded-md px-3 py-1.5 text-xs font-medium transition
-                    ${
-                      filter === item.value
-                        ? 'bg-white text-emerald-900 shadow-sm'
-                        : 'text-gray-500 hover:text-gray-900'
-                    }
-                  `}
+                  className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold transition ${
+                    filter === item.value
+                      ? 'bg-emerald-900 text-white'
+                      : 'text-gray-600 hover:bg-white hover:text-gray-900'
+                  }`}
                 >
                   {item.label}
+                  <span
+                    className={`tabular-nums ${
+                      filter === item.value
+                        ? 'text-emerald-100'
+                        : 'text-gray-400'
+                    }`}
+                  >
+                    {loading ? '—' : item.count}
+                  </span>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Loading State */}
           {loading ? (
-            <div className="divide-y divide-gray-100">
-              {[1, 2, 3, 4].map((item) => (
-                <div key={item} className="flex gap-4 px-5 py-6">
-                  <div className="h-10 w-10 shrink-0 animate-pulse rounded-xl bg-gray-100" />
-
-                  <div className="flex-1 space-y-3">
-                    <div className="h-3 w-1/3 animate-pulse rounded bg-gray-100" />
-                    <div className="h-3 w-4/5 animate-pulse rounded bg-gray-100" />
-                    <div className="h-2 w-1/4 animate-pulse rounded bg-gray-100" />
+            <div className="space-y-4 p-6">
+              {[1, 2, 3].map((item) => (
+                <div
+                  key={item}
+                  className="animate-pulse border-b border-gray-100 pb-5 last:border-0"
+                >
+                  <div className="flex gap-4">
+                    <div className="h-10 w-10 shrink-0 bg-gray-100" />
+                    <div className="flex-1 space-y-3">
+                      <div className="h-3 w-1/3 bg-gray-100" />
+                      <div className="h-3 w-2/3 bg-gray-100" />
+                      <div className="h-3 w-1/4 bg-gray-100" />
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           ) : filteredNotifications.length === 0 ? (
-            /* Empty State */
-            <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gray-100 text-gray-400">
-                <Inbox size={27} strokeWidth={1.5} />
+            <div className="flex flex-col items-center px-6 py-16 text-center">
+              <div className="flex h-16 w-16 items-center justify-center bg-gray-100 text-gray-400">
+                <Bell size={27} />
               </div>
 
-              <h3 className="text-base font-semibold text-gray-900">
+              <h3 className="mt-5 text-base font-bold text-gray-900">
                 {filter === 'unread'
                   ? 'You are all caught up'
                   : filter === 'read'
@@ -595,12 +594,12 @@ export default function NotificationsPage() {
                     : 'No notifications yet'}
               </h3>
 
-              <p className="mt-2 max-w-sm text-sm leading-6 text-gray-500">
+              <p className="mt-2 max-w-md text-sm leading-6 text-gray-500">
                 {filter === 'unread'
-                  ? 'You have no unread notifications. New updates will appear here when they are available.'
+                  ? 'There are no unread notifications at the moment. New updates will appear here.'
                   : filter === 'read'
                     ? 'Notifications you have opened will appear here.'
-                    : 'When there are updates about your transactions, payments, and financial reports, you will find them here.'}
+                    : 'When Monietar has an update or a financial report for you, it will appear here.'}
               </p>
 
               {filter !== 'all' && (
@@ -614,117 +613,152 @@ export default function NotificationsPage() {
               )}
             </div>
           ) : (
-            /* Notifications */
             <div className="divide-y divide-gray-100">
               {filteredNotifications.map((notification) => {
                 const Icon = getNotificationIcon(notification);
-                const color = getNotificationColor(notification);
-                const label = getNotificationLabel(notification);
-                const unread = !notification.read_at;
-                const actionUrl = getActionUrl(notification);
+                const weeklyReport = isWeeklyReport(notification);
+                const destination =
+                  getNotificationDestination(notification);
 
                 return (
-                  <div
+                  <article
                     key={notification.id}
-                    className={`
-                      group relative flex gap-3 px-4 py-5 transition-colors sm:gap-4 sm:px-6
-                      ${
-                        unread
-                          ? 'bg-emerald-50/30 hover:bg-emerald-50/60'
-                          : 'bg-white hover:bg-gray-50'
-                      }
-                    `}
+                    className={`p-5 transition sm:px-6 ${
+                      !notification.read_at
+                        ? 'bg-emerald-50/30'
+                        : 'bg-white'
+                    }`}
                   >
-                    {/* Unread Indicator */}
-                    <div className="flex w-1 shrink-0 items-center justify-center">
-                      {unread && (
-                        <span className="h-2 w-2 rounded-full bg-emerald-700" />
-                      )}
-                    </div>
-
-                    {/* Icon */}
-                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${color}`}>
-                      <Icon size={19} strokeWidth={1.8} />
-                    </div>
-
-                    {/* Content */}
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenNotification(notification)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="mb-1 flex flex-wrap items-center gap-2">
-                        <h3 className={`text-sm text-gray-900 ${unread ? 'font-semibold' : 'font-medium'}`}>
-                          {notification.title}
-                        </h3>
-
-                        {unread && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-800">
-                            New
-                          </span>
-                        )}
-                      </div>
-
-                      <span className="mb-2 inline-block rounded-md bg-gray-100 px-2 py-1 text-[10px] font-medium text-gray-500">
-                        {label}
-                      </span>
-
-                      <p className="whitespace-pre-wrap break-words text-[13px] leading-6 text-gray-600">
-                        {notification.message}
-                      </p>
-
-                      <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-gray-400">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock size={12} />
-                          {getRelativeTime(notification.created_at)}
-                        </span>
-
-                        <span>
-                          {formatDate(notification.created_at)}
-                        </span>
-
-                        {actionUrl && (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
-                            View details
-                            <ChevronRight size={13} />
-                          </span>
-                        )}
-                      </div>
-                    </button>
-
-                    {/* Mark as Read */}
-                    {unread && (
-                      <button
-                        type="button"
-                        title="Mark as read"
-                        aria-label={`Mark ${notification.title} as read`}
-                        onClick={() => void markAsRead(notification.id)}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-lg text-gray-400 transition hover:bg-emerald-100 hover:text-emerald-800"
+                    <div className="flex items-start gap-4">
+                      <div
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center ${
+                          weeklyReport
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-gray-100 text-gray-700'
+                        }`}
                       >
-                        <Check size={17} />
-                      </button>
-                    )}
-                  </div>
+                        <Icon size={20} />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-sm font-bold text-gray-950">
+                                {notification.title}
+                              </h3>
+
+                              {!notification.read_at && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-700" />
+                                  Unread
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                              <span>
+                                {getCategoryLabel(notification)}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <CalendarDays size={12} />
+                                {formatDate(notification.created_at)}
+                              </span>
+                              <span>
+                                {formatTime(notification.created_at)}
+                              </span>
+                              <span className="text-gray-400">
+                                {getRelativeTime(notification.created_at)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {destination && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openNotification(notification)
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-800 transition hover:text-emerald-950"
+                            >
+                              Open
+                              <ChevronRight size={14} />
+                            </button>
+                          )}
+                        </div>
+
+                        {weeklyReport ? (
+                          <div className="mt-4 border border-gray-200 bg-white p-4 sm:p-5">
+                            <WeeklyReportMessage
+                              message={notification.message}
+                            />
+
+                            <div className="mt-5 border-t border-gray-200 pt-4">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openNotification(notification)
+                                }
+                                className="inline-flex items-center gap-2 bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
+                              >
+                                <FileText size={14} />
+                                View financial reports
+                                <ChevronRight size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-gray-600">
+                            {notification.message}
+                          </p>
+                        )}
+
+                        <div className="mt-4 flex flex-wrap items-center gap-4">
+                          {!notification.read_at && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                markAsRead(notification.id)
+                              }
+                              disabled={updatingId === notification.id}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 transition hover:text-emerald-800 disabled:opacity-50"
+                            >
+                              <Check size={14} />
+                              {updatingId === notification.id
+                                ? 'Updating...'
+                                : 'Mark as read'}
+                            </button>
+                          )}
+
+                          {notification.read_at && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">
+                              <CheckCheck size={14} />
+                              Read
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           )}
 
-          {/* Footer */}
           {!loading && notifications.length > 0 && (
-            <div className="border-t border-gray-100 bg-gray-50/70 px-5 py-3">
-              <p className="text-center text-[11px] text-gray-400">
-                Your notifications are private and belong to your account.
+            <div className="border-t border-gray-200 bg-gray-50 px-5 py-3 sm:px-6">
+              <p className="text-xs text-gray-500">
+                Showing {filteredNotifications.length} of{' '}
+                {notifications.length} notifications.
               </p>
             </div>
           )}
         </section>
 
-        {/* Page Footer */}
-        <div className="mt-5 flex items-center justify-center gap-2 text-[11px] text-gray-400">
-          <Bell size={12} />
-          <span>Monietar notification centre</span>
-        </div>
+        <p className="mt-5 text-xs leading-5 text-gray-400">
+          Notification dates and times are displayed in West Africa
+          Time (WAT).
+        </p>
       </div>
     </main>
   );
