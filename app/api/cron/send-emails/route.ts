@@ -6,10 +6,10 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const resendApiKey = process.env.RESEND_API_KEY!;
-const cronSecret = process.env.CRON_SECRET!;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const resendApiKey = process.env.RESEND_API_KEY;
+const cronSecret = process.env.CRON_SECRET;
 
 const appUrl = (
   process.env.NEXT_PUBLIC_APP_URL || 'https://monietar.com.ng'
@@ -19,12 +19,15 @@ const fromEmail =
   process.env.RESEND_FROM_EMAIL ||
   'Emmanuel from Monietar <emmanuel@monietar.com.ng>';
 
-const supabase = createClient(supabaseUrl, serviceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
+const supabase =
+  supabaseUrl && serviceRoleKey
+    ? createClient(supabaseUrl, serviceRoleKey, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      })
+    : null;
 
 type EmailJob = {
   id: string;
@@ -167,6 +170,10 @@ function buildEmail(job: EmailJob) {
 }
 
 async function sendEmail(job: EmailJob) {
+  if (!resendApiKey) {
+    throw new Error('RESEND_API_KEY is not configured.');
+  }
+
   const { html, text } = buildEmail(job);
 
   const response = await fetch('https://api.resend.com/emails', {
@@ -199,8 +206,8 @@ async function sendEmail(job: EmailJob) {
   return result;
 }
 
-export async function GET(request: NextRequest) {
-  // Protect this endpoint from public access.
+async function processEmailQueue(request: NextRequest) {
+  // Authenticate both Supabase POST requests and manual GET requests.
   if (
     !cronSecret ||
     request.headers.get('authorization') !== `Bearer ${cronSecret}`
@@ -211,17 +218,19 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (
-    !supabaseUrl ||
-    !serviceRoleKey ||
-    !resendApiKey
-  ) {
+  if (!supabase || !resendApiKey) {
+    console.error('Email worker environment is incomplete.');
+
     return NextResponse.json(
-      { success: false, error: 'Email worker environment is incomplete.' },
+      {
+        success: false,
+        error: 'Email worker environment is incomplete.',
+      },
       { status: 500 }
     );
   }
 
+  // Claim pending jobs from the database.
   const { data: jobs, error: claimError } = await supabase.rpc(
     'claim_email_outbox',
     { p_batch_size: 20 }
@@ -231,7 +240,10 @@ export async function GET(request: NextRequest) {
     console.error('Email queue claim failed:', claimError);
 
     return NextResponse.json(
-      { success: false, error: 'Could not retrieve email queue.' },
+      {
+        success: false,
+        error: 'Could not retrieve email queue.',
+      },
       { status: 500 }
     );
   }
@@ -246,14 +258,16 @@ export async function GET(request: NextRequest) {
     try {
       await sendEmail(job);
 
+      const now = new Date().toISOString();
+
       const { error: updateError } = await supabase
         .from('email_outbox')
         .update({
           status: 'sent',
-          sent_at: new Date().toISOString(),
+          sent_at: now,
           processing_started_at: null,
           last_error: null,
-          updated_at: new Date().toISOString(),
+          updated_at: now,
         })
         .eq('id', job.id)
         .eq('status', 'processing');
@@ -269,24 +283,30 @@ export async function GET(request: NextRequest) {
       const message =
         error instanceof Error ? error.message : 'Unknown email error';
 
+      const isFinalAttempt = job.attempts >= 5;
+
       const retryDelayMinutes = Math.min(
         60,
         5 * Math.pow(2, Math.max(0, job.attempts - 1))
       );
 
-      const isFinalAttempt = job.attempts >= 5;
+      const now = new Date().toISOString();
+
+      const updatePayload = {
+        status: 'failed',
+        last_error: message.slice(0, 2000),
+        processing_started_at: null,
+        scheduled_at: isFinalAttempt
+          ? now
+          : new Date(
+              Date.now() + retryDelayMinutes * 60 * 1000
+            ).toISOString(),
+        updated_at: now,
+      };
 
       const { error: updateError } = await supabase
         .from('email_outbox')
-        .update({
-          status: 'failed',
-          last_error: message.slice(0, 2000),
-          processing_started_at: null,
-          scheduled_at: new Date(
-            Date.now() + retryDelayMinutes * 60 * 1000
-          ).toISOString(),
-          updated_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', job.id)
         .eq('status', 'processing');
 
@@ -313,4 +333,14 @@ export async function GET(request: NextRequest) {
     success: true,
     ...results,
   });
+}
+
+// Supabase database webhook uses POST.
+export async function POST(request: NextRequest) {
+  return processEmailQueue(request);
+}
+
+// Retain GET for authenticated manual testing.
+export async function GET(request: NextRequest) {
+  return processEmailQueue(request);
 }
