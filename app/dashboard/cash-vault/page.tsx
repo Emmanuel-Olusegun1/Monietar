@@ -71,6 +71,10 @@ type CashVault = {
   purchase_amount: number | string;
   created_at: string | null;
   updated_at?: string | null;
+  /** Resolved from the owner's business or this member's vault assignment. */
+  business_id: string | null;
+  /** True only when the signed-in user owns this vault. */
+  is_owned_by_user: boolean;
 };
 
 type Entitlement = {
@@ -567,7 +571,13 @@ function VaultMetric({
   );
 }
 
-function MovementRow({ transaction }: { transaction: Transaction }) {
+function MovementRow({
+  transaction,
+  currentUserId,
+}: {
+  transaction: Transaction;
+  currentUserId: string;
+}) {
   const isIncome = transaction.type === 'income';
 
   return (
@@ -595,6 +605,12 @@ function MovementRow({ transaction }: { transaction: Transaction }) {
             <span>{transaction.category}</span>
             <span>•</span>
             <span>{formatTransactionDate(transaction)}</span>
+            <span>•</span>
+            <span title={transaction.user_id}>
+              {transaction.user_id === currentUserId
+                ? 'Recorded by you'
+                : `Recorded by team member (${transaction.user_id.slice(0, 8)})`}
+            </span>
           </div>
         </div>
       </div>
@@ -627,6 +643,8 @@ export default function CashVaultPage() {
   const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [currentUserId, setCurrentUserId] = useState('');
+  const [isBusinessOwner, setIsBusinessOwner] = useState(false);
 
   const [selectedVaultId, setSelectedVaultId] = useState('');
   const [selectedPeriod, setSelectedPeriod] =
@@ -672,45 +690,7 @@ export default function CashVaultPage() {
   const [bankTransferReady, setBankTransferReady] = useState(false);
 
   const refreshData = async (userId: string) => {
-    const [
-      transactionResult,
-      vaultResult,
-      entitlementResult,
-      redemptionResult,
-      subscriptionResult,
-    ] = await Promise.all([
-      supabase
-        .from('transactions')
-        .select(`
-          id,
-          user_id,
-          business_id,
-          account_id,
-          cash_vault_id,
-          type,
-          amount,
-          category,
-          description,
-          date,
-          created_at,
-          status,
-          currency,
-          exchange_rate,
-          amount_base,
-          reference,
-          notes,
-          is_deleted,
-          source
-        `)
-        .eq('user_id', userId)
-        .eq('status', 'completed')
-        .eq('is_deleted', false)
-        .eq('category', 'Cash Vault')
-        .eq('source', 'manual')
-        .in('currency', SUPPORTED_CURRENCIES)
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false }),
-
+    const [vaultResult, businessResult, accessResult] = await Promise.all([
       supabase
         .from('cash_vaults')
         .select(`
@@ -727,64 +707,165 @@ export default function CashVaultPage() {
           created_at,
           updated_at
         `)
-        .eq('user_id', userId)
         .in('currency', SUPPORTED_CURRENCIES)
         .order('created_at', { ascending: true }),
-
       supabase
-        .from('user_entitlements')
-        .select('id, entitlement_key, quantity, expires_at')
-        .eq('user_id', userId)
-        .in('entitlement_key', [
-          'additional_cash_vaults',
-          'cash_vault_capacity_units',
-        ]),
-
+        .from('businesses')
+        .select('id, owner_id')
+        .eq('owner_id', userId),
       supabase
-        .from('cash_vault_entitlement_redemptions')
-        .select('entitlement_id, quantity')
-        .eq('user_id', userId),
-
-      supabase
-        .from('subscriptions')
-        .select('id, plan, status, starts_at, ends_at')
-        .eq('user_id', userId)
-        .eq('status', 'active')
-        .order('starts_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .from('cash_vault_access')
+        .select('business_id, cash_vault_id')
+        .eq('member_user_id', userId),
     ]);
 
-    const queryError =
-      transactionResult.error ||
-      vaultResult.error ||
-      entitlementResult.error ||
-      redemptionResult.error ||
-      subscriptionResult.error;
+    const initialError = vaultResult.error || businessResult.error || accessResult.error;
+    if (initialError) throw initialError;
 
-    if (queryError) throw queryError;
+    const ownedBusinesses = businessResult.data ?? [];
+    const assignments = accessResult.data ?? [];
+    const ownedVaults = (vaultResult.data ?? []).filter(
+      (vault: any) => vault.user_id === userId
+    );
+    const ownedBusinessId = ownedBusinesses.length === 1
+      ? ownedBusinesses[0].id
+      : null;
+    const assignmentByVault = new Map<string, string>();
 
-    setTransactions((transactionResult.data ?? []) as Transaction[]);
-    setVaults((vaultResult.data ?? []) as CashVault[]);
+    for (const assignment of assignments) {
+      if (!assignmentByVault.has(assignment.cash_vault_id)) {
+        assignmentByVault.set(assignment.cash_vault_id, assignment.business_id);
+      }
+    }
+
+    const mappedVaults = (vaultResult.data ?? []).map((vault: any) => {
+      const isOwned = vault.user_id === userId;
+      return {
+        ...vault,
+        is_owned_by_user: isOwned,
+        business_id: isOwned
+          ? ownedBusinessId
+          : assignmentByVault.get(vault.id) ?? null,
+      } as CashVault;
+    });
+
+    const visibleVaultIds = mappedVaults.map((vault) => vault.id);
+    const transactionSelect = `
+      id,
+      user_id,
+      business_id,
+      account_id,
+      cash_vault_id,
+      type,
+      amount,
+      category,
+      description,
+      date,
+      created_at,
+      status,
+      currency,
+      exchange_rate,
+      amount_base,
+      reference,
+      notes,
+      is_deleted,
+      source
+    `;
+
+    let vaultTransactions: Transaction[] = [];
+    if (visibleVaultIds.length > 0) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select(transactionSelect)
+        .in('cash_vault_id', visibleVaultIds)
+        .eq('status', 'completed')
+        .eq('is_deleted', false)
+        .eq('category', 'Cash Vault')
+        .eq('source', 'manual')
+        .in('currency', SUPPORTED_CURRENCIES)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      vaultTransactions = (data ?? []) as Transaction[];
+    }
+
+    // Older owner-created Cash Vault movements may not have a cash_vault_id.
+    // Keep the existing oldest-matching-currency fallback for owners only.
+    let legacyTransactions: Transaction[] = [];
+    if (ownedVaults.length > 0) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select(transactionSelect)
+        .eq('user_id', userId)
+        .is('cash_vault_id', null)
+        .eq('status', 'completed')
+        .eq('is_deleted', false)
+        .eq('category', 'Cash Vault')
+        .eq('source', 'manual')
+        .in('currency', SUPPORTED_CURRENCIES)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      legacyTransactions = (data ?? []) as Transaction[];
+    }
+
+    const transactionMap = new Map<string, Transaction>();
+    for (const transaction of [...vaultTransactions, ...legacyTransactions]) {
+      transactionMap.set(transaction.id, transaction);
+    }
+    const mergedTransactions = [...transactionMap.values()].sort((a, b) => {
+      const dateOrder = b.date.localeCompare(a.date);
+      if (dateOrder !== 0) return dateOrder;
+      return (b.created_at ?? '').localeCompare(a.created_at ?? '');
+    });
+
+    const [entitlementResult, redemptionResult, subscriptionResult] =
+      await Promise.all([
+        supabase
+          .from('user_entitlements')
+          .select('id, entitlement_key, quantity, expires_at')
+          .eq('user_id', userId)
+          .in('entitlement_key', [
+            'additional_cash_vaults',
+            'cash_vault_capacity_units',
+          ]),
+        supabase
+          .from('cash_vault_entitlement_redemptions')
+          .select('entitlement_id, quantity')
+          .eq('user_id', userId),
+        supabase
+          .from('subscriptions')
+          .select('id, plan, status, starts_at, ends_at')
+          .eq('user_id', userId)
+          .eq('status', 'active')
+          .order('starts_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+
+    const secondaryError =
+      entitlementResult.error || redemptionResult.error || subscriptionResult.error;
+    if (secondaryError) throw secondaryError;
+
+    setCurrentUserId(userId);
+    setIsBusinessOwner(ownedBusinesses.length > 0 || ownedVaults.length > 0);
+    setTransactions(mergedTransactions);
+    setVaults(mappedVaults);
     setEntitlements((entitlementResult.data ?? []) as Entitlement[]);
     setRedemptions((redemptionResult.data ?? []) as Redemption[]);
 
-    const currentSubscription =
-      subscriptionResult.data as Subscription | null;
-
+    const currentSubscription = subscriptionResult.data as Subscription | null;
     const subscriptionIsCurrent =
       currentSubscription?.status === 'active' &&
       (!currentSubscription.ends_at ||
         new Date(currentSubscription.ends_at).getTime() > Date.now());
-
     setSubscription(subscriptionIsCurrent ? currentSubscription : null);
 
     setSelectedVaultId((current) => {
-      if (current && vaultResult.data?.some((vault) => vault.id === current)) {
+      if (current && mappedVaults.some((vault) => vault.id === current)) {
         return current;
       }
-
-      return vaultResult.data?.[0]?.id ?? '';
+      return mappedVaults[0]?.id ?? '';
     });
   };
 
@@ -833,6 +914,8 @@ export default function CashVaultPage() {
 
   const activeVault =
     vaults.find((vault) => vault.id === selectedVaultId) ?? null;
+
+  const activeVaultIsOwned = activeVault?.is_owned_by_user === true;
 
   const activeCurrency: Currency = isSupportedCurrency(activeVault?.currency)
     ? activeVault.currency
@@ -975,7 +1058,12 @@ export default function CashVaultPage() {
     const description = cashDescription.trim();
 
     if (!activeVault) {
-      setError('Create a Cash Vault before recording a cash movement.');
+      setError('Select an assigned Cash Vault before recording a cash movement.');
+      return;
+    }
+
+    if (!activeVault.business_id) {
+      setError('This Cash Vault is not linked to a business. Ask the business owner to contact support.');
       return;
     }
 
@@ -1006,6 +1094,7 @@ export default function CashVaultPage() {
       const { data, error: movementError } = await supabase.rpc(
         'record_cash_vault_movement',
         {
+          p_business_id: activeVault.business_id,
           p_cash_vault_id: activeVault.id,
           p_type: cashType,
           p_amount: amount,
@@ -1027,7 +1116,14 @@ export default function CashVaultPage() {
 
       setVaults((current) =>
         current.map((vault) =>
-          vault.id === activeVault.id ? (data.vault as CashVault) : vault
+          vault.id === activeVault.id
+            ? {
+                ...vault,
+                ...(data.vault as Partial<CashVault>),
+                business_id: vault.business_id,
+                is_owned_by_user: vault.is_owned_by_user,
+              }
+            : vault
         )
       );
 
@@ -1047,6 +1143,11 @@ export default function CashVaultPage() {
   }
 
   async function createVault() {
+    if (!isBusinessOwner) {
+      setError('Only the business owner can create Cash Vaults.');
+      return;
+    }
+
     if (!SUPPORTED_CURRENCIES.includes(vaultCurrency)) {
       setError('Only NGN and XOF Cash Vaults are supported.');
       return;
@@ -1104,7 +1205,10 @@ export default function CashVaultPage() {
   }
 
   async function applyPurchasedCapacity() {
-    if (!activeVault) return;
+    if (!activeVault || !activeVaultIsOwned) {
+      setError('Only the business owner can change Cash Vault capacity.');
+      return;
+    }
 
     const units = capacitySteps * CAPACITY_INCREMENT;
 
@@ -1133,7 +1237,14 @@ export default function CashVaultPage() {
 
       setVaults((current) =>
         current.map((vault) =>
-          vault.id === activeVault.id ? (data.vault as CashVault) : vault
+          vault.id === activeVault.id
+            ? {
+                ...vault,
+                ...(data.vault as Partial<CashVault>),
+                business_id: vault.business_id,
+                is_owned_by_user: vault.is_owned_by_user,
+              }
+            : vault
         )
       );
 
@@ -1160,6 +1271,10 @@ export default function CashVaultPage() {
   }
 
   function reviewPurchase(type: PurchaseType) {
+    if (!activeVaultIsOwned) {
+      setError('Only the business owner can purchase Cash Vault features.');
+      return;
+    }
     setError(null);
     setPurchaseNotice(null);
     setPurchaseType(type);
@@ -1341,7 +1456,10 @@ export default function CashVaultPage() {
   }
 
   async function startPaygCheckout() {
-    if (!purchaseType) return;
+    if (!purchaseType || !activeVaultIsOwned) {
+      setError('Only the business owner can make Cash Vault purchases.');
+      return;
+    }
 
     const requiredCustomerFields = [
       customer.firstName,
@@ -1655,7 +1773,10 @@ async function submitCardAuthorization() {
 
 
   async function handlePurchaseContinue() {
-    if (!purchaseType) return;
+    if (!purchaseType || !activeVaultIsOwned) {
+      setError('Only the business owner can manage Cash Vault purchases.');
+      return;
+    }
 
     if (
       purchaseType === 'capacity' &&
@@ -1923,18 +2044,20 @@ async function submitCardAuthorization() {
                   ))}
                 </select>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVaultCurrency('NGN');
-                    setVaultName('');
-                    setVaultModalOpen(true);
-                  }}
-                  className="flex h-11 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50"
-                >
-                  <Plus size={15} />
-                  New vault
-                </button>
+                {activeVaultIsOwned && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVaultCurrency('NGN');
+                      setVaultName('');
+                      setVaultModalOpen(true);
+                    }}
+                    className="flex h-11 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50"
+                  >
+                    <Plus size={15} />
+                    New vault
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2014,6 +2137,12 @@ async function submitCardAuthorization() {
               </div>
             </section>
 
+            {activeVaultIsOwned ? null : (
+              <div className="mb-5 border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-900">
+                You have team access to this Cash Vault. You can view its balance and history and record cash movements. Vault settings and purchases are managed by the business owner.
+              </div>
+            )}
+
             {/* Metrics */}
             <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <VaultMetric
@@ -2044,7 +2173,8 @@ async function submitCardAuthorization() {
               />
             </section>
 
-            {/* Capacity and plan */}
+            {/* Capacity and plan are owner-managed. */}
+            {activeVaultIsOwned && (
             <section className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
               <div className="border border-gray-200 bg-white p-5 sm:p-6">
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
@@ -2226,6 +2356,7 @@ async function submitCardAuthorization() {
                 </div>
               </div>
             </section>
+            )}
 
             {/* Prominent bank-transfer instructions */}
             {paymentDetails && bankTransferReady && pendingPaymentReference && (
@@ -2358,7 +2489,8 @@ async function submitCardAuthorization() {
               </section>
             )}
 
-            {/* Additional vaults */}
+            {/* Additional vault management is owner-only. */}
+            {activeVaultIsOwned && (
             <section className="mb-6 border border-gray-200 bg-white p-5 sm:p-6">
               <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                 <div className="flex items-start gap-3">
@@ -2448,6 +2580,7 @@ async function submitCardAuthorization() {
                 </button>
               </div>
             </section>
+            )}
 
             {/* Activity and side panels */}
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -2494,6 +2627,7 @@ async function submitCardAuthorization() {
                       <MovementRow
                         key={transaction.id}
                         transaction={transaction}
+                        currentUserId={currentUserId}
                       />
                     ))
                   )}
@@ -2677,10 +2811,12 @@ async function submitCardAuthorization() {
                 Start tracking your cash
               </h2>
               <p className="mt-3 max-w-md text-sm leading-6 text-gray-500">
-                Create your first Cash Vault to keep track of physical cash,
-                separate from your bank accounts.
+                {isBusinessOwner
+                  ? 'Create your first Cash Vault to keep track of physical cash, separate from your bank accounts.'
+                  : 'No Cash Vault has been assigned to your team account yet. Ask the business owner to assign a vault to you.'}
               </p>
 
+              {isBusinessOwner && <>
               <div className="mt-6 w-full max-w-sm text-left">
                 <label className="mb-1.5 block text-xs font-medium text-gray-600">
                   Cash Vault name
@@ -2727,6 +2863,7 @@ async function submitCardAuthorization() {
                 <ShieldCheck size={14} />
                 <span>One Cash Vault included with Starter</span>
               </div>
+              </>}
             </div>
           </section>
         ) : (
@@ -2861,7 +2998,7 @@ async function submitCardAuthorization() {
       )}
 
       {/* Create vault modal */}
-      {vaultModalOpen && (
+      {vaultModalOpen && isBusinessOwner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-5 py-6">
           <div className="w-full max-w-md border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
@@ -2950,7 +3087,7 @@ async function submitCardAuthorization() {
       )}
 
       {/* PAYG purchase review */}
-      {purchaseType && !checkoutOpen && (
+      {purchaseType && activeVaultIsOwned && !checkoutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-5 py-6">
           <div className="w-full max-w-md border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
@@ -3125,7 +3262,7 @@ async function submitCardAuthorization() {
       )}
 
       {/* Checkout */}
-      {checkoutOpen && purchaseType && (
+      {checkoutOpen && purchaseType && activeVaultIsOwned && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-5 py-6">
           <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
