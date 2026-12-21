@@ -17,7 +17,7 @@ const appUrl = (
 
 const fromEmail =
   process.env.RESEND_FROM_EMAIL ||
-  'Emmanuel from Monietar <emmanuel@monietar.com.ng>';
+  'Monietar <hello@monietar.com.ng>';
 
 const supabase =
   supabaseUrl && serviceRoleKey
