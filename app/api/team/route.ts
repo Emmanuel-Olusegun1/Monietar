@@ -209,11 +209,18 @@ export async function GET() {
       );
     }
 
-    // 8. Fetch invitation records.
+    // 8. Fetch invitation records, including their assigned roles.
     const { data: invitations, error: invitationError } =
       await supabaseAdmin
         .from('team_invitations')
-        .select('id, email, status, created_at, expires_at')
+        .select(`
+          id,
+          email,
+          status,
+          created_at,
+          expires_at,
+          assistant_role
+        `)
         .eq('business_id', business.id)
         .order('created_at', { ascending: false });
 
