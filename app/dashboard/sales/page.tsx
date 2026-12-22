@@ -1,3 +1,4 @@
+
 'use client';
 
 import {
@@ -72,18 +73,15 @@ interface Sale {
 
 interface Product {
   id: string;
-  user_id: string;
   name: string;
   sku: string | null;
   unit: string | null;
-  cost_price: number | string | null;
   selling_price: number | string | null;
   currency: Currency | null;
   current_stock: number | null;
   reserved_stock: number | null;
   available_stock: number | null;
   is_service: boolean | null;
-  is_active: boolean | null;
 }
 
 interface CartItem {
@@ -96,7 +94,6 @@ interface CartItem {
   isService: boolean;
   unit: string | null;
   availableStock: number | null;
-  costPrice: number | string | null;
 }
 
 interface SaleGroup {
@@ -550,6 +547,10 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+
+  const [businessId, setBusinessId] = useState<string | null>(null);
+  const [canCreateSales, setCanCreateSales] = useState(false);
+
   const [businessProfile, setBusinessProfile] = useState({
     name: 'Your business',
     email: '',
@@ -557,6 +558,7 @@ export default function SalesPage() {
     address: '',
     logoUrl: '',
   });
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -620,174 +622,183 @@ export default function SalesPage() {
     if (!silent) setLoading(true);
     setError(null);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-    if (authError || !user) {
-      setError(
-        authError
-          ? 'We could not verify your account.'
-          : 'You need to be signed in to view your sales.'
-      );
-      setLoading(false);
-      return;
-    }
-
-    const metadata = (user.user_metadata ?? {}) as Record<string, unknown>;
-    const metadataText = (...keys: string[]) => {
-      for (const key of keys) {
-        const value = metadata[key];
-        if (typeof value === 'string' && value.trim()) return value.trim();
+      if (authError || !user) {
+        setError(
+          authError
+            ? 'We could not verify your account.'
+            : 'You need to be signed in to view your sales.'
+        );
+        setLoading(false);
+        return;
       }
-      return '';
-    };
 
-    setBusinessProfile({
-      name:
-        metadataText('business_name', 'company_name', 'store_name', 'full_name', 'name') ||
-        user.email?.split('@')[0] ||
-        'Your business',
-      email: metadataText('business_email') || user.email || '',
-      phone: metadataText('business_phone', 'phone', 'phone_number'),
-      address: metadataText('business_address', 'address'),
-      logoUrl: metadataText('business_logo_url', 'logo_url', 'avatar_url'),
-    });
+      // Resolve the active business and the signed-in user's Sales permissions.
+      // This endpoint supports both business owners and accepted team members.
+      const accessResponse = await fetch('/api/sales/access', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      });
 
-    const [salesResult, productsResult, subscriptionResult] =
-      await Promise.all([
-        supabase
-          .from('sales')
-          .select(`
-            id,
-            user_id,
-            product_id,
-            transaction_id,
-            quantity,
-            unit_price,
-            total_amount,
-            currency,
-            status,
-            sale_date,
-            customer_name,
-            customer_reference,
-            notes,
-            created_at,
-            updated_at,
-            products ( id, name )
-          `)
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false }),
+      const access = await accessResponse.json();
 
-        supabase
-          .from('products')
-          .select(`
-            id,
-            user_id,
-            name,
-            sku,
-            unit,
-            cost_price,
-            selling_price,
-            currency,
-            current_stock,
-            reserved_stock,
-            available_stock,
-            is_service,
-            is_active
-          `)
-          .eq('user_id', user.id)
-          .eq('is_active', true)
-          .order('name', { ascending: true }),
+      if (!accessResponse.ok || !access.businessId) {
+        setBusinessId(null);
+        setCanCreateSales(false);
+        setSales([]);
+        setProducts([]);
+        setError(
+          access.message ||
+            access.error ||
+            'We could not verify your access to this business.'
+        );
+        setLoading(false);
+        return;
+      }
 
-        supabase
-          .from('subscriptions')
-          .select('plan,status,ends_at')
-          .eq('user_id', user.id)
-          .eq('status', 'active')
-          .in('plan', ['growing_merchant', 'borderless_pro'])
-          .gt('ends_at', new Date().toISOString())
-          .limit(1),
+      const resolvedBusinessId = String(access.businessId);
+
+      setBusinessId(resolvedBusinessId);
+      setCanCreateSales(access.canCreateSales === true);
+      setHasPaidPlan(access.hasPaidPlan === true);
+
+      const profile = access.businessProfile ?? {};
+
+      setBusinessProfile({
+        name: profile.name || 'Your business',
+        email: profile.email || '',
+        phone: profile.phone || '',
+        address: profile.address || '',
+        logoUrl: profile.logoUrl || '',
+      });
+
+      // Sales are scoped to the business, not the individual team member.
+      const salesQuery = supabase
+        .from('sales')
+        .select(`
+          id,
+          user_id,
+          product_id,
+          transaction_id,
+          quantity,
+          unit_price,
+          total_amount,
+          currency,
+          status,
+          sale_date,
+          customer_name,
+          customer_reference,
+          notes,
+          created_at,
+          updated_at,
+          products ( id, name )
+        `)
+        .eq('business_id', resolvedBusinessId)
+        .order('created_at', { ascending: false });
+
+      // Product cost prices are intentionally not exposed to the Sales page.
+      // The database trigger captures cost price securely when the sale is recorded.
+      const productsQuery = access.canCreateSales === true
+        ? supabase.rpc('get_sales_products', {
+            p_business_id: resolvedBusinessId,
+          })
+        : Promise.resolve({ data: [], error: null });
+
+      const [salesResult, productsResult] = await Promise.all([
+        salesQuery,
+        productsQuery,
       ]);
 
-    if (salesResult.error) {
-      console.error('Sales load error:', salesResult.error);
-      setError('We could not load your sales.');
+      if (salesResult.error) {
+        console.error('Sales load error:', salesResult.error);
+        setError('We could not load your business sales.');
+        setLoading(false);
+        return;
+      }
+
+      if (productsResult.error) {
+        console.error('Sales product load error:', productsResult.error);
+        setError('We could not load products available for recording sales.');
+        setLoading(false);
+        return;
+      }
+
+      const normalizedSales = (salesResult.data ?? []).reduce<Sale[]>(
+        (result, sale: any) => {
+          const productRelation = Array.isArray(sale.products)
+            ? sale.products[0]
+            : sale.products;
+
+          const currency = normalizeCurrency(sale.currency);
+          if (!currency) return result;
+
+          result.push({
+            id: String(sale.id),
+            user_id: String(sale.user_id),
+            product_id: sale.product_id ?? null,
+            transaction_id: sale.transaction_id ?? null,
+            product_name: productRelation?.name ?? 'Unlinked product',
+            quantity: toNumber(sale.quantity),
+            unit_price: toNumber(sale.unit_price),
+            total_amount: toNumber(sale.total_amount),
+            currency,
+            status: sale.status ?? 'Completed',
+            sale_date: String(sale.sale_date ?? ''),
+            customer_name: sale.customer_name ?? null,
+            customer_reference: sale.customer_reference ?? null,
+            notes: sale.notes ?? null,
+            created_at: String(sale.created_at ?? ''),
+            updated_at: String(sale.updated_at ?? ''),
+          });
+
+          return result;
+        },
+        []
+      );
+
+     const normalizedProducts: Product[] = (
+  (productsResult.data ?? []) as any[]
+).reduce(
+  (result: Product[], product: any) => {
+    const currency = normalizeCurrency(product.currency);
+    if (!currency) return result;
+
+    result.push({
+      id: String(product.id),
+      name: String(product.name),
+      sku: product.sku ?? null,
+      unit: product.unit ?? null,
+      selling_price: product.selling_price ?? null,
+      currency,
+      current_stock: product.current_stock ?? null,
+      reserved_stock: product.reserved_stock ?? null,
+      available_stock: product.available_stock ?? null,
+      is_service: product.is_service ?? null,
+    });
+
+    return result;
+  },
+  []
+);
+
+      setSales(normalizedSales);
+      setProducts(normalizedProducts);
       setLoading(false);
-      return;
-    }
-
-    if (productsResult.error) {
-      console.error('Products load error:', productsResult.error);
-      setError('We could not load your inventory.');
+    } catch (loadError) {
+      console.error('Sales page load error:', loadError);
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : 'We could not load your business sales.'
+      );
       setLoading(false);
-      return;
     }
-
-    const normalizedSales = (salesResult.data ?? []).reduce<Sale[]>(
-      (result, sale: any) => {
-        const productRelation = Array.isArray(sale.products)
-          ? sale.products[0]
-          : sale.products;
-
-        const currency = normalizeCurrency(sale.currency);
-        if (!currency) return result;
-
-        result.push({
-          id: String(sale.id),
-          user_id: String(sale.user_id),
-          product_id: sale.product_id ?? null,
-          transaction_id: sale.transaction_id ?? null,
-          product_name: productRelation?.name ?? 'Unlinked product',
-          quantity: toNumber(sale.quantity),
-          unit_price: toNumber(sale.unit_price),
-          total_amount: toNumber(sale.total_amount),
-          currency,
-          status: sale.status ?? 'Completed',
-          sale_date: String(sale.sale_date ?? ''),
-          customer_name: sale.customer_name ?? null,
-          customer_reference: sale.customer_reference ?? null,
-          notes: sale.notes ?? null,
-          created_at: String(sale.created_at ?? ''),
-          updated_at: String(sale.updated_at ?? ''),
-        });
-
-        return result;
-      },
-      []
-    );
-
-    const normalizedProducts = (productsResult.data ?? []).reduce<Product[]>(
-      (result, product) => {
-        const currency = normalizeCurrency(product.currency);
-        if (!currency) return result;
-
-        result.push({
-          id: String(product.id),
-          user_id: String(product.user_id),
-          name: String(product.name),
-          sku: product.sku ?? null,
-          unit: product.unit ?? null,
-          cost_price: product.cost_price ?? null,
-          selling_price: product.selling_price ?? null,
-          currency,
-          current_stock: product.current_stock ?? null,
-          reserved_stock: product.reserved_stock ?? null,
-          available_stock: product.available_stock ?? null,
-          is_service: product.is_service ?? null,
-          is_active: product.is_active ?? null,
-        });
-
-        return result;
-      },
-      []
-    );
-
-    setSales(normalizedSales);
-    setProducts(normalizedProducts);
-    setHasPaidPlan(Boolean(subscriptionResult.data?.[0]));
-    setLoading(false);
   }, [supabase]);
 
   useEffect(() => {
@@ -840,6 +851,13 @@ export default function SalesPage() {
   }
 
   function openSaleForm() {
+    if (!canCreateSales || !businessId) {
+      setSaleFormError(
+        'You do not have permission to record sales for this business.'
+      );
+      return;
+    }
+
     setError(null);
     setSaleFormError(null);
     setOpenSaleMenu(null);
@@ -888,6 +906,13 @@ export default function SalesPage() {
   function addCartItem() {
     setSaleFormError(null);
 
+    if (!canCreateSales) {
+      setSaleFormError(
+        'You do not have permission to record sales for this business.'
+      );
+      return;
+    }
+
     if (!selectedProduct) {
       setSaleFormError('Select a product from your inventory.');
       return;
@@ -933,13 +958,6 @@ export default function SalesPage() {
       return;
     }
 
-    if (!selectedProduct.is_service && selectedProduct.cost_price === null) {
-      setSaleFormError(
-        'Add a cost price to this inventory product before recording a sale.'
-      );
-      return;
-    }
-
     const existing = cartItems.find(
       (item) => item.productId === selectedProduct.id
     );
@@ -981,7 +999,6 @@ export default function SalesPage() {
           isService: Boolean(selectedProduct.is_service),
           unit: selectedProduct.unit,
           availableStock: selectedProductStock,
-          costPrice: selectedProduct.cost_price,
         },
       ]);
     }
@@ -1011,6 +1028,13 @@ export default function SalesPage() {
     event.preventDefault();
     setSaleFormError(null);
     setError(null);
+
+    if (!canCreateSales || !businessId) {
+      setSaleFormError(
+        'You do not have permission to record sales for this business.'
+      );
+      return;
+    }
 
     if (cartItems.length === 0) {
       setSaleFormError('Add at least one product to this sale.');
@@ -1048,13 +1072,6 @@ export default function SalesPage() {
         quantity > item.availableStock
       ) {
         setSaleFormError(`There is not enough stock for ${item.productName}.`);
-        return;
-      }
-
-      if (!item.isService && item.costPrice === null) {
-        setSaleFormError(
-          `Add a cost price to ${item.productName} before recording this sale.`
-        );
         return;
       }
     }
@@ -1416,8 +1433,6 @@ export default function SalesPage() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(36, 36, width - 72, height - 72);
 
-    // Soft brand mark behind the invoice content. The actual business logo is
-    // used when the account has one; otherwise a business-name monogram is used.
     drawLogo(width / 2 - 190, height / 2 - 190, 380, 0.055);
 
     ctx.fillStyle = primary;
@@ -2268,7 +2283,8 @@ export default function SalesPage() {
       setCheckoutBusy(false);
     }
   }
-    return (
+
+  return (
     <div className="min-h-screen bg-[#f1f1f1] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
       <div className="mx-auto max-w-[1600px]">
         <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
@@ -2344,14 +2360,16 @@ export default function SalesPage() {
               />
             </div>
 
-            <button
-              type="button"
-              onClick={openSaleForm}
-              className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800"
-            >
-              <Plus size={17} />
-              Record sale
-            </button>
+            {canCreateSales && (
+              <button
+                type="button"
+                onClick={openSaleForm}
+                className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800"
+              >
+                <Plus size={17} />
+                Record sale
+              </button>
+            )}
           </div>
         </div>
 
@@ -2516,7 +2534,7 @@ export default function SalesPage() {
                         fill="url(#sales-revenue-fill)"
                         activeDot={{ r: 4 }}
                       />
-                    </AreaChart>
+</AreaChart>
                   </ResponsiveContainer>
                 </div>
               )}
@@ -2951,14 +2969,16 @@ export default function SalesPage() {
                 </p>
               </div>
               <div className="divide-y divide-gray-100">
-                <button
-                  type="button"
-                  onClick={openSaleForm}
-                  className="flex w-full items-center justify-between px-5 py-4 text-left text-sm text-gray-700 transition hover:bg-[#fafafa]"
-                >
-                  <span>Record a sale</span>
-                  <Plus size={16} className="text-gray-400" />
-                </button>
+                {canCreateSales && (
+                  <button
+                    type="button"
+                    onClick={openSaleForm}
+                    className="flex w-full items-center justify-between px-5 py-4 text-left text-sm text-gray-700 transition hover:bg-[#fafafa]"
+                  >
+                    <span>Record a sale</span>
+                    <Plus size={16} className="text-gray-400" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2992,13 +3012,13 @@ export default function SalesPage() {
                     Live sales data
                   </p>
                   <p className="text-xs text-gray-500">
-                    Connected to your account
+                    Connected to your business
                   </p>
                 </div>
               </div>
               <p className="text-xs leading-5 text-gray-500">
-                Sales shown here come directly from your Monietar sales records
-                and are filtered to your account and selected currency.
+                Sales shown here come directly from your Monietar business
+                records and are filtered to your business and selected currency.
               </p>
             </section>
           </aside>
@@ -3006,7 +3026,7 @@ export default function SalesPage() {
 
         <div className="mt-6 border-t border-gray-200 pt-5">
           <div className="flex flex-col gap-2 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
-            <p>Sales are linked directly to your account.</p>
+            <p>Sales are linked directly to your business.</p>
             <p className="text-gray-400">
               Revenue is calculated from completed {selectedCurrency} purchases
               only.
@@ -3454,7 +3474,11 @@ export default function SalesPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={recordingSale || cartItems.length === 0}
+                  disabled={
+                    !canCreateSales ||
+                    recordingSale ||
+                    cartItems.length === 0
+                  }
                   className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {recordingSale && (
