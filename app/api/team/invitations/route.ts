@@ -19,20 +19,41 @@ const MODULES = [
   'sales',
   'transactions',
   'reports',
-];
+] as const;
+
+type ModuleKey = (typeof MODULES)[number];
+
+type ModulePermission = {
+  module: ModuleKey;
+  can_view: boolean;
+  can_create: boolean;
+  can_update: boolean;
+  can_delete: boolean;
+};
+
+const ROLES = [
+  'Shop Attendant',
+  'Cashier',
+  'Inventory Manager',
+  'Accountant',
+  'Manager',
+  'Custom',
+] as const;
+
+type AssistantRole = (typeof ROLES)[number];
 
 const escapeHtml = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#039;',
-      })[character] || character,
-  );
+  value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#039;',
+    };
+
+    return entities[character] || character;
+  });
 
 const jsonError = (message: string, status: number) =>
   NextResponse.json({ message }, { status });
@@ -42,6 +63,78 @@ const isValidUuid = (value: unknown): value is string =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+
+function isAssistantRole(value: unknown): value is AssistantRole {
+  return (
+    typeof value === 'string' &&
+    ROLES.includes(value as AssistantRole)
+  );
+}
+
+/**
+ * Validate the complete six-module permission configuration.
+ * Each module must appear exactly once and every permission
+ * flag must be an explicit boolean.
+ */
+function validatePermissions(
+  value: unknown,
+): ModulePermission[] | null {
+  if (!Array.isArray(value) || value.length !== MODULES.length) {
+    return null;
+  }
+
+  const seen = new Set<string>();
+  const normalized: ModulePermission[] = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+
+    const permission = item as Record<string, unknown>;
+
+    if (
+      typeof permission.module !== 'string' ||
+      !MODULES.includes(permission.module as ModuleKey) ||
+      seen.has(permission.module)
+    ) {
+      return null;
+    }
+
+    const flags = [
+      'can_view',
+      'can_create',
+      'can_update',
+      'can_delete',
+    ] as const;
+
+    for (const flag of flags) {
+      if (typeof permission[flag] !== 'boolean') {
+        return null;
+      }
+    }
+
+    seen.add(permission.module);
+
+    normalized.push({
+      module: permission.module as ModuleKey,
+      can_view: permission.can_view as boolean,
+      can_create: permission.can_create as boolean,
+      can_update: permission.can_update as boolean,
+      can_delete: permission.can_delete as boolean,
+    });
+  }
+
+  if (seen.size !== MODULES.length) {
+    return null;
+  }
+
+  // Store permissions in a consistent module order.
+  return MODULES.map(
+    (module) =>
+      normalized.find((item) => item.module === module)!,
+  );
+}
 
 /**
  * Checks whether a user already belongs to any business.
@@ -55,8 +148,14 @@ async function hasBusinessMembership(userId: string) {
     .limit(1);
 
   if (error) {
-    console.error('[Team Invitation] Membership lookup failed:', error);
-    throw new Error('Could not verify the invited account membership.');
+    console.error(
+      '[Team Invitation] Membership lookup failed:',
+      error,
+    );
+
+    throw new Error(
+      'Could not verify the invited account membership.',
+    );
   }
 
   return Boolean(data?.length);
@@ -73,13 +172,18 @@ async function removeUnconfirmedOrphanUser(userId: string) {
   } = await supabaseAdmin.auth.admin.getUserById(userId);
 
   if (userError) {
-    // The Auth user may already have been deleted.
     if (userError.message?.toLowerCase().includes('not found')) {
       return;
     }
 
-    console.error('[Team Invitation] Auth user lookup failed:', userError);
-    throw new Error('Could not verify the expired invitation account.');
+    console.error(
+      '[Team Invitation] Auth user lookup failed:',
+      userError,
+    );
+
+    throw new Error(
+      'Could not verify the expired invitation account.',
+    );
   }
 
   if (!user) return;
@@ -100,7 +204,9 @@ async function removeUnconfirmedOrphanUser(userId: string) {
       deleteUserError,
     );
 
-    throw new Error('Could not clear the expired invitation account.');
+    throw new Error(
+      'Could not clear the expired invitation account.',
+    );
   }
 }
 
@@ -114,7 +220,6 @@ async function clearExpiredInvitations(
 ) {
   const now = new Date().toISOString();
 
-  // First mark overdue pending invitations as expired.
   let expiryQuery = supabaseAdmin
     .from('team_invitations')
     .update({
@@ -140,7 +245,6 @@ async function clearExpiredInvitations(
     throw new Error('Could not update expired invitations.');
   }
 
-  // Fetch expired invitations to clean up.
   let expiredQuery = supabaseAdmin
     .from('team_invitations')
     .select('id, auth_user_id')
@@ -151,8 +255,10 @@ async function clearExpiredInvitations(
     expiredQuery = expiredQuery.eq('email', email);
   }
 
-  const { data: expiredInvitations, error: expiredError } =
-    await expiredQuery;
+  const {
+    data: expiredInvitations,
+    error: expiredError,
+  } = await expiredQuery;
 
   if (expiredError) {
     console.error(
@@ -160,7 +266,9 @@ async function clearExpiredInvitations(
       expiredError,
     );
 
-    throw new Error('Could not retrieve expired invitations.');
+    throw new Error(
+      'Could not retrieve expired invitations.',
+    );
   }
 
   for (const invitation of expiredInvitations ?? []) {
@@ -181,7 +289,9 @@ async function clearExpiredInvitations(
         deleteError,
       );
 
-      throw new Error('Could not remove an expired invitation.');
+      throw new Error(
+        'Could not remove an expired invitation.',
+      );
     }
   }
 }
@@ -191,13 +301,14 @@ async function clearExpiredInvitations(
  * and verifies the required subscription.
  */
 async function getEligibleBusiness(userId: string) {
-  const { data: business, error: businessError } = await supabaseAdmin
-    .from('businesses')
-    .select('id, name')
-    .eq('owner_id', userId)
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
+  const { data: business, error: businessError } =
+    await supabaseAdmin
+      .from('businesses')
+      .select('id, name')
+      .eq('owner_id', userId)
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle();
 
   if (businessError) {
     console.error(
@@ -211,19 +322,22 @@ async function getEligibleBusiness(userId: string) {
   if (!business) {
     return {
       business: null,
-      error: 'You must have an active registered business to manage invitations.',
+      error:
+        'You must have an active registered business to manage invitations.',
     };
   }
 
-  const { data: subscriptions, error: subscriptionError } =
-    await supabaseAdmin
-      .from('subscriptions')
-      .select('id, plan, status, starts_at, ends_at')
-      .eq('user_id', userId)
-      .eq('status', 'active')
-      .in('plan', ['growing_merchant', 'borderless_pro'])
-      .order('created_at', { ascending: false })
-      .limit(10);
+  const {
+    data: subscriptions,
+    error: subscriptionError,
+  } = await supabaseAdmin
+    .from('subscriptions')
+    .select('id, plan, status, starts_at, ends_at')
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .in('plan', ['growing_merchant', 'borderless_pro'])
+    .order('created_at', { ascending: false })
+    .limit(10);
 
   if (subscriptionError) {
     console.error(
@@ -236,17 +350,22 @@ async function getEligibleBusiness(userId: string) {
 
   const now = Date.now();
 
-  const eligibleSubscription = subscriptions?.some((subscription) => {
-    const startsAt = subscription.starts_at
-      ? new Date(subscription.starts_at).getTime()
-      : 0;
+  const eligibleSubscription = subscriptions?.some(
+    (subscription) => {
+      const startsAt = subscription.starts_at
+        ? new Date(subscription.starts_at).getTime()
+        : 0;
 
-    const endsAt = subscription.ends_at
-      ? new Date(subscription.ends_at).getTime()
-      : null;
+      const endsAt = subscription.ends_at
+        ? new Date(subscription.ends_at).getTime()
+        : null;
 
-    return startsAt <= now && (endsAt === null || endsAt > now);
-  });
+      return (
+        startsAt <= now &&
+        (endsAt === null || endsAt > now)
+      );
+    },
+  );
 
   if (!eligibleSubscription) {
     return {
@@ -261,6 +380,13 @@ async function getEligibleBusiness(userId: string) {
 
 /**
  * Create and send a team invitation.
+ *
+ * Request body:
+ * {
+ *   email: string,
+ *   role: AssistantRole,
+ *   permissions: ModulePermission[]
+ * }
  */
 export async function POST(request: Request) {
   let invitationId: string | null = null;
@@ -295,7 +421,11 @@ export async function POST(request: Request) {
       );
     }
 
-    let body: { email?: unknown };
+    let body: {
+      email?: unknown;
+      role?: unknown;
+      permissions?: unknown;
+    };
 
     try {
       body = await request.json();
@@ -313,7 +443,26 @@ export async function POST(request: Request) {
     }
 
     if (email === user.email?.toLowerCase()) {
-      return jsonError('You cannot invite your own account.', 400);
+      return jsonError(
+        'You cannot invite your own account.',
+        400,
+      );
+    }
+
+    if (!isAssistantRole(body.role)) {
+      return jsonError(
+        'Select a valid assistant role.',
+        400,
+      );
+    }
+
+    const permissions = validatePermissions(body.permissions);
+
+    if (!permissions) {
+      return jsonError(
+        'The permission configuration is invalid. Please review all six modules and try again.',
+        400,
+      );
     }
 
     const { business, error: businessAccessError } =
@@ -321,7 +470,8 @@ export async function POST(request: Request) {
 
     if (businessAccessError || !business) {
       return jsonError(
-        businessAccessError || 'Business access could not be verified.',
+        businessAccessError ||
+          'Business access could not be verified.',
         403,
       );
     }
@@ -329,14 +479,16 @@ export async function POST(request: Request) {
     // Clear expired invitations for this email before checking duplicates.
     await clearExpiredInvitations(business.id, email);
 
-    const { data: existingInvitation, error: existingError } =
-      await supabaseAdmin
-        .from('team_invitations')
-        .select('id')
-        .eq('business_id', business.id)
-        .eq('email', email)
-        .eq('status', 'pending')
-        .maybeSingle();
+    const {
+      data: existingInvitation,
+      error: existingError,
+    } = await supabaseAdmin
+      .from('team_invitations')
+      .select('id')
+      .eq('business_id', business.id)
+      .eq('email', email)
+      .eq('status', 'pending')
+      .maybeSingle();
 
     if (existingError) {
       console.error(
@@ -344,7 +496,10 @@ export async function POST(request: Request) {
         existingError,
       );
 
-      return jsonError('We could not verify this invitation.', 500);
+      return jsonError(
+        'We could not verify this invitation.',
+        500,
+      );
     }
 
     if (existingInvitation) {
@@ -354,23 +509,27 @@ export async function POST(request: Request) {
       );
     }
 
-    // Create the pending invitation.
+    // Create the pending invitation with its assigned role and permissions.
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000,
     ).toISOString();
 
-    const { data: invitation, error: invitationError } =
-      await supabaseAdmin
-        .from('team_invitations')
-        .insert({
-          business_id: business.id,
-          email,
-          invited_by: user.id,
-          status: 'pending',
-          expires_at: expiresAt,
-        })
-        .select('id')
-        .single();
+    const {
+      data: invitation,
+      error: invitationError,
+    } = await supabaseAdmin
+      .from('team_invitations')
+      .insert({
+        business_id: business.id,
+        email,
+        invited_by: user.id,
+        status: 'pending',
+        expires_at: expiresAt,
+        assistant_role: body.role,
+        permissions,
+      })
+      .select('id')
+      .single();
 
     if (invitationError || !invitation) {
       console.error(
@@ -395,20 +554,25 @@ export async function POST(request: Request) {
       siteUrl,
     );
 
-    redirectTo.searchParams.set('invitation', invitation.id);
+    redirectTo.searchParams.set(
+      'invitation',
+      invitation.id,
+    );
 
-    const { data: inviteData, error: inviteError } =
-      await supabaseAdmin.auth.admin.generateLink({
-        type: 'invite',
-        email,
-        options: {
-          redirectTo: redirectTo.toString(),
-          data: {
-            invitation_id: invitation.id,
-            account_type: 'team_assistant',
-          },
+    const {
+      data: inviteData,
+      error: inviteError,
+    } = await supabaseAdmin.auth.admin.generateLink({
+      type: 'invite',
+      email,
+      options: {
+        redirectTo: redirectTo.toString(),
+        data: {
+          invitation_id: invitation.id,
+          account_type: 'team_assistant',
         },
-      });
+      },
+    });
 
     if (
       inviteError ||
@@ -466,6 +630,8 @@ export async function POST(request: Request) {
     }
 
     const safeBusinessName = escapeHtml(business.name);
+    const safeRole = escapeHtml(body.role);
+
     const invitationLink = escapeHtml(
       inviteData.properties.action_link,
     );
@@ -505,17 +671,27 @@ export async function POST(request: Request) {
                 on Monietar as a team assistant.
               </p>
 
+              <div style="margin:22px 0;padding:18px 20px;border-left:3px solid #79b58a;background:#293029;">
+                <p style="margin:0;color:#aeb7ac;font-size:12px;letter-spacing:1px;text-transform:uppercase;">
+                  Assigned role
+                </p>
+
+                <p style="margin:7px 0 0;color:#ffffff;font-size:18px;font-weight:bold;">
+                  ${safeRole}
+                </p>
+              </div>
+
               <p style="margin:18px 0 0;color:#c6ccc4;font-size:16px;line-height:1.8;">
                 Monietar helps businesses maintain clearer financial records.
-                As a team assistant, you'll be able to work with the modules
-                and Cash Vaults assigned to you by the business owner.
+                Your access to business modules and Cash Vaults will be
+                determined by the permissions assigned by the business owner.
               </p>
 
               <div style="margin:28px 0;padding:20px;border-left:3px solid #79b58a;background:#293029;">
                 <p style="margin:0;color:#ffffff;font-size:15px;line-height:1.7;">
                   This invitation is for a new Monietar account and expires in
-                  seven days. Your access will begin only after you complete
-                  registration and accept the invitation.
+                  seven days. Your business access will begin only after you
+                  complete registration and accept the invitation.
                 </p>
               </div>
 
@@ -590,6 +766,7 @@ export async function POST(request: Request) {
         invitation: {
           id: invitation.id,
           email,
+          role: body.role,
           status: 'pending',
           expires_at: expiresAt,
         },
@@ -597,7 +774,10 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (error) {
-    console.error('[Team Invitation] Unexpected error:', error);
+    console.error(
+      '[Team Invitation] Unexpected error:',
+      error,
+    );
 
     if (invitedUserId) {
       await supabaseAdmin.auth.admin.deleteUser(invitedUserId);
@@ -663,18 +843,21 @@ export async function DELETE(request: Request) {
 
     if (businessAccessError || !business) {
       return jsonError(
-        businessAccessError || 'Business access could not be verified.',
+        businessAccessError ||
+          'Business access could not be verified.',
         403,
       );
     }
 
-    const { data: invitation, error: invitationError } =
-      await supabaseAdmin
-        .from('team_invitations')
-        .select('id, auth_user_id, status, expires_at')
-        .eq('id', invitationId)
-        .eq('business_id', business.id)
-        .maybeSingle();
+    const {
+      data: invitation,
+      error: invitationError,
+    } = await supabaseAdmin
+      .from('team_invitations')
+      .select('id, auth_user_id, status, expires_at')
+      .eq('id', invitationId)
+      .eq('business_id', business.id)
+      .maybeSingle();
 
     if (invitationError) {
       console.error(
@@ -682,7 +865,10 @@ export async function DELETE(request: Request) {
         invitationError,
       );
 
-      return jsonError('We could not verify this invitation.', 500);
+      return jsonError(
+        'We could not verify this invitation.',
+        500,
+      );
     }
 
     if (!invitation) {
@@ -728,7 +914,9 @@ export async function DELETE(request: Request) {
 
     if (invitation.auth_user_id) {
       try {
-        await removeUnconfirmedOrphanUser(invitation.auth_user_id);
+        await removeUnconfirmedOrphanUser(
+          invitation.auth_user_id,
+        );
       } catch (error) {
         console.error(
           '[Team Invitation] Expired account cleanup failed:',
