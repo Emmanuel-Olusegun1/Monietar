@@ -7,7 +7,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Eye,
@@ -33,7 +33,6 @@ type InvitationUser = {
 
 export default function VerifyInvitePage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
 
   const [initializing, setInitializing] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -50,14 +49,13 @@ export default function VerifyInvitePage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const supabase = createClient();
-
   const initialize = useCallback(async () => {
     setInitializing(true);
     setError('');
 
     try {
-      const id = searchParams.get('invitation');
+      const params = new URLSearchParams(window.location.search);
+      const id = params.get('invitation');
 
       if (!id) {
         throw new Error(
@@ -67,9 +65,9 @@ export default function VerifyInvitePage() {
 
       setInvitationId(id);
 
-      // Supabase invite tokens may arrive in the URL fragment.
-      // The fragment is not sent to the server, so we must read it
-      // explicitly in the browser.
+      const supabase = createClient();
+
+      // Read the invitation tokens from the URL fragment.
       const hash = window.location.hash.replace(/^#/, '');
       const hashParams = new URLSearchParams(hash);
 
@@ -91,18 +89,14 @@ export default function VerifyInvitePage() {
           });
 
         if (sessionError) {
-          console.error(
-            'INVITATION_SESSION_ERROR:',
-            sessionError
-          );
+          console.error('INVITATION_SESSION_ERROR:', sessionError);
 
           throw new Error(
             'Your invitation session could not be verified. The link may have expired or already been used. Please request a new invitation.'
           );
         }
 
-        // Remove sensitive tokens from the visible URL after
-        // Supabase has established the session.
+        // Remove sensitive tokens from the visible URL.
         window.history.replaceState(
           window.history.state,
           '',
@@ -110,17 +104,13 @@ export default function VerifyInvitePage() {
         );
       }
 
-      // Verify the authenticated user after setting the session.
       const {
         data: { user },
         error: userError,
       } = await supabase.auth.getUser();
 
       if (userError || !user) {
-        console.error(
-          'INVITATION_USER_ERROR:',
-          userError
-        );
+        console.error('INVITATION_USER_ERROR:', userError);
 
         throw new Error(
           'We could not verify your invitation session. Please open the latest invitation link from your email.'
@@ -144,10 +134,7 @@ export default function VerifyInvitePage() {
       setPhone(metadata.phone || '');
 
     } catch (err) {
-      console.error(
-        'INVITATION_INITIALIZATION_ERROR:',
-        err
-      );
+      console.error('INVITATION_INITIALIZATION_ERROR:', err);
 
       setError(
         err instanceof Error
@@ -157,7 +144,7 @@ export default function VerifyInvitePage() {
     } finally {
       setInitializing(false);
     }
-  }, [searchParams, supabase]);
+  }, []);
 
   useEffect(() => {
     initialize();
@@ -170,7 +157,9 @@ export default function VerifyInvitePage() {
     setSuccess('');
 
     if (!invitationId) {
-      setError('Your invitation could not be identified. Please reopen the invitation link.');
+      setError(
+        'Your invitation could not be identified. Please reopen the invitation link.'
+      );
       return;
     }
 
@@ -192,7 +181,8 @@ export default function VerifyInvitePage() {
     setSubmitting(true);
 
     try {
-      // Confirm that the invitation session is still active.
+      const supabase = createClient();
+
       const {
         data: { user },
         error: userError,
@@ -215,7 +205,6 @@ export default function VerifyInvitePage() {
         );
       }
 
-      // Set the assistant's password and profile metadata.
       const { error: updateError } =
         await supabase.auth.updateUser({
           password,
@@ -233,7 +222,6 @@ export default function VerifyInvitePage() {
         throw updateError;
       }
 
-      // Register the assistant as a member of the owner's business.
       const response = await fetch(
         '/api/team/invitations/accept',
         {
@@ -262,17 +250,13 @@ export default function VerifyInvitePage() {
         'Your account has been set up successfully. Redirecting you to Monietar...'
       );
 
-      // Give the success message a moment to display.
       window.setTimeout(() => {
         router.replace('/dashboard/overview');
         router.refresh();
       }, 1200);
 
     } catch (err) {
-      console.error(
-        'INVITATION_ACCEPTANCE_ERROR:',
-        err
-      );
+      console.error('INVITATION_ACCEPTANCE_ERROR:', err);
 
       setError(
         err instanceof Error
@@ -333,7 +317,6 @@ export default function VerifyInvitePage() {
             {error && (
               <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-
                 <p className="text-sm leading-6 text-red-700">
                   {error}
                 </p>
@@ -343,7 +326,6 @@ export default function VerifyInvitePage() {
             {success && (
               <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#cfe4d3] bg-[#f0f8f1] px-4 py-3">
                 <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#43865a]" />
-
                 <p className="text-sm leading-6 text-[#356d46]">
                   {success}
                 </p>
@@ -353,10 +335,7 @@ export default function VerifyInvitePage() {
             <form onSubmit={handleSubmit} className="space-y-5">
 
               <div>
-                <label
-                  htmlFor="email"
-                  className="mb-2 block text-sm font-medium text-[#343a34]"
-                >
+                <label htmlFor="email" className="mb-2 block text-sm font-medium text-[#343a34]">
                   Email address
                 </label>
 
@@ -374,10 +353,7 @@ export default function VerifyInvitePage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="name"
-                  className="mb-2 block text-sm font-medium text-[#343a34]"
-                >
+                <label htmlFor="name" className="mb-2 block text-sm font-medium text-[#343a34]">
                   Full name
                 </label>
 
@@ -394,10 +370,7 @@ export default function VerifyInvitePage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="phone"
-                  className="mb-2 block text-sm font-medium text-[#343a34]"
-                >
+                <label htmlFor="phone" className="mb-2 block text-sm font-medium text-[#343a34]">
                   Phone number
                   <span className="ml-1 font-normal text-[#929892]">
                     (optional)
@@ -416,10 +389,7 @@ export default function VerifyInvitePage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="password"
-                  className="mb-2 block text-sm font-medium text-[#343a34]"
-                >
+                <label htmlFor="password" className="mb-2 block text-sm font-medium text-[#343a34]">
                   Create password
                 </label>
 
@@ -452,10 +422,7 @@ export default function VerifyInvitePage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="confirmPassword"
-                  className="mb-2 block text-sm font-medium text-[#343a34]"
-                >
+                <label htmlFor="confirmPassword" className="mb-2 block text-sm font-medium text-[#343a34]">
                   Confirm password
                 </label>
 
@@ -464,9 +431,7 @@ export default function VerifyInvitePage() {
                     id="confirmPassword"
                     type={showConfirmPassword ? 'text' : 'password'}
                     value={confirmPassword}
-                    onChange={(event) =>
-                      setConfirmPassword(event.target.value)
-                    }
+                    onChange={(event) => setConfirmPassword(event.target.value)}
                     placeholder="Enter your password again"
                     required
                     autoComplete="new-password"
@@ -475,14 +440,8 @@ export default function VerifyInvitePage() {
 
                   <button
                     type="button"
-                    onClick={() =>
-                      setShowConfirmPassword(!showConfirmPassword)
-                    }
-                    aria-label={
-                      showConfirmPassword
-                        ? 'Hide password'
-                        : 'Show password'
-                    }
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#858c85] transition hover:text-[#43865a]"
                   >
                     {showConfirmPassword ? (
@@ -528,6 +487,7 @@ export default function VerifyInvitePage() {
                 </Link>
               </p>
             </div>
+
           </div>
         </div>
       </div>
