@@ -7,7 +7,11 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Bell, ChevronDown, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { sidebarNavigation } from '@/config/sidebar.config';
+import {
+  sidebarNavigation,
+  type Plan as SidebarPlan,
+} from '@/config/sidebar.config';
+
 import { useSidebar } from '@/context/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
 
@@ -90,7 +94,7 @@ const getUserName = (
 
     if (emailName) {
       return emailName
-        .replace(/[._-]+/g, ' ')
+        .replace(/[.\_-]+/g, ' ')
         .replace(/\b\w/g, (letter) => letter.toUpperCase());
     }
   }
@@ -211,7 +215,25 @@ export default function Sidebar() {
   }, []);
 
   const planConfig = PLAN_CONFIG[plan];
+
   const initials = getInitials(userName);
+
+  // Convert the subscription plan into the sidebar
+  // configuration's lowercase plan format.
+  const sidebarPlan = plan
+    .toLowerCase()
+    .replace(/_/g, '-') as SidebarPlan;
+
+  // Only display navigation items available on the
+  // user's current subscription plan.
+  const visibleNavigation = sidebarNavigation
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) =>
+        item.plans.includes(sidebarPlan)
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
 
   const handleNavigate = (href: string) => {
     setMobileOpen(false);
@@ -223,9 +245,11 @@ export default function Sidebar() {
     pathname.startsWith(`${NOTIFICATIONS_HREF}/`);
 
   // Prevent a duplicate Notifications link if it is
-  // already present in sidebarNavigation.
+  // already present in the sidebar configuration.
   const hasNotificationsLink = sidebarNavigation.some((section) =>
-    section.items.some((item) => item.href === NOTIFICATIONS_HREF)
+    section.items.some(
+      (item) => item.href === NOTIFICATIONS_HREF
+    )
   );
 
   return (
@@ -309,7 +333,7 @@ export default function Sidebar() {
             ${collapsed ? 'px-2' : 'px-4'}
           `}
         >
-          {sidebarNavigation.map((section) => (
+          {visibleNavigation.map((section) => (
             <div
               key={section.title}
               className="mb-7 last:mb-0"

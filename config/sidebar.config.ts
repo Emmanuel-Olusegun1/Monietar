@@ -5,7 +5,6 @@ import {
   Home,
   Wallet,
   Landmark,
-  Package,
   ShoppingBag,
   FileText,
   Settings,
@@ -15,6 +14,7 @@ import {
   BrainCircuit,
   Boxes,
   CreditCard,
+  Users,
 } from 'lucide-react';
 
 export type Plan =
@@ -89,9 +89,7 @@ export const sidebarNavigation: NavigationGroup[] = [
         name: 'Dual Currency',
         href: '/dashboard/dual-currency',
         icon: Globe2,
-        plans: [
-          'borderless-pro',
-        ],
+        plans: ['borderless-pro'],
       },
     ],
   },
@@ -118,6 +116,15 @@ export const sidebarNavigation: NavigationGroup[] = [
           'borderless-pro',
         ],
       },
+      {
+        name: 'Team Management',
+        href: '/dashboard/team',
+        icon: Users,
+        plans: [
+          'growing-merchant',
+          'borderless-pro',
+        ],
+      },
     ],
   },
 
@@ -137,9 +144,7 @@ export const sidebarNavigation: NavigationGroup[] = [
         name: 'AI CFO',
         href: '/dashboard/ai',
         icon: BrainCircuit,
-        plans: [
-          'borderless-pro',
-        ],
+        plans: ['borderless-pro'],
       },
     ],
   },
