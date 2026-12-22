@@ -6,10 +6,8 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
-  Clock3,
   Crown,
   Mail,
-  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -22,8 +20,33 @@ import {
   UserPlus,
   Building2,
   CircleHelp,
+  Trash2,
+  Eye,
+  Pencil,
+  FilePlus2,
+  FileX,
+  Settings2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+
+const MODULES = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'cash_vault', label: 'Cash Vault' },
+  { key: 'inventory', label: 'Inventory' },
+  { key: 'sales', label: 'Sales' },
+  { key: 'transactions', label: 'Transactions' },
+  { key: 'reports', label: 'Reports' },
+] as const;
+
+type ModuleKey = (typeof MODULES)[number]['key'];
+
+type ModulePermission = {
+  module: ModuleKey;
+  can_view: boolean;
+  can_create: boolean;
+  can_update: boolean;
+  can_delete: boolean;
+};
 
 type TeamMember = {
   id: string;
@@ -38,6 +61,7 @@ type TeamMember = {
     name: string;
     currency: string;
   }[];
+  permissions: ModulePermission[];
 };
 
 type TeamInvitation = {
@@ -73,6 +97,45 @@ const EMPTY_DATA: TeamData = {
   plan: '',
 };
 
+const ACTIONS = [
+  { key: 'can_view', label: 'View', icon: Eye },
+  { key: 'can_create', label: 'Create', icon: FilePlus2 },
+  { key: 'can_update', label: 'Update', icon: Pencil },
+  { key: 'can_delete', label: 'Delete', icon: FileX },
+] as const;
+
+type PermissionAction = (typeof ACTIONS)[number]['key'];
+
+function createDefaultPermissions(): ModulePermission[] {
+  return MODULES.map(({ key }) => ({
+    module: key,
+    can_view: false,
+    can_create: false,
+    can_update: false,
+    can_delete: false,
+  }));
+}
+
+function normalizePermissions(
+  permissions?: Partial<ModulePermission>[] | null,
+): ModulePermission[] {
+  const defaults = createDefaultPermissions();
+
+  return defaults.map((defaultPermission) => {
+    const existing = permissions?.find(
+      (permission) => permission.module === defaultPermission.module,
+    );
+
+    return {
+      module: defaultPermission.module,
+      can_view: existing?.can_view === true,
+      can_create: existing?.can_create === true,
+      can_update: existing?.can_update === true,
+      can_delete: existing?.can_delete === true,
+    };
+  });
+}
+
 function getInitials(name: string) {
   return name
     .trim()
@@ -85,11 +148,26 @@ function getInitials(name: string) {
 function formatDate(value: string | null) {
   if (!value) return 'Not available';
 
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return 'Not available';
+
   return new Intl.DateTimeFormat('en-NG', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-  }).format(new Date(value));
+  }).format(date);
+}
+
+function getInvitationStatus(invitation: TeamInvitation) {
+  if (
+    invitation.status === 'pending' &&
+    new Date(invitation.expires_at).getTime() <= Date.now()
+  ) {
+    return 'expired';
+  }
+
+  return invitation.status;
 }
 
 function MetricCard({
@@ -149,7 +227,7 @@ export default function TeamManagementPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<'members' | 'invitations'>(
-    'members'
+    'members',
   );
 
   const [search, setSearch] = useState('');
@@ -158,11 +236,18 @@ export default function TeamManagementPage() {
   const [sendingInvite, setSendingInvite] = useState(false);
 
   const [selectedMember, setSelectedMember] = useState<TeamMember | null>(
-    null
+    null,
   );
   const [assignmentOpen, setAssignmentOpen] = useState(false);
   const [selectedVaultIds, setSelectedVaultIds] = useState<string[]>([]);
+  const [selectedPermissions, setSelectedPermissions] = useState<
+    ModulePermission[]
+  >(createDefaultPermissions);
   const [savingAssignments, setSavingAssignments] = useState(false);
+
+  const [deletingInvitationId, setDeletingInvitationId] = useState<
+    string | null
+  >(null);
 
   const loadTeam = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -188,16 +273,21 @@ export default function TeamManagementPage() {
       setData({
         ...EMPTY_DATA,
         ...result,
-        members: result.members ?? [],
+        members: (result.members ?? []).map((member: TeamMember) => ({
+          ...member,
+          vaults: member.vaults ?? [],
+          permissions: normalizePermissions(member.permissions),
+        })),
         invitations: result.invitations ?? [],
         vaults: result.vaults ?? [],
       });
     } catch (loadError) {
       console.error('Team data loading failed:', loadError);
+
       setError(
         loadError instanceof Error
           ? loadError.message
-          : 'We could not load your team.'
+          : 'We could not load your team.',
       );
     } finally {
       setLoading(false);
@@ -210,8 +300,19 @@ export default function TeamManagementPage() {
   }, [loadTeam]);
 
   const pendingInvitations = useMemo(
-    () => data.invitations.filter((item) => item.status === 'pending'),
-    [data.invitations]
+    () =>
+      data.invitations.filter(
+        (item) => getInvitationStatus(item) === 'pending',
+      ),
+    [data.invitations],
+  );
+
+  const expiredInvitations = useMemo(
+    () =>
+      data.invitations.filter(
+        (item) => getInvitationStatus(item) === 'expired',
+      ),
+    [data.invitations],
   );
 
   const filteredMembers = useMemo(() => {
@@ -222,7 +323,7 @@ export default function TeamManagementPage() {
     return data.members.filter(
       (member) =>
         member.name.toLowerCase().includes(query) ||
-        member.email.toLowerCase().includes(query)
+        member.email.toLowerCase().includes(query),
     );
   }, [data.members, search]);
 
@@ -232,7 +333,7 @@ export default function TeamManagementPage() {
     if (!query) return data.invitations;
 
     return data.invitations.filter((invitation) =>
-      invitation.email.toLowerCase().includes(query)
+      invitation.email.toLowerCase().includes(query),
     );
   }, [data.invitations, search]);
 
@@ -269,7 +370,7 @@ export default function TeamManagementPage() {
       setError(
         inviteError instanceof Error
           ? inviteError.message
-          : 'The invitation could not be sent.'
+          : 'The invitation could not be sent.',
       );
     } finally {
       setSendingInvite(false);
@@ -279,6 +380,7 @@ export default function TeamManagementPage() {
   function openAssignments(member: TeamMember) {
     setSelectedMember(member);
     setSelectedVaultIds(member.vaults.map((vault) => vault.id));
+    setSelectedPermissions(normalizePermissions(member.permissions));
     setAssignmentOpen(true);
   }
 
@@ -286,7 +388,42 @@ export default function TeamManagementPage() {
     setSelectedVaultIds((current) =>
       current.includes(vaultId)
         ? current.filter((id) => id !== vaultId)
-        : [...current, vaultId]
+        : [...current, vaultId],
+    );
+  }
+
+  function togglePermission(
+    module: ModuleKey,
+    action: PermissionAction,
+  ) {
+    setSelectedPermissions((current) =>
+      current.map((permission) =>
+        permission.module === module
+          ? {
+              ...permission,
+              [action]: !permission[action],
+            }
+          : permission,
+      ),
+    );
+  }
+
+  function toggleModuleActions(
+    module: ModuleKey,
+    enabled: boolean,
+  ) {
+    setSelectedPermissions((current) =>
+      current.map((permission) =>
+        permission.module === module
+          ? {
+              ...permission,
+              can_view: enabled,
+              can_create: enabled,
+              can_update: enabled,
+              can_delete: enabled,
+            }
+          : permission,
+      ),
     );
   }
 
@@ -304,28 +441,79 @@ export default function TeamManagementPage() {
         body: JSON.stringify({
           member_user_id: selectedMember.user_id,
           cash_vault_ids: selectedVaultIds,
+          permissions: selectedPermissions,
         }),
       });
 
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || 'Could not update vault access.');
+        throw new Error(
+          result.message || 'Could not update assistant permissions.',
+        );
       }
 
       setAssignmentOpen(false);
       setSelectedMember(null);
-      setNotice('Cash Vault access has been updated.');
+      setNotice('Assistant permissions and Cash Vault access have been updated.');
 
       await loadTeam(true);
     } catch (assignmentError) {
       setError(
         assignmentError instanceof Error
           ? assignmentError.message
-          : 'Could not update Cash Vault access.'
+          : 'Could not update assistant permissions.',
       );
     } finally {
       setSavingAssignments(false);
+    }
+  }
+
+  async function deleteExpiredInvitation(invitation: TeamInvitation) {
+    const status = getInvitationStatus(invitation);
+
+    if (status !== 'expired') return;
+
+    const confirmed = window.confirm(
+      `Delete the expired invitation for ${invitation.email}? This action cannot be undone.`,
+    );
+
+    if (!confirmed) return;
+
+    setDeletingInvitationId(invitation.id);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch('/api/team/invitations', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          invitation_id: invitation.id,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || 'Could not delete the expired invitation.',
+        );
+      }
+
+      setNotice(
+        `The expired invitation for ${invitation.email} has been deleted. You can invite this email again.`,
+      );
+
+      await loadTeam(true);
+    } catch (deleteError) {
+      setError(
+        deleteError instanceof Error
+          ? deleteError.message
+          : 'Could not delete the expired invitation.',
+      );
+    } finally {
+      setDeletingInvitationId(null);
     }
   }
 
@@ -347,8 +535,8 @@ export default function TeamManagementPage() {
             </h1>
 
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-500">
-              Manage your team, invite assistants, and control which Cash
-              Vaults they can access.
+              Manage your team, invite assistants, and control which business
+              modules and Cash Vaults they can access.
             </p>
           </div>
 
@@ -419,14 +607,16 @@ export default function TeamManagementPage() {
             <div>
               <p className="text-xs text-gray-500">Your business</p>
               <p className="mt-0.5 text-sm font-semibold text-gray-950">
-                {loading ? 'Loading business...' : data.business.name || 'Your business'}
+                {loading
+                  ? 'Loading business...'
+                  : data.business.name || 'Your business'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-start border border-emerald-200 bg-emerald-50 px-3 py-2 sm:self-auto">
             <Crown size={15} className="text-emerald-800" />
-            <span className="text-xs font-medium text-emerald-900">
+            <span className="text-xs font-medium capitalize text-emerald-900">
               {data.plan
                 ? data.plan.replace(/_/g, ' ')
                 : 'Eligible subscription required'}
@@ -468,12 +658,12 @@ export default function TeamManagementPage() {
 
               <div>
                 <h2 className="text-sm font-semibold text-gray-950">
-                  Controlled team access
+                  Granular module permissions
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-gray-500">
-                  Assistants can only view and record movements in Cash Vaults
-                  assigned to them. Your business settings and financial
-                  controls remain under your authority.
+                  Choose which modules each assistant can access and which
+                  actions they can perform. Permissions are configured
+                  separately for every assistant.
                 </p>
               </div>
             </div>
@@ -565,7 +755,7 @@ export default function TeamManagementPage() {
           ) : activeTab === 'members' ? (
             filteredMembers.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-left">
+                <table className="w-full min-w-[820px] text-left">
                   <thead>
                     <tr className="border-b border-gray-200 bg-[#fafafa]">
                       <th className="px-6 py-3 text-xs font-medium text-gray-500">
@@ -575,13 +765,13 @@ export default function TeamManagementPage() {
                         Role
                       </th>
                       <th className="px-6 py-3 text-xs font-medium text-gray-500">
-                        Cash Vault access
+                        Module access
+                      </th>
+                      <th className="px-6 py-3 text-xs font-medium text-gray-500">
+                        Cash Vaults
                       </th>
                       <th className="px-6 py-3 text-xs font-medium text-gray-500">
                         Joined
-                      </th>
-                      <th className="px-6 py-3 text-xs font-medium text-gray-500">
-                        Status
                       </th>
                       <th className="px-6 py-3 text-right text-xs font-medium text-gray-500">
                         Action
@@ -590,70 +780,81 @@ export default function TeamManagementPage() {
                   </thead>
 
                   <tbody>
-                    {filteredMembers.map((member) => (
-                      <tr
-                        key={member.id}
-                        className="border-b border-gray-100 last:border-0 hover:bg-gray-50/70"
-                      >
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-emerald-100 bg-emerald-50 text-xs font-semibold text-emerald-900">
-                              {getInitials(member.name || member.email)}
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium text-gray-900">
-                                {member.name || 'Team assistant'}
-                              </p>
-                              <p className="mt-0.5 text-xs text-gray-500">
-                                {member.email}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
+                    {filteredMembers.map((member) => {
+                      const enabledModules = normalizePermissions(
+                        member.permissions,
+                      ).filter((permission) => permission.can_view).length;
 
-                        <td className="px-6 py-4 text-sm text-gray-600">
-                          Assistant
-                        </td>
+                      return (
+                        <tr
+                          key={member.id}
+                          className="border-b border-gray-100 last:border-0 hover:bg-gray-50/70"
+                        >
+                          <td className="px-6 py-4">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-emerald-100 bg-emerald-50 text-xs font-semibold text-emerald-900">
+                                {getInitials(member.name || member.email)}
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-gray-900">
+                                  {member.name || 'Team assistant'}
+                                </p>
+                                <p className="mt-0.5 text-xs text-gray-500">
+                                  {member.email}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
 
-                        <td className="px-6 py-4">
-                          <div className="flex flex-wrap gap-1.5">
-                            {member.vaults?.length ? (
-                              member.vaults.map((vault) => (
-                                <span
-                                  key={vault.id}
-                                  className="border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-600"
-                                >
-                                  {vault.name}
+                          <td className="px-6 py-4 text-sm text-gray-600">
+                            Assistant
+                          </td>
+
+                          <td className="px-6 py-4">
+                            <span className="text-sm font-medium text-gray-800">
+                              {enabledModules} of {MODULES.length}
+                            </span>
+                            <p className="mt-0.5 text-xs text-gray-400">
+                              Modules enabled
+                            </p>
+                          </td>
+
+                          <td className="px-6 py-4">
+                            <div className="flex flex-wrap gap-1.5">
+                              {member.vaults?.length ? (
+                                member.vaults.map((vault) => (
+                                  <span
+                                    key={vault.id}
+                                    className="border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-600"
+                                  >
+                                    {vault.name}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-xs text-gray-400">
+                                  No vault assigned
                                 </span>
-                              ))
-                            ) : (
-                              <span className="text-xs text-gray-400">
-                                No vault assigned
-                              </span>
-                            )}
-                          </div>
-                        </td>
+                              )}
+                            </div>
+                          </td>
 
-                        <td className="px-6 py-4 text-xs text-gray-500">
-                          {formatDate(member.accepted_at)}
-                        </td>
+                          <td className="px-6 py-4 text-xs text-gray-500">
+                            {formatDate(member.accepted_at)}
+                          </td>
 
-                        <td className="px-6 py-4">
-                          <StatusBadge status="active" />
-                        </td>
-
-                        <td className="px-6 py-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openAssignments(member)}
-                            className="inline-flex items-center gap-2 border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-emerald-800 hover:text-emerald-900"
-                          >
-                            Manage access
-                            <ChevronDown size={13} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openAssignments(member)}
+                              className="inline-flex items-center gap-2 border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-emerald-800 hover:text-emerald-900"
+                            >
+                              Manage access
+                              <ChevronDown size={13} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -664,13 +865,15 @@ export default function TeamManagementPage() {
                 </div>
 
                 <h3 className="text-sm font-semibold text-gray-900">
-                  {search ? 'No matching team members' : 'Build your business team'}
+                  {search
+                    ? 'No matching team members'
+                    : 'Build your business team'}
                 </h3>
 
                 <p className="mt-2 max-w-sm text-sm leading-6 text-gray-500">
                   {search
                     ? 'Try another name or email address.'
-                    : 'Invite an assistant to help record cash movements and manage the Cash Vaults you assign to them.'}
+                    : 'Invite an assistant to help manage your business. You can control their module permissions and Cash Vault access.'}
                 </p>
 
                 {!search && (
@@ -687,7 +890,7 @@ export default function TeamManagementPage() {
             )
           ) : filteredInvitations.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left">
+              <table className="w-full min-w-[760px] text-left">
                 <thead>
                   <tr className="border-b border-gray-200 bg-[#fafafa]">
                     <th className="px-6 py-3 text-xs font-medium text-gray-500">
@@ -702,31 +905,80 @@ export default function TeamManagementPage() {
                     <th className="px-6 py-3 text-xs font-medium text-gray-500">
                       Status
                     </th>
+                    <th className="px-6 py-3 text-right text-xs font-medium text-gray-500">
+                      Action
+                    </th>
                   </tr>
                 </thead>
 
                 <tbody>
-                  {filteredInvitations.map((invitation) => (
-                    <tr
-                      key={invitation.id}
-                      className="border-b border-gray-100 last:border-0"
-                    >
-                      <td className="px-6 py-4 text-sm font-medium text-gray-800">
-                        {invitation.email}
-                      </td>
-                      <td className="px-6 py-4 text-xs text-gray-500">
-                        {formatDate(invitation.created_at)}
-                      </td>
-                      <td className="px-6 py-4 text-xs text-gray-500">
-                        {formatDate(invitation.expires_at)}
-                      </td>
-                      <td className="px-6 py-4">
-                        <StatusBadge status={invitation.status} />
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredInvitations.map((invitation) => {
+                    const status = getInvitationStatus(invitation);
+                    const isDeleting =
+                      deletingInvitationId === invitation.id;
+
+                    return (
+                      <tr
+                        key={invitation.id}
+                        className="border-b border-gray-100 last:border-0"
+                      >
+                        <td className="px-6 py-4 text-sm font-medium text-gray-800">
+                          {invitation.email}
+                        </td>
+
+                        <td className="px-6 py-4 text-xs text-gray-500">
+                          {formatDate(invitation.created_at)}
+                        </td>
+
+                        <td className="px-6 py-4 text-xs text-gray-500">
+                          {formatDate(invitation.expires_at)}
+                        </td>
+
+                        <td className="px-6 py-4">
+                          <StatusBadge status={status} />
+                        </td>
+
+                        <td className="px-6 py-4 text-right">
+                          {status === 'expired' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                deleteExpiredInvitation(invitation)
+                              }
+                              disabled={isDeleting}
+                              className="inline-flex items-center gap-2 border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isDeleting ? (
+                                <Loader2
+                                  size={13}
+                                  className="animate-spin"
+                                />
+                              ) : (
+                                <Trash2 size={13} />
+                              )}
+                              {isDeleting ? 'Deleting...' : 'Delete'}
+                            </button>
+                          ) : (
+                            <span className="text-xs text-gray-400">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+
+              {expiredInvitations.length > 0 && (
+                <div className="border-t border-gray-200 bg-[#fafafa] px-6 py-3">
+                  <p className="text-xs leading-5 text-gray-500">
+                    Expired invitations can be deleted to clear them from your
+                    list. Once deleted, you can invite the same email address
+                    again.
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex min-h-64 flex-col items-center justify-center px-6 py-12 text-center">
@@ -756,9 +1008,7 @@ export default function TeamManagementPage() {
 
         {/* Footer guidance */}
         <div className="mt-6 flex flex-col gap-2 border-t border-gray-200 pt-5 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            Team access is controlled by the business owner.
-          </p>
+          <p>Team access is controlled by the business owner.</p>
           <a
             href="/dashboard/help"
             className="inline-flex items-center gap-1.5 text-emerald-900 hover:underline"
@@ -826,9 +1076,9 @@ export default function TeamManagementPage() {
                     className="mt-0.5 shrink-0 text-emerald-900"
                   />
                   <p className="text-xs leading-5 text-gray-600">
-                    Assistants only receive access to the Cash Vaults you
-                    assign. They cannot manage your subscription, business
-                    settings, or team permissions.
+                    After accepting, you can assign module permissions and
+                    Cash Vault access individually. Assistants cannot manage
+                    your subscription, business settings, or team permissions.
                   </p>
                 </div>
               </div>
@@ -866,17 +1116,17 @@ export default function TeamManagementPage() {
         </div>
       )}
 
-      {/* Cash Vault assignment modal */}
+      {/* Module permissions and Cash Vault assignment modal */}
       {assignmentOpen && selectedMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg border border-gray-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-4">
+          <div className="flex max-h-[94vh] w-full max-w-4xl flex-col border border-gray-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 sm:px-6">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-emerald-900">
-                  Access permissions
+                  Assistant access control
                 </p>
                 <h2 className="mt-1 text-lg font-semibold text-gray-950">
-                  Manage Cash Vault access
+                  Manage permissions
                 </h2>
                 <p className="mt-1 text-xs text-gray-500">
                   {selectedMember.name || selectedMember.email}
@@ -894,98 +1144,251 @@ export default function TeamManagementPage() {
               </button>
             </div>
 
-            <div className="p-5">
-              <p className="mb-4 text-sm leading-6 text-gray-500">
-                Select the Cash Vaults this assistant is allowed to access.
-                They will only be able to record movements in the selected
-                vaults.
-              </p>
+            <div className="overflow-y-auto p-5 sm:p-6">
+              {/* Module permissions */}
+              <section>
+                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Settings2 size={17} className="text-emerald-900" />
+                      <h3 className="text-sm font-semibold text-gray-950">
+                        Module permissions
+                      </h3>
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-gray-500">
+                      Choose the actions this assistant can perform in each
+                      module.
+                    </p>
+                  </div>
 
-              {data.vaults.length > 0 ? (
-                <div className="space-y-2">
-                  {data.vaults.map((vault) => {
-                    const checked = selectedVaultIds.includes(vault.id);
-
-                    return (
-                      <label
-                        key={vault.id}
-                        className={`flex cursor-pointer items-center justify-between border p-4 transition ${
-                          checked
-                            ? 'border-emerald-800 bg-emerald-50/50'
-                            : 'border-gray-200 hover:bg-gray-50'
-                        }`}
-                      >
-                        <span className="flex items-center gap-3">
-                          <span className="flex h-9 w-9 items-center justify-center border border-gray-200 bg-white">
-                            <Wallet
-                              size={17}
-                              className="text-emerald-900"
-                            />
-                          </span>
-                          <span>
-                            <span className="block text-sm font-medium text-gray-900">
-                              {vault.name}
-                            </span>
-                            <span className="mt-0.5 block text-xs text-gray-500">
-                              {vault.currency}
-                            </span>
-                          </span>
-                        </span>
-
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleVault(vault.id)}
-                          className="h-4 w-4 accent-emerald-900"
-                        />
-                      </label>
-                    );
-                  })}
+                  <p className="text-xs text-gray-400">
+                    Permissions are independent per module.
+                  </p>
                 </div>
-              ) : (
-                <div className="border border-gray-200 bg-[#f8f8f8] px-4 py-8 text-center">
-                  <Wallet
-                    size={22}
-                    className="mx-auto text-gray-400"
+
+                <div className="overflow-x-auto border border-gray-200">
+                  <table className="w-full min-w-[620px] text-left">
+                    <thead>
+                      <tr className="border-b border-gray-200 bg-[#fafafa]">
+                        <th className="px-4 py-3 text-xs font-medium text-gray-500">
+                          Module
+                        </th>
+
+                        {ACTIONS.map((action) => (
+                          <th
+                            key={action.key}
+                            className="px-3 py-3 text-center text-xs font-medium text-gray-500"
+                          >
+                            {action.label}
+                          </th>
+                        ))}
+
+                        <th className="px-3 py-3 text-right text-xs font-medium text-gray-500">
+                          All
+                        </th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {MODULES.map((module) => {
+                        const permission = selectedPermissions.find(
+                          (item) => item.module === module.key,
+                        );
+
+                        const allEnabled = ACTIONS.every(
+                          (action) => permission?.[action.key] === true,
+                        );
+
+                        return (
+                          <tr
+                            key={module.key}
+                            className="border-b border-gray-100 last:border-0 hover:bg-gray-50/70"
+                          >
+                            <td className="px-4 py-3">
+                              <span className="text-sm font-medium text-gray-800">
+                                {module.label}
+                              </span>
+                            </td>
+
+                            {ACTIONS.map((action) => {
+                              const checked =
+                                permission?.[action.key] === true;
+
+                              return (
+                                <td
+                                  key={action.key}
+                                  className="px-3 py-3 text-center"
+                                >
+                                  <label className="inline-flex cursor-pointer items-center justify-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        togglePermission(
+                                          module.key,
+                                          action.key,
+                                        )
+                                      }
+                                      aria-label={`${action.label} permission for ${module.label}`}
+                                      className="h-4 w-4 accent-emerald-900"
+                                    />
+                                  </label>
+                                </td>
+                              );
+                            })}
+
+                            <td className="px-3 py-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleModuleActions(
+                                    module.key,
+                                    !allEnabled,
+                                  )
+                                }
+                                className="text-xs font-medium text-emerald-900 hover:underline"
+                              >
+                                {allEnabled ? 'Clear' : 'All'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="mt-2 text-xs leading-5 text-gray-400">
+                  View controls access to module information. Create, Update
+                  and Delete control the corresponding actions.
+                </p>
+              </section>
+
+              {/* Cash Vault assignments */}
+              <section className="mt-8 border-t border-gray-200 pt-6">
+                <div className="mb-4">
+                  <div className="flex items-center gap-2">
+                    <Wallet size={17} className="text-emerald-900" />
+                    <h3 className="text-sm font-semibold text-gray-950">
+                      Cash Vault assignments
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-gray-500">
+                    Separately select the Cash Vaults this assistant is
+                    allowed to access.
+                  </p>
+                </div>
+
+                {data.vaults.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {data.vaults.map((vault) => {
+                      const checked = selectedVaultIds.includes(vault.id);
+
+                      return (
+                        <label
+                          key={vault.id}
+                          className={`flex cursor-pointer items-center justify-between border p-4 transition ${
+                            checked
+                              ? 'border-emerald-800 bg-emerald-50/50'
+                              : 'border-gray-200 hover:bg-gray-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3">
+                            <span className="flex h-9 w-9 items-center justify-center border border-gray-200 bg-white">
+                              <Wallet
+                                size={17}
+                                className="text-emerald-900"
+                              />
+                            </span>
+                            <span>
+                              <span className="block text-sm font-medium text-gray-900">
+                                {vault.name}
+                              </span>
+                              <span className="mt-0.5 block text-xs text-gray-500">
+                                {vault.currency}
+                              </span>
+                            </span>
+                          </span>
+
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleVault(vault.id)}
+                            className="h-4 w-4 accent-emerald-900"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="border border-gray-200 bg-[#f8f8f8] px-4 py-8 text-center">
+                    <Wallet
+                      size={22}
+                      className="mx-auto text-gray-400"
+                    />
+                    <p className="mt-3 text-sm font-medium text-gray-800">
+                      No Cash Vaults available
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">
+                      Create a Cash Vault before assigning access.
+                    </p>
+                  </div>
+                )}
+              </section>
+
+              {/* Permission summary */}
+              <div className="mt-6 border border-emerald-100 bg-emerald-50/50 p-4">
+                <div className="flex items-start gap-2">
+                  <ShieldCheck
+                    size={17}
+                    className="mt-0.5 shrink-0 text-emerald-900"
                   />
-                  <p className="mt-3 text-sm font-medium text-gray-800">
-                    No Cash Vaults available
-                  </p>
-                  <p className="mt-1 text-xs text-gray-500">
-                    Create a Cash Vault before assigning access.
-                  </p>
+                  <div>
+                    <p className="text-xs font-semibold text-emerald-950">
+                      Access configuration
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-gray-600">
+                      {selectedPermissions.filter((item) => item.can_view)
+                        .length}{' '}
+                      of {MODULES.length} modules have View access, and{' '}
+                      {selectedVaultIds.length} Cash Vault
+                      {selectedVaultIds.length === 1 ? '' : 's'} assigned.
+                      Changes will be saved together.
+                    </p>
+                  </div>
                 </div>
-              )}
-
-              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setAssignmentOpen(false)}
-                  disabled={savingAssignments}
-                  className="h-10 border border-gray-300 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="button"
-                  onClick={saveAssignments}
-                  disabled={savingAssignments}
-                  className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  {savingAssignments ? (
-                    <>
-                      <Loader2 size={15} className="animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    <>
-                      Save access
-                      <Check size={15} />
-                    </>
-                  )}
-                </button>
               </div>
+            </div>
+
+            {/* Modal actions */}
+            <div className="flex flex-col-reverse gap-2 border-t border-gray-200 bg-white px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+              <button
+                type="button"
+                onClick={() => setAssignmentOpen(false)}
+                disabled={savingAssignments}
+                className="h-10 border border-gray-300 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={saveAssignments}
+                disabled={savingAssignments}
+                className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {savingAssignments ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    Save permissions
+                    <Check size={15} />
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
