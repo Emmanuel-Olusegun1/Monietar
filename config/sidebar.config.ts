@@ -112,6 +112,7 @@ export const sidebarNavigation: NavigationGroup[] = [
         href: '/dashboard/inventory',
         icon: Boxes,
         plans: [
+          'retail-starter',
           'growing-merchant',
           'borderless-pro',
         ],
