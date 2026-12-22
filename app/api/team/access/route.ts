@@ -140,7 +140,10 @@ export async function POST(request: NextRequest) {
       const permission = item as Record<string, unknown>;
 
       if (!isPermissionModule(permission.module)) {
-        return jsonError('An invalid permission module was provided.', 400);
+        return jsonError(
+          'An invalid permission module was provided.',
+          400
+        );
       }
 
       if (receivedModules.has(permission.module)) {
@@ -450,6 +453,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 11. Insert new assistant module permissions.
+    // granted_by is required by the database schema.
     const newPermissionRows = permissions.map((permission) => ({
       business_id: business.id,
       member_user_id: memberUserId,
@@ -458,6 +463,7 @@ export async function POST(request: NextRequest) {
       can_create: permission.can_create,
       can_update: permission.can_update,
       can_delete: permission.can_delete,
+      granted_by: user.id,
       updated_at: new Date().toISOString(),
     }));
 
@@ -486,6 +492,7 @@ export async function POST(request: NextRequest) {
                   can_create: permission.can_create,
                   can_update: permission.can_update,
                   can_delete: permission.can_delete,
+                  granted_by: user.id,
                   updated_at: new Date().toISOString(),
                 })
               )
