@@ -116,11 +116,12 @@ export async function GET() {
     }
 
     // 5. Fetch the business Cash Vaults.
-    const { data: vaults, error: vaultError } = await supabaseAdmin
-      .from('cash_vaults')
-      .select('id, name, currency')
-      .eq('business_id', business.id)
-      .order('created_at', { ascending: true });
+   const { data: vaults, error: vaultError } = await supabaseAdmin
+  .from('cash_vaults')
+  .select('id, user_id, name, currency')
+  .eq('user_id', user.id)
+  .in('currency', ['NGN', 'XOF'])
+  .order('created_at', { ascending: true });
 
     if (vaultError) {
       console.error('[Team API] Cash Vault lookup failed:', vaultError);
