@@ -38,7 +38,9 @@ export default async function AssistantLayout({
   }
 
   return (
-    <AssistantDashboardShell>
+    <AssistantDashboardShell
+      initialAccess={result.context}
+    >
       {children}
     </AssistantDashboardShell>
   );

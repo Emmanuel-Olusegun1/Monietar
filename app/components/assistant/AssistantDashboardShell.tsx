@@ -30,28 +30,24 @@ import {
 } from 'next/navigation';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 import { createClient } from '@/lib/supabase/client';
 
-import type { ReactNode } from 'react';
-
-type Module =
-  | 'overview'
-  | 'cash_vault'
-  | 'inventory'
-  | 'sales'
-  | 'transactions'
-  | 'reports';
+import type {
+  AssistantAccessContext,
+  AssistantModule,
+} from '@/lib/assistant/access';
 
 type Permission = {
-  module: Module;
+  module: AssistantModule;
   can_view: boolean;
 };
 
 type NavigationItem = {
   label: string;
   href: string;
-  module: Module;
+  module: AssistantModule;
   icon: typeof LayoutDashboard;
 };
 
@@ -126,17 +122,28 @@ function getDisplayName(
 
 export default function AssistantDashboardShell({
   children,
+  initialAccess,
 }: {
   children: ReactNode;
+  initialAccess: AssistantAccessContext;
 }) {
-  // Keep one Supabase client instance for this component.
   const supabase = useMemo(() => createClient(), []);
 
   const pathname = usePathname();
   const router = useRouter();
 
-  const [permissions, setPermissions] = useState<Permission[]>([]);
-  const [businessName, setBusinessName] = useState('');
+  const [permissions, setPermissions] = useState<Permission[]>(
+    () =>
+      initialAccess.permissions.map((permission) => ({
+        module: permission.module,
+        can_view: permission.can_view,
+      }))
+  );
+
+  const [businessName] = useState(
+    initialAccess.businessName || 'Business workspace'
+  );
+
   const [assistantName, setAssistantName] = useState('Assistant');
   const [email, setEmail] = useState('');
 
@@ -176,74 +183,15 @@ export default function AssistantDashboardShell({
         return;
       }
 
-      const { data: memberships, error: membershipError } =
-        await supabase
-          .from('business_members')
-          .select('business_id, is_owner, accepted_at')
-          .eq('user_id', user.id)
-          .eq('is_owner', false)
-          .not('accepted_at', 'is', null)
-          .limit(2);
+      // Business membership, business status and module permissions
+      // have already been verified securely by the server layout.
+      const loadedPermissions: Permission[] =
+        initialAccess.permissions.map((permission) => ({
+          module: permission.module,
+          can_view: permission.can_view,
+        }));
 
-      if (membershipError) throw membershipError;
-
-      if (!memberships?.length) {
-        throw new Error(
-          'Your assistant account does not have an accepted business membership.'
-        );
-      }
-
-      if (memberships.length > 1) {
-        throw new Error(
-          'Your account has multiple business memberships. Please contact the business owner.'
-        );
-      }
-
-      const businessId = memberships[0].business_id;
-
-      const { data: business, error: businessError } =
-        await supabase
-          .from('businesses')
-          .select('id, name, is_active')
-          .eq('id', businessId)
-          .eq('is_active', true)
-          .maybeSingle();
-
-      if (businessError) throw businessError;
-
-      if (!business) {
-        throw new Error(
-          'The business workspace is no longer active.'
-        );
-      }
-
-      const { data: permissionRows, error: permissionError } =
-        await supabase
-          .from('business_member_permissions')
-          .select('module, can_view')
-          .eq('business_id', businessId)
-          .eq('member_user_id', user.id);
-
-      if (permissionError) throw permissionError;
-
-      const loadedPermissions = (
-        permissionRows || []
-      ) as Permission[];
-
-      setBusinessName(business.name || 'Business workspace');
       setPermissions(loadedPermissions);
-
-      const overviewAllowed = loadedPermissions.some(
-        (permission) =>
-          permission.module === 'overview' &&
-          permission.can_view
-      );
-
-      if (!overviewAllowed) {
-        throw new Error(
-          'Your business owner has not granted you access to the Overview.'
-        );
-      }
 
       const currentItem = NAVIGATION.find(
         (item) => item.href === pathname
@@ -258,6 +206,7 @@ export default function AssistantDashboardShell({
 
         if (!allowed) {
           router.replace('/assistant/overview');
+          return;
         }
       }
 
@@ -275,13 +224,14 @@ export default function AssistantDashboardShell({
           } = await supabase
             .from('cash_vault_access')
             .select('cash_vault_id')
-            .eq('business_id', businessId)
+            .eq('business_id', initialAccess.businessId)
             .eq('member_user_id', user.id);
 
           if (assignmentError) throw assignmentError;
 
           if (!assignments?.length) {
             router.replace('/assistant/overview');
+            return;
           }
         }
       }
@@ -299,7 +249,12 @@ export default function AssistantDashboardShell({
     } finally {
       setLoading(false);
     }
-  }, [supabase, router, pathname]);
+  }, [
+    supabase,
+    router,
+    pathname,
+    initialAccess,
+  ]);
 
   useEffect(() => {
     loadAccess();
