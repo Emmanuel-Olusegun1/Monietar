@@ -172,7 +172,7 @@ export default function AssistantDashboardShell({
       setEmail(user.email || '');
 
       if (metadata.account_type !== 'team_assistant') {
-        router.replace('/dashboard/overview');
+        router.replace('/assistant/overview');
         return;
       }
 
