@@ -1,12 +1,41 @@
 
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
-type PermissionModule =
+import {
+  Activity,
+  BarChart3,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  Receipt,
+  Wallet,
+  X,
+} from 'lucide-react';
+
+import {
+  usePathname,
+  useRouter,
+} from 'next/navigation';
+
+import Link from 'next/link';
+
+import { createClient } from '@/lib/supabase/client';
+
+import type { ReactNode } from 'react';
+
+type Module =
   | 'overview'
   | 'cash_vault'
   | 'inventory'
@@ -14,240 +43,329 @@ type PermissionModule =
   | 'transactions'
   | 'reports';
 
-type ModulePermission = {
-  module: PermissionModule;
+type Permission = {
+  module: Module;
   can_view: boolean;
-  can_create: boolean;
-  can_update: boolean;
-  can_delete: boolean;
 };
 
-type AssistantContext = {
-  assistant: {
-    id: string;
-    email: string | null;
-    name: string;
-    first_name: string | null;
-    last_name: string | null;
-    role: string;
-  };
-  business: {
-    id: string;
-    owner_id: string;
-    name: string;
-    legal_name: string | null;
-    industry: string | null;
-    email: string | null;
-    phone: string | null;
-    logo_url: string | null;
-    address: string | null;
-    city: string | null;
-    state: string | null;
-    country: string | null;
-    currency: string | null;
-    timezone: string | null;
-  };
-  permissions: ModulePermission[];
-  cash_vault_ids: string[];
-};
-
-type ApiResponse = {
-  success: boolean;
-  message?: string;
-  assistant?: AssistantContext['assistant'];
-  business?: AssistantContext['business'];
-  permissions?: ModulePermission[];
-  cash_vault_ids?: string[];
-};
-
-type AssistantDashboardShellProps = {
-  children: ReactNode;
-};
-
-const NAVIGATION: {
-  module: PermissionModule;
+type NavigationItem = {
   label: string;
   href: string;
-  icon: string;
-}[] = [
+  module: Module;
+  icon: typeof LayoutDashboard;
+};
+
+const NAVIGATION: NavigationItem[] = [
   {
-    module: 'overview',
     label: 'Overview',
     href: '/assistant/overview',
-    icon: '⌂',
+    module: 'overview',
+    icon: LayoutDashboard,
   },
   {
-    module: 'cash_vault',
     label: 'Cash Vault',
     href: '/assistant/cash-vault',
-    icon: '₦',
+    module: 'cash_vault',
+    icon: Wallet,
   },
   {
-    module: 'inventory',
     label: 'Inventory',
     href: '/assistant/inventory',
-    icon: '▤',
+    module: 'inventory',
+    icon: Package,
   },
   {
-    module: 'sales',
     label: 'Sales',
     href: '/assistant/sales',
-    icon: '↗',
+    module: 'sales',
+    icon: Receipt,
   },
   {
-    module: 'transactions',
     label: 'Transactions',
     href: '/assistant/transactions',
-    icon: '⇄',
+    module: 'transactions',
+    icon: Activity,
   },
   {
-    module: 'reports',
     label: 'Reports',
     href: '/assistant/reports',
-    icon: '▥',
+    module: 'reports',
+    icon: BarChart3,
   },
 ];
 
+function getDisplayName(
+  metadata: Record<string, unknown>,
+  email?: string
+) {
+  const name =
+    metadata.display_name ||
+    metadata.full_name ||
+    metadata.name;
+
+  if (typeof name === 'string' && name.trim()) {
+    return name.trim();
+  }
+
+  const first =
+    typeof metadata.first_name === 'string'
+      ? metadata.first_name.trim()
+      : '';
+
+  const last =
+    typeof metadata.last_name === 'string'
+      ? metadata.last_name.trim()
+      : '';
+
+  if (first || last) {
+    return `${first} ${last}`.trim();
+  }
+
+  return email?.split('@')[0] || 'Assistant';
+}
+
 export default function AssistantDashboardShell({
   children,
-}: AssistantDashboardShellProps) {
+}: {
+  children: ReactNode;
+}) {
+  // Keep one Supabase client instance for this component.
+  const supabase = useMemo(() => createClient(), []);
+
   const pathname = usePathname();
   const router = useRouter();
 
-  const [context, setContext] = useState<AssistantContext | null>(
-    null
-  );
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [businessName, setBusinessName] = useState('');
+  const [assistantName, setAssistantName] = useState('Assistant');
+  const [email, setEmail] = useState('');
 
-  const loadContext = useCallback(async () => {
+  const [loading, setLoading] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [accessError, setAccessError] = useState('');
+
+  const loadAccess = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setAccessError('');
 
     try {
-      const response = await fetch('/api/assistant/context', {
-        method: 'GET',
-        cache: 'no-store',
-        headers: {
-          Accept: 'application/json',
-        },
-      });
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-      const result = (await response.json()) as ApiResponse;
+      if (authError) throw authError;
 
-      if (!response.ok || !result.success) {
+      if (!user) {
+        router.replace('/auth/login');
+        return;
+      }
+
+      const metadata = (user.user_metadata || {}) as Record<
+        string,
+        unknown
+      >;
+
+      setAssistantName(getDisplayName(metadata, user.email));
+      setEmail(user.email || '');
+
+      if (metadata.account_type !== 'team_assistant') {
+        router.replace('/dashboard/overview');
+        return;
+      }
+
+      const { data: memberships, error: membershipError } =
+        await supabase
+          .from('business_members')
+          .select('business_id, is_owner, accepted_at')
+          .eq('user_id', user.id)
+          .eq('is_owner', false)
+          .not('accepted_at', 'is', null)
+          .limit(2);
+
+      if (membershipError) throw membershipError;
+
+      if (!memberships?.length) {
         throw new Error(
-          result.message || 'Unable to load your assistant dashboard.'
+          'Your assistant account does not have an accepted business membership.'
         );
       }
 
-      if (
-        !result.assistant ||
-        !result.business ||
-        !Array.isArray(result.permissions) ||
-        !Array.isArray(result.cash_vault_ids)
-      ) {
+      if (memberships.length > 1) {
         throw new Error(
-          'The assistant dashboard returned incomplete account information.'
+          'Your account has multiple business memberships. Please contact the business owner.'
         );
       }
 
-      setContext({
-        assistant: result.assistant,
-        business: result.business,
-        permissions: result.permissions,
-        cash_vault_ids: result.cash_vault_ids,
-      });
-    } catch (err) {
-      console.error('[Assistant Dashboard] Context loading failed:', err);
+      const businessId = memberships[0].business_id;
 
-      setContext(null);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Something went wrong while loading your dashboard.'
+      const { data: business, error: businessError } =
+        await supabase
+          .from('businesses')
+          .select('id, name, is_active')
+          .eq('id', businessId)
+          .eq('is_active', true)
+          .maybeSingle();
+
+      if (businessError) throw businessError;
+
+      if (!business) {
+        throw new Error(
+          'The business workspace is no longer active.'
+        );
+      }
+
+      const { data: permissionRows, error: permissionError } =
+        await supabase
+          .from('business_member_permissions')
+          .select('module, can_view')
+          .eq('business_id', businessId)
+          .eq('member_user_id', user.id);
+
+      if (permissionError) throw permissionError;
+
+      const loadedPermissions = (
+        permissionRows || []
+      ) as Permission[];
+
+      setBusinessName(business.name || 'Business workspace');
+      setPermissions(loadedPermissions);
+
+      const overviewAllowed = loadedPermissions.some(
+        (permission) =>
+          permission.module === 'overview' &&
+          permission.can_view
+      );
+
+      if (!overviewAllowed) {
+        throw new Error(
+          'Your business owner has not granted you access to the Overview.'
+        );
+      }
+
+      const currentItem = NAVIGATION.find(
+        (item) => item.href === pathname
+      );
+
+      if (currentItem) {
+        const allowed = loadedPermissions.some(
+          (permission) =>
+            permission.module === currentItem.module &&
+            permission.can_view
+        );
+
+        if (!allowed) {
+          router.replace('/assistant/overview');
+        }
+      }
+
+      if (pathname.startsWith('/assistant/cash-vault')) {
+        const canViewVault = loadedPermissions.some(
+          (permission) =>
+            permission.module === 'cash_vault' &&
+            permission.can_view
+        );
+
+        if (canViewVault) {
+          const {
+            data: assignments,
+            error: assignmentError,
+          } = await supabase
+            .from('cash_vault_access')
+            .select('cash_vault_id')
+            .eq('business_id', businessId)
+            .eq('member_user_id', user.id);
+
+          if (assignmentError) throw assignmentError;
+
+          if (!assignments?.length) {
+            router.replace('/assistant/overview');
+          }
+        }
+      }
+    } catch (error) {
+      console.error(
+        'Assistant dashboard access error:',
+        error
+      );
+
+      setAccessError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to verify your workspace access.'
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [supabase, router, pathname]);
 
   useEffect(() => {
-    void loadContext();
-  }, [loadContext, retryCount]);
+    loadAccess();
+  }, [loadAccess]);
 
   useEffect(() => {
-    setMobileMenuOpen(false);
+    setMobileOpen(false);
+    setMenuOpen(false);
   }, [pathname]);
 
-  const hasPermission = (module: PermissionModule) => {
-    return (
-      context?.permissions.find(
-        (permission) => permission.module === module
-      )?.can_view === true
-    );
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+
+    router.replace('/auth/login');
+    router.refresh();
   };
 
-  const visibleNavigation = NAVIGATION.filter((item) => {
-    if (!hasPermission(item.module)) {
-      return false;
-    }
+  const visibleNavigation = NAVIGATION.filter((item) =>
+    permissions.some(
+      (permission) =>
+        permission.module === item.module &&
+        permission.can_view
+    )
+  );
 
-    if (
-      item.module === 'cash_vault' &&
-      context?.cash_vault_ids.length === 0
-    ) {
-      return false;
-    }
-
-    return true;
-  });
-
-  const initials = context?.assistant.name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join('') || 'A';
+  const sidebarWidth = collapsed
+    ? 'lg:w-[76px]'
+    : 'lg:w-[260px]';
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f1f1f1] px-4">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="text-center">
-          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-600" />
-          <p className="mt-4 text-sm font-medium text-gray-600">
-            Loading your workspace...
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-gray-200 border-t-emerald-800" />
+
+          <p className="mt-4 text-xs text-gray-400">
+            Preparing your workspace...
           </p>
         </div>
       </div>
     );
   }
 
-  if (!context || error) {
+  if (accessError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f1f1f1] px-4">
-        <div className="w-full max-w-md border border-gray-200 bg-white p-7 text-center shadow-sm">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-xl text-red-600">
-            !
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+        <div className="w-full max-w-md border border-gray-200 bg-white p-7">
+          <div className="flex h-10 w-10 items-center justify-center bg-red-50 text-red-700">
+            <ClipboardList size={19} />
           </div>
 
-          <h1 className="mt-4 text-lg font-semibold text-gray-900">
-            Unable to access your workspace
+          <h1 className="mt-5 text-lg font-semibold text-gray-900">
+            Workspace unavailable
           </h1>
 
           <p className="mt-2 text-sm leading-6 text-gray-500">
-            {error || 'Your assistant account could not be verified.'}
+            {accessError}
           </p>
 
           <button
             type="button"
-            onClick={() => setRetryCount((count) => count + 1)}
-            className="mt-6 inline-flex items-center justify-center bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+            onClick={handleSignOut}
+            className="mt-6 flex w-full items-center justify-center gap-2 bg-emerald-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-emerald-800"
           >
-            Try again
+            <LogOut size={15} />
+            Sign out
           </button>
         </div>
       </div>
@@ -255,189 +373,242 @@ export default function AssistantDashboardShell({
   }
 
   return (
-    <div className="min-h-screen bg-[#f1f1f1]">
-      {/* Mobile backdrop */}
-      {mobileMenuOpen && (
+    <div className="min-h-screen bg-gray-50">
+      {mobileOpen && (
         <button
           type="button"
           aria-label="Close navigation"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={() => setMobileOpen(false)}
           className="fixed inset-0 z-40 bg-black/40 lg:hidden"
         />
       )}
 
-      {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[270px] flex-col border-r border-gray-200 bg-white transition-transform duration-300 ${
-          mobileMenuOpen
+        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-gray-200 bg-white transition-all duration-200 ${
+          sidebarWidth
+        } ${
+          mobileOpen
             ? 'translate-x-0'
             : '-translate-x-full lg:translate-x-0'
+        } ${
+          collapsed ? 'lg:w-[76px]' : 'lg:w-[260px]'
         }`}
       >
-        {/* Brand */}
-        <div className="flex h-[72px] items-center justify-between border-b border-gray-100 px-6">
+        <div className="flex h-[64px] items-center justify-between border-b border-gray-100 px-5">
           <Link
             href="/assistant/overview"
-            className="flex items-center gap-2"
+            className="flex min-w-0 items-center gap-2.5"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-lg font-bold text-white">
-              M
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-emerald-900 text-white">
+              <Activity size={17} />
             </div>
 
-            <div>
-              <p className="text-lg font-bold tracking-tight text-gray-900">
-                Monietar
-              </p>
-              <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-gray-400">
-                Assistant Workspace
-              </p>
-            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="text-base font-semibold tracking-tight text-gray-900">
+                  Monietar
+                </p>
+
+                <p className="text-[9px] uppercase tracking-[0.14em] text-emerald-800">
+                  Assistant workspace
+                </p>
+              </div>
+            )}
           </Link>
 
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation"
-            className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 lg:hidden"
+            onClick={() => setMobileOpen(false)}
+            className="text-gray-400 hover:text-gray-700 lg:hidden"
+            aria-label="Close sidebar"
           >
-            ✕
+            <X size={19} />
           </button>
         </div>
 
-        {/* Business identity */}
-        <div className="mx-4 mt-5 rounded-lg border border-gray-100 bg-gray-50 p-3">
-          <div className="flex items-center gap-3">
-            {context.business.logo_url ? (
-              <img
-                src={context.business.logo_url}
-                alt=""
-                className="h-10 w-10 rounded-lg border border-gray-200 bg-white object-cover"
-              />
+        <div className="border-b border-gray-100 px-4 py-4">
+          {!collapsed && (
+            <>
+              <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+                Workspace
+              </p>
+
+              <p className="mt-1 truncate text-sm font-semibold text-gray-800">
+                {businessName}
+              </p>
+
+              <p className="mt-1 text-[10px] text-gray-400">
+                Shared business account
+              </p>
+            </>
+          )}
+        </div>
+
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
+          {!collapsed && (
+            <p className="mb-3 px-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+              Main menu
+            </p>
+          )}
+
+          {visibleNavigation.map((item) => {
+            const Icon = item.icon;
+
+            const active =
+              pathname === item.href ||
+              pathname.startsWith(`${item.href}/`);
+
+            return (
+              <Link
+                key={item.module}
+                href={item.href}
+                title={collapsed ? item.label : undefined}
+                className={`flex items-center gap-3 px-3 py-3 text-sm transition ${
+                  active
+                    ? 'bg-emerald-50 font-medium text-emerald-900'
+                    : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900'
+                }`}
+              >
+                <Icon size={17} strokeWidth={1.8} />
+
+                {!collapsed && <span>{item.label}</span>}
+
+                {active && !collapsed && (
+                  <span className="ml-auto h-1.5 w-1.5 bg-emerald-800" />
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-gray-100 p-3">
+          <button
+            type="button"
+            onClick={() =>
+              setCollapsed((current) => !current)
+            }
+            className="hidden w-full items-center justify-center gap-2 px-3 py-3 text-xs text-gray-400 transition hover:bg-gray-50 hover:text-gray-700 lg:flex"
+          >
+            {collapsed ? (
+              <ChevronRight size={16} />
             ) : (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 font-bold text-emerald-700">
-                {context.business.name.charAt(0).toUpperCase()}
+              <>
+                <ChevronLeft size={16} />
+                Collapse sidebar
+              </>
+            )}
+          </button>
+
+          <div className="mt-1 flex items-center gap-3 px-3 py-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-semibold text-emerald-900">
+              {assistantName.charAt(0).toUpperCase()}
+            </div>
+
+            {!collapsed && (
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-gray-800">
+                  {assistantName}
+                </p>
+
+                <p className="truncate text-[10px] text-gray-400">
+                  Assistant
+                </p>
               </div>
             )}
-
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-gray-900">
-                {context.business.name}
-              </p>
-              <p className="text-xs text-gray-500">
-                {context.assistant.role}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Navigation */}
-        <div className="flex-1 overflow-y-auto px-4 py-6">
-          <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-400">
-            Workspace
-          </p>
-
-          <nav className="space-y-1">
-            {visibleNavigation.map((item) => {
-              const isActive =
-                pathname === item.href ||
-                pathname.startsWith(`${item.href}/`);
-
-              return (
-                <Link
-                  key={item.module}
-                  href={item.href}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium transition ${
-                    isActive
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                  }`}
-                >
-                  <span
-                    className={`flex h-8 w-8 items-center justify-center rounded-lg text-base ${
-                      isActive
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : 'bg-gray-100 text-gray-500'
-                    }`}
-                  >
-                    {item.icon}
-                  </span>
-
-                  {item.label}
-                </Link>
-              );
-            })}
-
-            {visibleNavigation.length === 0 && (
-              <p className="rounded-lg bg-gray-50 px-3 py-4 text-xs leading-5 text-gray-500">
-                No workspace modules have been assigned to your account yet.
-              </p>
-            )}
-          </nav>
-        </div>
-
-        {/* Assistant identity */}
-        <div className="border-t border-gray-100 p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700">
-              {initials}
-            </div>
-
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-gray-900">
-                {context.assistant.name}
-              </p>
-              <p className="truncate text-xs text-gray-500">
-                {context.assistant.email}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2">
-            <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400">
-              Assigned role
-            </p>
-            <p className="mt-0.5 text-xs font-semibold text-gray-700">
-              {context.assistant.role}
-            </p>
           </div>
         </div>
       </aside>
 
-      {/* Main area */}
-      <div className="min-h-screen lg:ml-[270px]">
-        <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-gray-200 bg-white px-4 sm:px-6 lg:px-8">
+      <div
+        className={`min-h-screen transition-all duration-200 ${
+          collapsed ? 'lg:ml-[76px]' : 'lg:ml-[260px]'
+        }`}
+      >
+        <header className="sticky top-0 z-30 flex h-[64px] items-center justify-between border-b border-gray-200 bg-white px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={() => setMobileOpen(true)}
+              className="text-gray-500 hover:text-gray-900 lg:hidden"
               aria-label="Open navigation"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 lg:hidden"
             >
-              ☰
+              <Menu size={21} />
             </button>
 
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-gray-900">
-                {context.business.name}
+                {NAVIGATION.find(
+                  (item) => item.href === pathname
+                )?.label || 'Assistant workspace'}
               </p>
-              <p className="text-xs text-gray-500">
-                Assistant Workspace
+
+              <p className="hidden truncate text-[10px] text-gray-400 sm:block">
+                {businessName}
               </p>
             </div>
           </div>
 
-          <div className="ml-3 flex shrink-0 items-center gap-3">
-            <span className="hidden rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 sm:inline-flex">
-              {context.assistant.role}
-            </span>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() =>
+                setMenuOpen((current) => !current)
+              }
+              className="flex items-center gap-2 border border-gray-200 px-2.5 py-2 transition hover:bg-gray-50"
+            >
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100 text-xs font-semibold text-emerald-900">
+                {assistantName.charAt(0).toUpperCase()}
+              </div>
 
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-700">
-              {initials}
-            </div>
+              <span className="hidden max-w-[130px] truncate text-xs font-medium text-gray-700 sm:block">
+                {assistantName}
+              </span>
+
+              <ChevronDown
+                size={14}
+                className="text-gray-400"
+              />
+            </button>
+
+            {menuOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close account menu"
+                  onClick={() => setMenuOpen(false)}
+                  className="fixed inset-0 z-40 cursor-default"
+                />
+
+                <div className="absolute right-0 top-full z-50 mt-2 w-64 border border-gray-200 bg-white py-2 shadow-lg">
+                  <div className="border-b border-gray-100 px-4 py-3">
+                    <p className="truncate text-sm font-semibold text-gray-800">
+                      {assistantName}
+                    </p>
+
+                    <p className="mt-1 truncate text-xs text-gray-400">
+                      {email}
+                    </p>
+
+                    <p className="mt-2 text-[10px] font-medium uppercase tracking-[0.12em] text-emerald-800">
+                      Team assistant
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-xs text-red-600 transition hover:bg-red-50"
+                  >
+                    <LogOut size={15} />
+                    Sign out
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </header>
 
-        <main className="min-w-0 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="min-w-0">
           {children}
         </main>
       </div>

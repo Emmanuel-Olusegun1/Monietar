@@ -251,7 +251,7 @@ export default function VerifyInvitePage() {
       );
 
       window.setTimeout(() => {
-        router.replace('/dashboard/overview');
+        router.replace('/assistant/overview');
         router.refresh();
       }, 1200);
 
