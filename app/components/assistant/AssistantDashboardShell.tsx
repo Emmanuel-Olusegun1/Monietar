@@ -166,7 +166,7 @@ export default function AssistantDashboardShell({
       if (authError) throw authError;
 
       if (!user) {
-        router.replace('/auth/login');
+        router.replace('/auth/signin');
         return;
       }
 
