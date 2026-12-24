@@ -107,7 +107,7 @@ function jsonError(message: string, status: number) {
 
 export async function GET() {
   try {
-    // 1. Authenticate assistant and verify membership.
+    // 1. Authenticate the assistant and verify accepted membership.
     const accessResult = await getAssistantAccess();
 
     if (!accessResult.success) {
@@ -138,6 +138,12 @@ export async function GET() {
       'can_view',
     );
 
+    const canViewSales = hasAssistantPermission(
+      access.permissions,
+      'sales',
+      'can_view',
+    );
+
     const canViewInventory = hasAssistantPermission(
       access.permissions,
       'inventory',
@@ -159,32 +165,50 @@ export async function GET() {
         .maybeSingle();
 
     if (businessError) {
-      console.error('Assistant overview business error:', businessError);
-      return jsonError('Unable to load business information.', 500);
+      console.error(
+        'Assistant overview business error:',
+        businessError,
+      );
+
+      return jsonError(
+        'Unable to load business information.',
+        500,
+      );
     }
 
     if (!business || business.is_active !== true) {
-      return jsonError('This business is currently unavailable.', 404);
+      return jsonError(
+        'This business is currently unavailable.',
+        404,
+      );
     }
 
     const ownerId = business.owner_id;
 
-    // 3. Fetch completed business sales.
-    const sales = await fetchAllPages<SaleRow>((from, to) =>
-      supabaseAdmin
-        .from('sales')
-        .select(
-          'id, product_id, transaction_id, quantity, unit_cost, unit_cost_currency, total_amount, currency, status, sale_date, created_at',
-        )
-        .eq('business_id', access.businessId)
-        .eq('status', 'completed')
-        .order('sale_date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .range(from, to)
-        .returns<SaleRow[]>(),
-    );
+    // 3. Fetch sales only when the assistant has sales-view permission.
+    // Include current business sales and legacy owner sales without
+    // a business_id, while excluding sales belonging to other businesses.
+    let sales: SaleRow[] = [];
 
-    // 4. Fetch assigned Cash Vaults.
+    if (canViewSales) {
+      sales = await fetchAllPages<SaleRow>((from, to) =>
+        supabaseAdmin
+          .from('sales')
+          .select(
+            'id, product_id, transaction_id, unit_cost, unit_cost_currency, quantity, total_amount, currency, status, sale_date, created_at',
+          )
+          .or(
+            `business_id.eq.${access.businessId},and(business_id.is.null,user_id.eq.${ownerId})`,
+          )
+          .eq('status', 'completed')
+          .order('sale_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to)
+          .returns<SaleRow[]>(),
+      );
+    }
+
+    // 4. Fetch only Cash Vaults assigned to this assistant.
     let assignedVaultIds: string[] = [];
     let cashVaults: CashVaultRow[] = [];
 
@@ -202,7 +226,10 @@ export async function GET() {
           assignmentError,
         );
 
-        return jsonError('Unable to load assigned Cash Vaults.', 500);
+        return jsonError(
+          'Unable to load assigned Cash Vaults.',
+          500,
+        );
       }
 
       assignedVaultIds = [
@@ -214,20 +241,22 @@ export async function GET() {
       ];
 
       if (assignedVaultIds.length > 0) {
-        cashVaults = await fetchAllPages<CashVaultRow>((from, to) =>
-          supabaseAdmin
-            .from('cash_vaults')
-            .select('id, name, currency, balance')
-            .eq('user_id', ownerId)
-            .in('id', assignedVaultIds)
-            .order('created_at', { ascending: true })
-            .range(from, to)
-            .returns<CashVaultRow[]>(),
+        cashVaults = await fetchAllPages<CashVaultRow>(
+          (from, to) =>
+            supabaseAdmin
+              .from('cash_vaults')
+              .select('id, name, currency, balance')
+              .eq('user_id', ownerId)
+              .in('id', assignedVaultIds)
+              .order('created_at', { ascending: true })
+              .range(from, to)
+              .returns<CashVaultRow[]>(),
         );
       }
     }
 
-    // 5. Fetch products owned by the business owner.
+    // 5. Fetch products only when inventory-view permission is granted.
+    // Products belong to the business owner, not the assistant account.
     let products: ProductRow[] = [];
 
     if (canViewInventory) {
@@ -245,117 +274,84 @@ export async function GET() {
       );
     }
 
-    // 6. Transaction columns depend on transaction-view permission.
-    const transactionColumns = canViewTransactions
-      ? 'id, user_id, business_id, cash_vault_id, type, amount, category, date, created_at, status, currency, exchange_rate, amount_base, is_deleted, source, description, reference, notes'
-      : 'id, user_id, business_id, cash_vault_id, type, amount, category, date, created_at, status, currency, exchange_rate, amount_base, is_deleted, source';
+    // 6. Fetch transactions only when transaction-view permission
+    // is granted. Cash Vault transactions are restricted to assigned
+    // vaults, even when general transaction access is granted.
+    let transactions: TransactionRow[] = [];
 
-    // IMPORTANT: .returns() must be the LAST query-builder operation.
+    if (canViewTransactions) {
+      const transactionColumns =
+        'id, user_id, business_id, cash_vault_id, type, amount, category, date, created_at, status, currency, exchange_rate, amount_base, is_deleted, source, description, reference, notes';
 
-    const fetchTransactions = (
-      from: number,
-      to: number,
-      filter: 'owner' | 'business' | 'vault' | 'sale',
-    ) => {
-      let query = supabaseAdmin
-        .from('transactions')
-        .select(transactionColumns);
+      const transactionGroups: TransactionRow[][] = [];
 
-      if (filter === 'owner') {
-        query = query.eq('user_id', ownerId);
-      }
-
-      if (filter === 'business') {
-        query = query.eq('business_id', access.businessId);
-      }
-
-      if (filter === 'vault') {
-        query = query.in('cash_vault_id', assignedVaultIds);
-      }
-
-      return query
-        .eq('status', 'completed')
-        .eq('is_deleted', false)
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .range(from, to)
-        .returns<TransactionRow[]>();
-    };
-
-    // 7. Fetch owner, business and assigned-vault transactions.
-    const transactionQueries: Promise<TransactionRow[]>[] = [
-      fetchAllPages<TransactionRow>((from, to) =>
-        fetchTransactions(from, to, 'owner'),
-      ),
-
-      fetchAllPages<TransactionRow>((from, to) =>
-        fetchTransactions(from, to, 'business'),
-      ),
-    ];
-
-    if (assignedVaultIds.length > 0) {
-      transactionQueries.push(
-        fetchAllPages<TransactionRow>((from, to) =>
-          fetchTransactions(from, to, 'vault'),
-        ),
-      );
-    }
-
-    const transactionResults = await Promise.all(transactionQueries);
-
-    // 8. Include transactions linked to business sales.
-    const saleTransactionIds = [
-      ...new Set(
-        sales
-          .map((sale) => sale.transaction_id)
-          .filter(
-            (id): id is string =>
-              typeof id === 'string' && id.length > 0,
-          ),
-      ),
-    ];
-
-    let saleTransactions: TransactionRow[] = [];
-
-    if (saleTransactionIds.length > 0) {
-      saleTransactions = await fetchAllPages<TransactionRow>(
-        (from, to) =>
+      // Regular business transactions:
+      // - Business-linked records from owners and assistants.
+      // - Legacy owner records without a business_id.
+      // Cash Vault transactions are deliberately excluded here.
+      const regularTransactions =
+        await fetchAllPages<TransactionRow>((from, to) =>
           supabaseAdmin
             .from('transactions')
             .select(transactionColumns)
-            .in('id', saleTransactionIds)
+            .or(
+              `business_id.eq.${access.businessId},and(business_id.is.null,user_id.eq.${ownerId})`,
+            )
+            .is('cash_vault_id', null)
             .eq('status', 'completed')
             .eq('is_deleted', false)
             .order('date', { ascending: false })
             .order('created_at', { ascending: false })
             .range(from, to)
             .returns<TransactionRow[]>(),
+        );
+
+      transactionGroups.push(regularTransactions);
+
+      // Assigned Cash Vault transactions only.
+      if (assignedVaultIds.length > 0) {
+        const vaultTransactions =
+          await fetchAllPages<TransactionRow>((from, to) =>
+            supabaseAdmin
+              .from('transactions')
+              .select(transactionColumns)
+              .in('cash_vault_id', assignedVaultIds)
+              .eq('status', 'completed')
+              .eq('is_deleted', false)
+              .order('date', { ascending: false })
+              .order('created_at', { ascending: false })
+              .range(from, to)
+              .returns<TransactionRow[]>(),
+          );
+
+        transactionGroups.push(vaultTransactions);
+      }
+
+      // Merge and deduplicate records.
+      const transactionMap = new Map<string, TransactionRow>();
+
+      for (const group of transactionGroups) {
+        for (const transaction of group) {
+          transactionMap.set(transaction.id, transaction);
+        }
+      }
+
+      transactions = Array.from(transactionMap.values()).sort(
+        (a, b) => {
+          const dateA = new Date(
+            a.date || a.created_at,
+          ).getTime();
+
+          const dateB = new Date(
+            b.date || b.created_at,
+          ).getTime();
+
+          return dateB - dateA;
+        },
       );
     }
 
-    // 9. Merge and deduplicate transactions.
-    const transactionMap = new Map<string, TransactionRow>();
-
-    for (const group of transactionResults) {
-      for (const transaction of group) {
-        transactionMap.set(transaction.id, transaction);
-      }
-    }
-
-    for (const transaction of saleTransactions) {
-      transactionMap.set(transaction.id, transaction);
-    }
-
-    const transactions = Array.from(transactionMap.values()).sort(
-      (a, b) => {
-        const dateA = new Date(a.date || a.created_at).getTime();
-        const dateB = new Date(b.date || b.created_at).getTime();
-
-        return dateB - dateA;
-      },
-    );
-
-    // 10. Return overview data.
+    // 7. Return only data the assistant is permitted to access.
     return NextResponse.json({
       success: true,
 
@@ -377,6 +373,7 @@ export async function GET() {
       access: {
         can_view_overview: canViewOverview,
         can_view_transactions: canViewTransactions,
+        can_view_sales: canViewSales,
         can_view_inventory: canViewInventory,
         can_view_cash_vault: canViewCashVault,
       },
@@ -389,7 +386,10 @@ export async function GET() {
       },
     });
   } catch (error) {
-    console.error('Assistant overview API error:', error);
+    console.error(
+      'Assistant overview API error:',
+      error,
+    );
 
     return jsonError(
       error instanceof Error
