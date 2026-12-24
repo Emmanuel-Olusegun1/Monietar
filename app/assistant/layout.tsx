@@ -17,7 +17,7 @@ export default async function AssistantLayout({
 
   if (!result.success) {
     if (result.status === 401) {
-      redirect('/auth/login');
+      redirect('/auth/signin');
     }
 
     if (result.status === 500) {

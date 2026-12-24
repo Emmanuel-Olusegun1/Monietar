@@ -1,4 +1,3 @@
-
 'use client';
 
 import {
@@ -24,20 +23,17 @@ import {
 } from 'recharts';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
 
 const BUSINESS_TIME_ZONE = 'Africa/Lagos';
 
-const MODULES = [
-  'overview',
-  'cash_vault',
-  'inventory',
-  'sales',
-  'transactions',
-  'reports',
-] as const;
+type Module =
+  | 'overview'
+  | 'cash_vault'
+  | 'inventory'
+  | 'sales'
+  | 'transactions'
+  | 'reports';
 
-type Module = (typeof MODULES)[number];
 type PeriodKey =
   | 'today'
   | 'this-week'
@@ -57,20 +53,20 @@ type Permission = {
 type Transaction = {
   id: string;
   user_id: string;
-  business_id: string;
+  business_id: string | null;
   cash_vault_id: string | null;
   type: string;
   amount: number | string;
   category: string | null;
-  description: string | null;
+  description?: string | null;
   date: string;
   created_at: string | null;
   status: string | null;
   currency: string | null;
   exchange_rate: number | string | null;
   amount_base: number | string | null;
-  reference: string | null;
-  notes: string | null;
+  reference?: string | null;
+  notes?: string | null;
   is_deleted: boolean | null;
   source: string | null;
 };
@@ -94,28 +90,52 @@ type Product = {
   name: string;
   current_stock: number | null;
   available_stock: number | null;
-  is_active: boolean | null;
+  is_active: boolean;
 };
 
 type CashVault = {
   id: string;
   name: string;
-  currency: string | null;
-  balance: number | string | null;
+  currency: string;
+  balance: number;
 };
 
 type Business = {
   id: string;
-  owner_id: string;
   name: string;
+  owner_id: string;
   currency: string | null;
-  is_active: boolean | null;
+  is_active: boolean;
 };
 
 type ChartDay = {
   label: string;
   income: number;
   expenses: number;
+};
+
+type OverviewResponse = {
+  success: boolean;
+  message?: string;
+  business: Business;
+  assistant: {
+    id: string;
+    email: string;
+    role: string;
+  };
+  permissions: Permission[];
+  access: {
+    can_view_overview: boolean;
+    can_view_transactions: boolean;
+    can_view_inventory: boolean;
+    can_view_cash_vault: boolean;
+  };
+  data: {
+    transactions: Transaction[];
+    sales: Sale[];
+    products: Product[];
+    cashVaults: CashVault[];
+  };
 };
 
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -126,14 +146,6 @@ const PERIODS: { key: PeriodKey; label: string }[] = [
   { key: 'this-year', label: 'This year' },
   { key: 'all', label: 'All time' },
 ];
-
-const MODULE_PATHS: Partial<Record<Module, string>> = {
-  cash_vault: '/assistant/cash-vault',
-  inventory: '/assistant/inventory',
-  sales: '/assistant/sales',
-  transactions: '/assistant/transactions',
-  reports: '/assistant/reports',
-};
 
 function toNumber(value: number | string | null | undefined) {
   const result = Number(value ?? 0);
@@ -278,7 +290,11 @@ function getPeriodRange(period: PeriodKey) {
     const previousMonth = new Date(year, month - 2, 1);
     const previousDay = Math.min(
       day,
-      new Date(previousMonth.getFullYear(), previousMonth.getMonth() + 1, 0).getDate()
+      new Date(
+        previousMonth.getFullYear(),
+        previousMonth.getMonth() + 1,
+        0
+      ).getDate()
     );
 
     return {
@@ -286,7 +302,11 @@ function getPeriodRange(period: PeriodKey) {
       end: todayEnd,
       previousStart: startOfMonth(previousMonth),
       previousEnd: endOfDay(
-        new Date(previousMonth.getFullYear(), previousMonth.getMonth(), previousDay)
+        new Date(
+          previousMonth.getFullYear(),
+          previousMonth.getMonth(),
+          previousDay
+        )
       ),
     };
   }
@@ -417,31 +437,7 @@ function getCostOfGoodsSold(
   }, 0);
 }
 
-function getDisplayName(
-  metadata: Record<string, unknown>,
-  email?: string
-) {
-  const candidates = [
-    metadata.display_name,
-    metadata.full_name,
-    metadata.name,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim();
-    }
-  }
-
-  const first = typeof metadata.first_name === 'string'
-    ? metadata.first_name.trim()
-    : '';
-  const last = typeof metadata.last_name === 'string'
-    ? metadata.last_name.trim()
-    : '';
-
-  if (first || last) return `${first} ${last}`.trim();
-
+function getDisplayName(email?: string) {
   const localPart = email?.split('@')[0] ?? 'there';
 
   return localPart
@@ -492,23 +488,24 @@ function getChartData(
   }
 
   if (period === 'all' || period === 'this-year') {
-    const first = period === 'all'
-      ? transactions.reduce<Date | null>((earliest, transaction) => {
-          const date = parseDate(transaction.date);
-          return !earliest || date < earliest ? date : earliest;
-        }, null) ?? start
-      : start;
+    const first =
+      period === 'all'
+        ? transactions.reduce<Date | null>((earliest, transaction) => {
+            const date = parseDate(transaction.date);
+            return !earliest || date < earliest ? date : earliest;
+          }, null) ?? start
+        : start;
 
-    const last = period === 'all' ? end : end;
     const months: ChartDay[] = [];
 
     for (
       let cursor = new Date(first.getFullYear(), first.getMonth(), 1);
-      cursor <= last;
+      cursor <= end;
       cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
     ) {
       const rows = transactions.filter((transaction) => {
         const date = parseDate(transaction.date);
+
         return (
           date.getFullYear() === cursor.getFullYear() &&
           date.getMonth() === cursor.getMonth()
@@ -529,10 +526,11 @@ function getChartData(
   }
 
   const days: ChartDay[] = [];
-  const totalDays = Math.floor(
-    (startOfDay(end).getTime() - startOfDay(start).getTime()) /
-      (1000 * 60 * 60 * 24)
-  ) + 1;
+  const totalDays =
+    Math.floor(
+      (startOfDay(end).getTime() - startOfDay(start).getTime()) /
+        (1000 * 60 * 60 * 24)
+    ) + 1;
 
   for (let index = 0; index < totalDays; index++) {
     const date = addDays(start, index);
@@ -540,9 +538,13 @@ function getChartData(
     const rows = transactions.filter((item) => item.date === dateString);
 
     days.push({
-      label: period === 'this-week'
-        ? date.toLocaleDateString('en-NG', { weekday: 'short' })
-        : date.toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }),
+      label:
+        period === 'this-week'
+          ? date.toLocaleDateString('en-NG', { weekday: 'short' })
+          : date.toLocaleDateString('en-NG', {
+              day: 'numeric',
+              month: 'short',
+            }),
       income: getIncome(rows),
       expenses: getExpenses(rows),
     });
@@ -604,13 +606,18 @@ function MetricCard({
         <p className="text-xs text-gray-400">{description}</p>
 
         {change !== undefined && change !== null ? (
-          <span className={`inline-flex items-center gap-1 text-[10px] font-medium ${
-            change >= 0 ? 'text-emerald-800' : 'text-red-600'
-          }`}>
-            {change >= 0
-              ? <ArrowUpRight size={12} />
-              : <ArrowDownRight size={12} />}
-            {change > 0 ? '+' : ''}{change.toFixed(1)}%
+          <span
+            className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+              change >= 0 ? 'text-emerald-800' : 'text-red-600'
+            }`}
+          >
+            {change >= 0 ? (
+              <ArrowUpRight size={12} />
+            ) : (
+              <ArrowDownRight size={12} />
+            )}
+            {change > 0 ? '+' : ''}
+            {change.toFixed(1)}%
           </span>
         ) : null}
       </div>
@@ -648,9 +655,15 @@ function SnapshotRow({
         </div>
       </div>
 
-      <div className={`flex shrink-0 items-center gap-1 text-[10px] ${
-        warning ? 'text-amber-600' : href ? 'text-emerald-900' : 'text-gray-400'
-      }`}>
+      <div
+        className={`flex shrink-0 items-center gap-1 text-[10px] ${
+          warning
+            ? 'text-amber-600'
+            : href
+              ? 'text-emerald-900'
+              : 'text-gray-400'
+        }`}
+      >
         {warning ? <CircleAlert size={12} /> : null}
         {detail}
         {href ? <ArrowRight size={11} /> : null}
@@ -662,35 +675,35 @@ function SnapshotRow({
     <Link href={href} className="block hover:bg-gray-50">
       {content}
     </Link>
-  ) : content;
+  ) : (
+    content
+  );
 }
 
 export default function AssistantOverviewPage() {
-  const supabase = useMemo(() => createClient(), []);
-
   const [period, setPeriod] = useState<PeriodKey>('this-month');
   const [userName, setUserName] = useState('there');
   const [business, setBusiness] = useState<Business | null>(null);
   const [permissions, setPermissions] = useState<Permission[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [previousTransactions, setPreviousTransactions] = useState<Transaction[]>([]);
+
   const [allTimeTransactions, setAllTimeTransactions] = useState<Transaction[]>([]);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [previousSales, setPreviousSales] = useState<Sale[]>([]);
   const [allTimeSales, setAllTimeSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [cashVaults, setCashVaults] = useState<CashVault[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const canView = useCallback(
     (module: Module) =>
-      permissions.some((permission) =>
-        permission.module === module && permission.can_view
+      permissions.some(
+        (permission) =>
+          permission.module === module && permission.can_view === true
       ),
     [permissions]
   );
 
+  // Fetch the shared business data through the protected backend endpoint.
   useEffect(() => {
     let mounted = true;
 
@@ -699,226 +712,35 @@ export default function AssistantOverviewPage() {
       setError(null);
 
       try {
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
+        const response = await fetch('/api/assistant/overview', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            Accept: 'application/json',
+          },
+        });
 
-        if (authError) throw authError;
-        if (!user) throw new Error('Please sign in to continue.');
+        const result = (await response.json()) as
+          | OverviewResponse
+          | { success: false; message?: string };
 
-        const metadata = (user.user_metadata || {}) as Record<string, unknown>;
-        if (mounted) {
-          setUserName(getDisplayName(metadata, user.email));
-        }
-
-        // Resolve this assistant's accepted, non-owner business membership.
-        const { data: memberships, error: membershipError } = await supabase
-          .from('business_members')
-          .select('business_id, role, is_owner, accepted_at')
-          .eq('user_id', user.id)
-          .eq('is_owner', false)
-          .not('accepted_at', 'is', null)
-          .order('accepted_at', { ascending: false })
-          .limit(2);
-
-        if (membershipError) throw membershipError;
-
-        if (!memberships?.length) {
-          throw new Error('You do not have an accepted business invitation yet.');
-        }
-
-        if (memberships.length > 1) {
+        if (!response.ok || !result.success) {
           throw new Error(
-            'Your account has more than one accepted business membership. Please contact the business owner to confirm which workspace you should use.'
+            result.message || 'We could not load your business overview.'
           );
         }
 
-        const membership = memberships[0];
-
-        const { data: businessRow, error: businessError } = await supabase
-          .from('businesses')
-          .select('id, owner_id, name, currency, is_active')
-          .eq('id', membership.business_id)
-          .eq('is_active', true)
-          .maybeSingle();
-
-        if (businessError) throw businessError;
-        if (!businessRow) {
-          throw new Error('This business is no longer active or available.');
-        }
-
-        const activeBusiness = businessRow as Business;
-
-        const { data: permissionRows, error: permissionError } = await supabase
-          .from('business_member_permissions')
-          .select('module, can_view, can_create, can_update, can_delete')
-          .eq('business_id', activeBusiness.id)
-          .eq('member_user_id', user.id);
-
-        if (permissionError) throw permissionError;
-
-        const loadedPermissions = (permissionRows ?? []) as Permission[];
-
-        if (!loadedPermissions.some((item) =>
-          item.module === 'overview' && item.can_view
-        )) {
-          throw new Error('Your business owner has not granted you access to the Overview.');
-        }
-
-        if (mounted) {
-          setBusiness(activeBusiness);
-          setPermissions(loadedPermissions);
-        }
-
-        const { start, end, previousStart, previousEnd } = getPeriodRange(period);
-        const businessId = activeBusiness.id;
-
-        const transactionSelect = `
-          id, user_id, business_id, cash_vault_id, type, amount,
-          category, description, date, created_at, status, currency,
-          exchange_rate, amount_base, reference, notes, is_deleted, source
-        `;
-
-        const saleSelect = `
-          id, product_id, transaction_id, quantity, unit_cost,
-          unit_cost_currency, total_amount, currency, status,
-          sale_date, created_at
-        `;
-
-        // Every business ledger query is scoped to the shared business.
-        const currentTransactionsQuery = supabase
-          .from('transactions')
-          .select(transactionSelect)
-          .eq('business_id', businessId)
-          .eq('status', 'completed')
-          .eq('is_deleted', false)
-          .gte('date', toISODate(start))
-          .lte('date', toISODate(end))
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false });
-
-        const allTransactionsQuery = supabase
-          .from('transactions')
-          .select(transactionSelect)
-          .eq('business_id', businessId)
-          .eq('status', 'completed')
-          .eq('is_deleted', false)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false });
-
-        const previousTransactionsQuery = previousStart && previousEnd
-          ? supabase
-              .from('transactions')
-              .select(transactionSelect)
-              .eq('business_id', businessId)
-              .eq('status', 'completed')
-              .eq('is_deleted', false)
-              .gte('date', toISODate(previousStart))
-              .lte('date', toISODate(previousEnd))
-          : Promise.resolve({ data: [], error: null });
-
-        const currentSalesQuery = supabase
-          .from('sales')
-          .select(saleSelect)
-          .eq('business_id', businessId)
-          .eq('status', 'completed')
-          .gte('sale_date', toISODate(start))
-          .lte('sale_date', toISODate(end));
-
-        const allSalesQuery = supabase
-          .from('sales')
-          .select(saleSelect)
-          .eq('business_id', businessId)
-          .eq('status', 'completed');
-
-        const previousSalesQuery = previousStart && previousEnd
-          ? supabase
-              .from('sales')
-              .select(saleSelect)
-              .eq('business_id', businessId)
-              .eq('status', 'completed')
-              .gte('sale_date', toISODate(previousStart))
-              .lte('sale_date', toISODate(previousEnd))
-          : Promise.resolve({ data: [], error: null });
-
-        const productsQuery = canView('inventory')
-          ? supabase
-              .from('products')
-              .select('id, name, current_stock, available_stock, is_active')
-              .eq('business_id', businessId)
-              .eq('is_active', true)
-          : Promise.resolve({ data: [], error: null });
-
-        // Cash Vault access requires BOTH module permission and individual assignment.
-        let assignedVaultIds: string[] = [];
-
-        if (canView('cash_vault')) {
-          const { data: assignments, error: assignmentError } = await supabase
-            .from('cash_vault_access')
-            .select('cash_vault_id')
-            .eq('business_id', businessId)
-            .eq('member_user_id', user.id);
-
-          if (assignmentError) throw assignmentError;
-
-          assignedVaultIds = (assignments ?? [])
-            .map((item) => item.cash_vault_id)
-            .filter((id): id is string => typeof id === 'string');
-        }
-
-        const cashVaultsQuery = canView('cash_vault') && assignedVaultIds.length
-          ? supabase
-              .from('cash_vaults')
-              .select('id, name, currency, balance')
-              .eq('business_id', businessId)
-              .in('id', assignedVaultIds)
-          : Promise.resolve({ data: [], error: null });
-
-        const [
-          currentTransactionsResult,
-          previousTransactionsResult,
-          allTransactionsResult,
-          currentSalesResult,
-          previousSalesResult,
-          allSalesResult,
-          productsResult,
-          cashVaultsResult,
-        ] = await Promise.all([
-          currentTransactionsQuery,
-          previousTransactionsQuery,
-          allTransactionsQuery,
-          currentSalesQuery,
-          previousSalesQuery,
-          allSalesQuery,
-          productsQuery,
-          cashVaultsQuery,
-        ]);
-
-        const results = [
-          currentTransactionsResult,
-          previousTransactionsResult,
-          allTransactionsResult,
-          currentSalesResult,
-          previousSalesResult,
-          allSalesResult,
-          productsResult,
-          cashVaultsResult,
-        ];
-
-        const failedResult = results.find((result) => result.error);
-        if (failedResult?.error) throw failedResult.error;
+        const overview = result as OverviewResponse;
 
         if (!mounted) return;
 
-        setTransactions((currentTransactionsResult.data ?? []) as Transaction[]);
-        setPreviousTransactions((previousTransactionsResult.data ?? []) as Transaction[]);
-        setAllTimeTransactions((allTransactionsResult.data ?? []) as Transaction[]);
-        setSales((currentSalesResult.data ?? []) as Sale[]);
-        setPreviousSales((previousSalesResult.data ?? []) as Sale[]);
-        setAllTimeSales((allSalesResult.data ?? []) as Sale[]);
-        setProducts((productsResult.data ?? []) as Product[]);
-        setCashVaults((cashVaultsResult.data ?? []) as CashVault[]);
+        setBusiness(overview.business);
+        setPermissions(overview.permissions ?? []);
+        setAllTimeTransactions(overview.data?.transactions ?? []);
+        setAllTimeSales(overview.data?.sales ?? []);
+        setProducts(overview.data?.products ?? []);
+        setCashVaults(overview.data?.cashVaults ?? []);
+        setUserName(getDisplayName(overview.assistant?.email));
       } catch (loadError) {
         console.error('Failed to load assistant overview:', loadError);
 
@@ -932,11 +754,7 @@ export default function AssistantOverviewPage() {
 
         setBusiness(null);
         setPermissions([]);
-        setTransactions([]);
-        setPreviousTransactions([]);
         setAllTimeTransactions([]);
-        setSales([]);
-        setPreviousSales([]);
         setAllTimeSales([]);
         setProducts([]);
         setCashVaults([]);
@@ -950,22 +768,77 @@ export default function AssistantOverviewPage() {
     return () => {
       mounted = false;
     };
-  }, [supabase, period, canView]);
+  }, []);
 
-  const transactionsById = useMemo(
-    () => new Map(transactions.map((item) => [item.id, item])),
-    [transactions]
-  );
+  // The endpoint returns the accessible all-time records. Apply the selected
+  // period here so changing the period does not trigger another API request.
+  const {
+    transactions,
+    previousTransactions,
+    sales,
+    previousSales,
+  } = useMemo(() => {
+    const { start, end, previousStart, previousEnd } =
+      getPeriodRange(period);
+
+    const startDate = toISODate(start);
+    const endDate = toISODate(end);
+
+    const currentTransactions = allTimeTransactions.filter(
+      (transaction) =>
+        transaction.date >= startDate && transaction.date <= endDate
+    );
+
+    const currentSales = allTimeSales.filter(
+      (sale) => sale.sale_date >= startDate && sale.sale_date <= endDate
+    );
+
+    const previousTransactionRows =
+      previousStart && previousEnd
+        ? allTimeTransactions.filter(
+            (transaction) =>
+              transaction.date >= toISODate(previousStart) &&
+              transaction.date <= toISODate(previousEnd)
+          )
+        : [];
+
+    const previousSaleRows =
+      previousStart && previousEnd
+        ? allTimeSales.filter(
+            (sale) =>
+              sale.sale_date >= toISODate(previousStart) &&
+              sale.sale_date <= toISODate(previousEnd)
+          )
+        : [];
+
+    return {
+      transactions: currentTransactions,
+      previousTransactions: previousTransactionRows,
+      sales: currentSales,
+      previousSales: previousSaleRows,
+    };
+  }, [period, allTimeTransactions, allTimeSales]);
 
   const allTransactionsById = useMemo(
-    () => new Map(allTimeTransactions.map((item) => [item.id, item])),
+    () =>
+      new Map(
+        allTimeTransactions.map((transaction) => [
+          transaction.id,
+          transaction,
+        ])
+      ),
     [allTimeTransactions]
   );
 
   const moneyIn = useMemo(
-    () => getIncome(transactions) +
-      sales.reduce((total, sale) => total + getSaleRevenue(sale, transactionsById), 0),
-    [transactions, sales, transactionsById]
+    () =>
+      getIncome(transactions) +
+      sales.reduce(
+        (total, sale) =>
+          total + getSaleRevenue(sale, allTransactionsById),
+        0
+      ),
+    [transactions, sales, allTransactionsById]
   );
 
   const moneyOut = useMemo(
@@ -974,20 +847,22 @@ export default function AssistantOverviewPage() {
   );
 
   const cogs = useMemo(
-    () => getCostOfGoodsSold(sales, transactionsById),
-    [sales, transactionsById]
+    () => getCostOfGoodsSold(sales, allTransactionsById),
+    [sales, allTransactionsById]
   );
 
   const netMovement = moneyIn - moneyOut - cogs;
   const grossProfit = moneyIn - cogs;
 
   const previousMoneyIn = useMemo(
-    () => getIncome(previousTransactions) +
+    () =>
+      getIncome(previousTransactions) +
       previousSales.reduce(
-        (total, sale) => total + getSaleRevenue(sale, new Map()),
+        (total, sale) =>
+          total + getSaleRevenue(sale, allTransactionsById),
         0
       ),
-    [previousTransactions, previousSales]
+    [previousTransactions, previousSales, allTransactionsById]
   );
 
   const previousMoneyOut = useMemo(
@@ -1000,12 +875,15 @@ export default function AssistantOverviewPage() {
     [previousSales, allTransactionsById]
   );
 
-  const previousNetMovement = previousMoneyIn - previousMoneyOut - previousCogs;
+  const previousNetMovement =
+    previousMoneyIn - previousMoneyOut - previousCogs;
 
   const allTimeMoneyIn = useMemo(
-    () => getIncome(allTimeTransactions) +
+    () =>
+      getIncome(allTimeTransactions) +
       allTimeSales.reduce(
-        (total, sale) => total + getSaleRevenue(sale, allTransactionsById),
+        (total, sale) =>
+          total + getSaleRevenue(sale, allTransactionsById),
         0
       ),
     [allTimeTransactions, allTimeSales, allTransactionsById]
@@ -1017,42 +895,50 @@ export default function AssistantOverviewPage() {
   );
 
   const cashVaultBalance = useMemo(
-    () => cashVaults.reduce((total, vault) => {
-      if ((vault.currency || 'NGN').toUpperCase() !== 'NGN') return total;
-      return total + toNumber(vault.balance);
-    }, 0),
+    () =>
+      cashVaults.reduce((total, vault) => {
+        if ((vault.currency || 'NGN').toUpperCase() !== 'NGN') {
+          return total;
+        }
+
+        return total + toNumber(vault.balance);
+      }, 0),
     [cashVaults]
   );
 
   const displayCurrency = (business?.currency || 'NGN').toUpperCase();
+
   const chartData = useMemo(
     () => getChartData(period, transactions),
     [period, transactions]
   );
 
-  const yAxisMaximum = Math.max(
-    100,
-    ...chartData.map((item) => Math.max(item.income, item.expenses))
-  ) * 1.15;
+  const yAxisMaximum =
+    Math.max(
+      100,
+      ...chartData.map((item) => Math.max(item.income, item.expenses))
+    ) * 1.15;
 
   const yAxisTicks = [0, 0.25, 0.5, 0.75, 1].map(
     (factor) => yAxisMaximum * factor
   );
 
   const activeProductCount = products.length;
+
   const lowStockCount = products.filter((product) => {
     const stock = product.available_stock ?? product.current_stock ?? 0;
     return stock <= 5;
   }).length;
 
   const recentActivity = useMemo(
-    () => [...transactions]
-      .sort((a, b) => {
-        const dateA = new Date(a.created_at || a.date).getTime();
-        const dateB = new Date(b.created_at || b.date).getTime();
-        return dateB - dateA;
-      })
-      .slice(0, 6),
+    () =>
+      [...transactions]
+        .sort((a, b) => {
+          const dateA = new Date(a.created_at || a.date).getTime();
+          const dateB = new Date(b.created_at || b.date).getTime();
+          return dateB - dateA;
+        })
+        .slice(0, 6),
     [transactions]
   );
 
@@ -1060,9 +946,12 @@ export default function AssistantOverviewPage() {
   const salesCount = sales.length;
 
   const unconvertedXofCount = transactions.filter((transaction) => {
-    if ((transaction.currency || '').toUpperCase() !== 'XOF') return false;
+    if ((transaction.currency || '').toUpperCase() !== 'XOF') {
+      return false;
+    }
 
     const rate = toNumber(transaction.exchange_rate);
+
     const legacySale =
       transaction.source === 'manual' &&
       transaction.category === 'Sales' &&
@@ -1128,7 +1017,9 @@ export default function AssistantOverviewPage() {
             <CalendarDays size={15} className="text-gray-400" />
             <select
               value={period}
-              onChange={(event) => setPeriod(event.target.value as PeriodKey)}
+              onChange={(event) =>
+                setPeriod(event.target.value as PeriodKey)
+              }
               className="bg-transparent text-sm text-gray-700 outline-none"
               aria-label="Select overview period"
             >
@@ -1143,7 +1034,10 @@ export default function AssistantOverviewPage() {
 
         {error ? (
           <div className="mt-6 flex items-start gap-3 border border-red-200 bg-red-50 p-4">
-            <CircleAlert size={18} className="mt-0.5 shrink-0 text-red-600" />
+            <CircleAlert
+              size={18}
+              className="mt-0.5 shrink-0 text-red-600"
+            />
             <div>
               <p className="text-sm font-semibold text-red-900">
                 We could not load the overview
@@ -1153,26 +1047,32 @@ export default function AssistantOverviewPage() {
           </div>
         ) : null}
 
-        {unconvertedXofCount > 0 ? (
+        {!error && unconvertedXofCount > 0 ? (
           <div className="mt-6 flex items-start gap-3 border border-amber-200 bg-amber-50 p-4">
-            <CircleAlert size={17} className="mt-0.5 shrink-0 text-amber-600" />
+            <CircleAlert
+              size={17}
+              className="mt-0.5 shrink-0 text-amber-600"
+            />
             <p className="text-xs leading-5 text-amber-800">
               {unconvertedXofCount} XOF money record
-              {unconvertedXofCount === 1 ? ' has' : 's have'} no valid exchange-rate
-              conversion. Those records are excluded from NGN totals until their
-              conversion can be verified.
+              {unconvertedXofCount === 1 ? ' has' : 's have'} no valid
+              exchange-rate conversion. Those records are excluded from NGN
+              totals until their conversion can be verified.
             </p>
           </div>
         ) : null}
 
-        {missingCostSnapshotSalesCount > 0 ? (
+        {!error && missingCostSnapshotSalesCount > 0 ? (
           <div className="mt-3 flex items-start gap-3 border border-amber-200 bg-amber-50 p-4">
-            <CircleAlert size={17} className="mt-0.5 shrink-0 text-amber-600" />
+            <CircleAlert
+              size={17}
+              className="mt-0.5 shrink-0 text-amber-600"
+            />
             <p className="text-xs leading-5 text-amber-800">
               {missingCostSnapshotSalesCount} sale
-              {missingCostSnapshotSalesCount === 1 ? ' has' : 's have'} no saved
-              product cost. Those costs are excluded from profit totals instead of
-              being estimated from today's product price.
+              {missingCostSnapshotSalesCount === 1 ? ' has' : 's have'} no
+              saved product cost. Those costs are excluded from profit totals
+              instead of being estimated from today&apos;s product price.
             </p>
           </div>
         ) : null}
@@ -1182,7 +1082,9 @@ export default function AssistantOverviewPage() {
             label="Money received"
             value={loading ? '—' : formatCurrency(moneyIn, displayCurrency)}
             description="Income and sales this period"
-            change={loading ? null : calculateChange(moneyIn, previousMoneyIn)}
+            change={
+              loading ? null : calculateChange(moneyIn, previousMoneyIn)
+            }
             icon={ArrowDownRight}
           />
 
@@ -1190,7 +1092,9 @@ export default function AssistantOverviewPage() {
             label="Money spent"
             value={loading ? '—' : formatCurrency(moneyOut, displayCurrency)}
             description="Recorded expenses this period"
-            change={loading ? null : calculateChange(moneyOut, previousMoneyOut)}
+            change={
+              loading ? null : calculateChange(moneyOut, previousMoneyOut)
+            }
             icon={ArrowUpRight}
           />
 
@@ -1198,10 +1102,14 @@ export default function AssistantOverviewPage() {
             label="Gross profit"
             value={loading ? '—' : formatCurrency(grossProfit, displayCurrency)}
             description="Money received less product costs"
-            change={loading ? null : calculateChange(
-              grossProfit,
-              previousMoneyIn - previousCogs
-            )}
+            change={
+              loading
+                ? null
+                : calculateChange(
+                    grossProfit,
+                    previousMoneyIn - previousCogs
+                  )
+            }
             icon={BarChart3}
           />
 
@@ -1209,10 +1117,11 @@ export default function AssistantOverviewPage() {
             label="Net movement"
             value={loading ? '—' : formatCurrency(netMovement, displayCurrency)}
             description="After expenses and product costs"
-            change={loading ? null : calculateChange(
-              netMovement,
-              previousNetMovement
-            )}
+            change={
+              loading
+                ? null
+                : calculateChange(netMovement, previousNetMovement)
+            }
             icon={Wallet}
           />
         </div>
@@ -1246,7 +1155,9 @@ export default function AssistantOverviewPage() {
                     Received
                   </p>
                   <p className="mt-1 text-lg font-semibold text-gray-900">
-                    {loading ? '—' : formatCurrency(moneyIn, displayCurrency)}
+                    {loading
+                      ? '—'
+                      : formatCurrency(moneyIn, displayCurrency)}
                   </p>
                 </div>
 
@@ -1255,7 +1166,9 @@ export default function AssistantOverviewPage() {
                     Spent
                   </p>
                   <p className="mt-1 text-lg font-semibold text-gray-900">
-                    {loading ? '—' : formatCurrency(moneyOut, displayCurrency)}
+                    {loading
+                      ? '—'
+                      : formatCurrency(moneyOut, displayCurrency)}
                   </p>
                 </div>
 
@@ -1263,15 +1176,24 @@ export default function AssistantOverviewPage() {
                   <p className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
                     Cash left
                   </p>
-                  <p className={`mt-1 text-lg font-semibold ${
-                    netMovement >= 0 ? 'text-emerald-900' : 'text-red-600'
-                  }`}>
-                    {loading ? '—' : formatCurrency(netMovement, displayCurrency)}
+                  <p
+                    className={`mt-1 text-lg font-semibold ${
+                      netMovement >= 0
+                        ? 'text-emerald-900'
+                        : 'text-red-600'
+                    }`}
+                  >
+                    {loading
+                      ? '—'
+                      : formatCurrency(netMovement, displayCurrency)}
                   </p>
                 </div>
               </div>
 
-              {!loading && !error && transactions.length === 0 && sales.length === 0 ? (
+              {!loading &&
+              !error &&
+              transactions.length === 0 &&
+              sales.length === 0 ? (
                 <div className="flex min-h-[230px] flex-col items-center justify-center border border-dashed border-gray-200 px-6 text-center">
                   <div className="flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
                     <BarChart3 size={18} />
@@ -1280,7 +1202,8 @@ export default function AssistantOverviewPage() {
                     Nothing has been added for this period
                   </p>
                   <p className="mt-1 max-w-sm text-xs leading-5 text-gray-400">
-                    Business sales, spending and other money records will appear here.
+                    Business sales, spending and other money records will
+                    appear here.
                   </p>
                 </div>
               ) : (
@@ -1291,17 +1214,51 @@ export default function AssistantOverviewPage() {
                       margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
                     >
                       <defs>
-                        <linearGradient id="assistant-income-fill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#16A34A" stopOpacity={0.25} />
-                          <stop offset="95%" stopColor="#16A34A" stopOpacity={0.02} />
+                        <linearGradient
+                          id="assistant-income-fill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="5%"
+                            stopColor="#16A34A"
+                            stopOpacity={0.25}
+                          />
+                          <stop
+                            offset="95%"
+                            stopColor="#16A34A"
+                            stopOpacity={0.02}
+                          />
                         </linearGradient>
-                        <linearGradient id="assistant-expenses-fill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#DC2626" stopOpacity={0.2} />
-                          <stop offset="95%" stopColor="#DC2626" stopOpacity={0.02} />
+
+                        <linearGradient
+                          id="assistant-expenses-fill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="5%"
+                            stopColor="#DC2626"
+                            stopOpacity={0.2}
+                          />
+                          <stop
+                            offset="95%"
+                            stopColor="#DC2626"
+                            stopOpacity={0.02}
+                          />
                         </linearGradient>
                       </defs>
 
-                      <CartesianGrid vertical={false} stroke="#E5E7EB" strokeDasharray="3 3" />
+                      <CartesianGrid
+                        vertical={false}
+                        stroke="#E5E7EB"
+                        strokeDasharray="3 3"
+                      />
+
                       <XAxis
                         dataKey="label"
                         axisLine={false}
@@ -1309,22 +1266,33 @@ export default function AssistantOverviewPage() {
                         tick={{ fill: '#6B7280', fontSize: 10 }}
                         tickMargin={8}
                       />
+
                       <YAxis
                         axisLine={false}
                         tickLine={false}
                         tick={{ fill: '#9CA3AF', fontSize: 10 }}
                         tickFormatter={(value) => {
-                          if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
-                          if (value >= 1_000) return `${(value / 1_000).toFixed(0)}k`;
+                          if (value >= 1_000_000) {
+                            return `${(value / 1_000_000).toFixed(1)}m`;
+                          }
+
+                          if (value >= 1_000) {
+                            return `${(value / 1_000).toFixed(0)}k`;
+                          }
+
                           return String(Math.round(value));
                         }}
                         width={48}
                         domain={[0, yAxisMaximum]}
                         ticks={yAxisTicks}
                       />
+
                       <Tooltip
                         formatter={(value, name) => [
-                          formatCurrency(Number(value ?? 0), displayCurrency),
+                          formatCurrency(
+                            Number(value ?? 0),
+                            displayCurrency
+                          ),
                           name === 'income' ? 'Received' : 'Spent',
                         ]}
                         contentStyle={{
@@ -1333,6 +1301,7 @@ export default function AssistantOverviewPage() {
                           fontSize: 11,
                         }}
                       />
+
                       <Area
                         type="linear"
                         dataKey="income"
@@ -1342,6 +1311,7 @@ export default function AssistantOverviewPage() {
                         fill="url(#assistant-income-fill)"
                         activeDot={{ r: 4 }}
                       />
+
                       <Area
                         type="linear"
                         dataKey="expenses"
@@ -1373,11 +1343,12 @@ export default function AssistantOverviewPage() {
             <div className="border-b border-white/10 px-5 py-5 sm:px-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-semibold">Monietar's Advice</p>
+                  <p className="text-sm font-semibold">Monietar&apos;s Advice</p>
                   <p className="mt-1 text-xs text-emerald-200">
                     A simple look at how business money is doing
                   </p>
                 </div>
+
                 <div className="flex h-9 w-9 items-center justify-center border border-white/10 bg-white/5">
                   <Zap size={17} strokeWidth={1.7} />
                 </div>
@@ -1394,7 +1365,9 @@ export default function AssistantOverviewPage() {
                 </div>
               ) : (
                 <>
-                  <p className="text-lg font-medium leading-7">{insightTitle}</p>
+                  <p className="text-lg font-medium leading-7">
+                    {insightTitle}
+                  </p>
                   <p className="mt-4 text-sm leading-6 text-emerald-100">
                     {insightDescription}
                   </p>
@@ -1403,11 +1376,17 @@ export default function AssistantOverviewPage() {
 
               <div className="mt-7 border-t border-white/10 pt-5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-emerald-200">Profit this period</span>
-                  <span className={`text-sm font-semibold ${
-                    netMovement >= 0 ? 'text-white' : 'text-red-200'
-                  }`}>
-                    {loading ? '—' : formatCurrency(netMovement, displayCurrency)}
+                  <span className="text-xs text-emerald-200">
+                    Profit this period
+                  </span>
+                  <span
+                    className={`text-sm font-semibold ${
+                      netMovement >= 0 ? 'text-white' : 'text-red-200'
+                    }`}
+                  >
+                    {loading
+                      ? '—'
+                      : formatCurrency(netMovement, displayCurrency)}
                   </span>
                 </div>
               </div>
@@ -1416,121 +1395,149 @@ export default function AssistantOverviewPage() {
         </div>
 
         <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
-          <section className="border border-gray-200 bg-white">
-            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
-              <div>
-                <p className="text-sm font-semibold text-gray-900">
-                  Recent money activity
-                </p>
-                <p className="mt-1 text-xs text-gray-400">
-                  The latest money received or spent across this business
-                </p>
-              </div>
+          {canView('transactions') ? (
+            <section className="border border-gray-200 bg-white">
+              <div className="flex items-center justify-between border-b border-gray-200 px-5 py-5 sm:px-6">
+                <div>
+                  <p className="text-sm font-semibold text-gray-900">
+                    Recent money activity
+                  </p>
+                  <p className="mt-1 text-xs text-gray-400">
+                    The latest money received or spent across this business
+                  </p>
+                </div>
 
-              {canView('transactions') ? (
                 <Link
                   href="/assistant/transactions"
                   className="flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:underline"
                 >
                   See money entries <ArrowRight size={13} />
                 </Link>
-              ) : null}
-            </div>
-
-            {loading ? (
-              <div className="divide-y divide-gray-100">
-                {Array.from({ length: 4 }).map((_, index) => (
-                  <div key={index} className="flex items-center justify-between px-5 py-5 sm:px-6">
-                    <div className="space-y-2">
-                      <div className="h-3 w-32 animate-pulse bg-gray-100" />
-                      <div className="h-2 w-20 animate-pulse bg-gray-100" />
-                    </div>
-                    <div className="h-3 w-20 animate-pulse bg-gray-100" />
-                  </div>
-                ))}
               </div>
-            ) : recentActivity.length === 0 ? (
-              <div className="px-6 py-12 text-center">
-                <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
-                  <Receipt size={18} />
-                </div>
-                <p className="mt-3 text-sm font-medium text-gray-700">
-                  No money activity yet
-                </p>
-                <p className="mt-1 text-xs leading-5 text-gray-400">
-                  Business money records will appear here when they are added.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-gray-100">
-                {recentActivity.map((transaction) => {
-                  const isIncome = transaction.type === 'income';
-                  const amount = getTransactionAmount(transaction);
-                  const isXof = (transaction.currency || '').toUpperCase() === 'XOF';
-                  const isUnconverted = isXof && amount === 0;
 
-                  return (
+              {loading ? (
+                <div className="divide-y divide-gray-100">
+                  {Array.from({ length: 4 }).map((_, index) => (
                     <div
-                      key={transaction.id}
-                      className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
+                      key={index}
+                      className="flex items-center justify-between px-5 py-5 sm:px-6"
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                          isIncome
-                            ? 'bg-emerald-50 text-emerald-900'
-                            : 'bg-gray-100 text-gray-500'
-                        }`}>
-                          {isIncome
-                            ? <ArrowDownRight size={16} />
-                            : <ArrowUpRight size={16} />}
-                        </div>
+                      <div className="space-y-2">
+                        <div className="h-3 w-32 animate-pulse bg-gray-100" />
+                        <div className="h-2 w-20 animate-pulse bg-gray-100" />
+                      </div>
+                      <div className="h-3 w-20 animate-pulse bg-gray-100" />
+                    </div>
+                  ))}
+                </div>
+              ) : recentActivity.length === 0 ? (
+                <div className="px-6 py-12 text-center">
+                  <div className="mx-auto flex h-10 w-10 items-center justify-center bg-gray-50 text-gray-400">
+                    <Receipt size={18} />
+                  </div>
+                  <p className="mt-3 text-sm font-medium text-gray-700">
+                    No money activity yet
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-gray-400">
+                    Business money records will appear here when they are added.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-gray-100">
+                  {recentActivity.map((transaction) => {
+                    const isIncome = transaction.type === 'income';
+                    const amount = getTransactionAmount(transaction);
+                    const isXof =
+                      (transaction.currency || '').toUpperCase() === 'XOF';
+                    const isUnconverted = isXof && amount === 0;
 
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-gray-900">
-                            {transaction.description?.trim() ||
-                              transaction.category ||
-                              'Money activity'}
-                          </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-[10px] text-gray-400">
-                              {transaction.category || 'Uncategorised'}
-                            </span>
-                            <span className="text-[10px] text-gray-400">
-                              {transaction.currency || 'NGN'}
-                            </span>
-                            <span className="text-[10px] text-gray-400">
-                              {transaction.source === 'statement_import'
-                                ? 'Statement import'
-                                : transaction.source === 'manual'
-                                  ? 'Manual'
-                                  : transaction.source === 'sales'
-                                    ? 'Sales'
-                                    : 'Recorded'}
-                            </span>
+                    return (
+                      <div
+                        key={transaction.id}
+                        className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                              isIncome
+                                ? 'bg-emerald-50 text-emerald-900'
+                                : 'bg-gray-100 text-gray-500'
+                            }`}
+                          >
+                            {isIncome ? (
+                              <ArrowDownRight size={16} />
+                            ) : (
+                              <ArrowUpRight size={16} />
+                            )}
+                          </div>
+
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-gray-900">
+                              {transaction.description?.trim() ||
+                                transaction.category ||
+                                'Money activity'}
+                            </p>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                              <span className="text-[10px] text-gray-400">
+                                {transaction.category || 'Uncategorised'}
+                              </span>
+                              <span className="text-[10px] text-gray-400">
+                                {transaction.currency || 'NGN'}
+                              </span>
+                              <span className="text-[10px] text-gray-400">
+                                {transaction.source === 'statement_import'
+                                  ? 'Statement import'
+                                  : transaction.source === 'manual'
+                                    ? 'Manual'
+                                    : transaction.source === 'sales'
+                                      ? 'Sales'
+                                      : 'Recorded'}
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="shrink-0 text-right">
-                        <p className={`text-sm font-semibold ${
-                          isIncome ? 'text-emerald-900' : 'text-gray-900'
-                        }`}>
-                          {isIncome ? '+' : '-'}
-                          {formatCurrency(
-                            isUnconverted ? toNumber(transaction.amount) : amount,
-                            isUnconverted ? 'XOF' : displayCurrency
-                          )}
-                        </p>
-                        <p className="mt-1 text-[10px] text-gray-400">
-                          {formatActivityDate(transaction.date, transaction.created_at)}
-                        </p>
+                        <div className="shrink-0 text-right">
+                          <p
+                            className={`text-sm font-semibold ${
+                              isIncome ? 'text-emerald-900' : 'text-gray-900'
+                            }`}
+                          >
+                            {isIncome ? '+' : '-'}
+                            {formatCurrency(
+                              isUnconverted
+                                ? toNumber(transaction.amount)
+                                : amount,
+                              isUnconverted ? 'XOF' : displayCurrency
+                            )}
+                          </p>
+                          <p className="mt-1 text-[10px] text-gray-400">
+                            {formatActivityDate(
+                              transaction.date,
+                              transaction.created_at
+                            )}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="flex min-h-[180px] items-center border border-gray-200 bg-white px-6 py-8">
+              <div>
+                <p className="text-sm font-semibold text-gray-900">
+                  Money activity is restricted
+                </p>
+                <p className="mt-1 text-xs leading-5 text-gray-400">
+                  Your business owner has not granted you permission to view
+                  individual money records.
+                </p>
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           <section className="border border-gray-200 bg-white">
             <div className="border-b border-gray-200 px-5 py-5 sm:px-6">
@@ -1547,7 +1554,9 @@ export default function AssistantOverviewPage() {
                 <SnapshotRow
                   icon={Receipt}
                   label="Money Records"
-                  value={loading ? 'Loading...' : `${transactionCount} recorded`}
+                  value={
+                    loading ? 'Loading...' : `${transactionCount} recorded`
+                  }
                   detail="This period"
                 />
               ) : null}
@@ -1566,8 +1575,14 @@ export default function AssistantOverviewPage() {
                 <SnapshotRow
                   icon={Package}
                   label="Products"
-                  value={loading ? 'Loading...' : `${activeProductCount} available`}
-                  detail={lowStockCount > 0 ? `${lowStockCount} need more` : 'See products'}
+                  value={
+                    loading ? 'Loading...' : `${activeProductCount} available`
+                  }
+                  detail={
+                    lowStockCount > 0
+                      ? `${lowStockCount} need more`
+                      : 'See products'
+                  }
                   href="/assistant/inventory"
                   warning={lowStockCount > 0}
                 />
@@ -1577,12 +1592,18 @@ export default function AssistantOverviewPage() {
                 <SnapshotRow
                   icon={Wallet}
                   label="Assigned Physical Cash"
-                  value={loading ? 'Loading...' : `${cashVaults.length} ${
-                    cashVaults.length === 1 ? 'vault' : 'vaults'
-                  }`}
-                  detail={cashVaults.length
-                    ? formatCurrency(cashVaultBalance, 'NGN')
-                    : 'No assigned vaults'}
+                  value={
+                    loading
+                      ? 'Loading...'
+                      : `${cashVaults.length} ${
+                          cashVaults.length === 1 ? 'vault' : 'vaults'
+                        }`
+                  }
+                  detail={
+                    cashVaults.length
+                      ? formatCurrency(cashVaultBalance, 'NGN')
+                      : 'No assigned vaults'
+                  }
                   href="/assistant/cash-vault"
                 />
               ) : null}
@@ -1592,7 +1613,8 @@ export default function AssistantOverviewPage() {
               !canView('inventory') &&
               !canView('cash_vault') ? (
                 <p className="px-5 py-6 text-xs text-gray-400">
-                  Your owner has not granted access to additional business modules.
+                  Your owner has not granted access to additional business
+                  modules.
                 </p>
               ) : null}
             </div>
@@ -1600,7 +1622,8 @@ export default function AssistantOverviewPage() {
         </div>
 
         <p className="mt-6 text-center text-[10px] text-gray-400">
-          You are viewing shared business information using the permissions granted by the business owner.
+          You are viewing shared business information using the permissions
+          granted by the business owner.
         </p>
       </div>
     </main>
