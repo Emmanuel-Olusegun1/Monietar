@@ -268,7 +268,7 @@ export default function AssistantDashboardShell({
   const handleSignOut = async () => {
     await supabase.auth.signOut();
 
-    router.replace('/auth/login');
+    router.replace('/auth/signin');
     router.refresh();
   };
 
