@@ -1,10 +1,17 @@
 
 'use client';
 
-import { useEffect, useMemo, useState, FormEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from 'react';
+
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
+
 import {
   ArrowUpRight,
   Eye,
@@ -18,8 +25,17 @@ import Footer from '@/components/Footer';
 
 import { createClient } from '@/lib/supabase/client';
 
+function getDashboardRoute(
+  accountType: unknown
+): string {
+  return accountType === 'team_assistant'
+    ? '/assistant/overview'
+    : '/dashboard/overview';
+}
+
 export default function SignInPage() {
   const router = useRouter();
+
   const supabase = useMemo(() => createClient(), []);
 
   const [email, setEmail] = useState('');
@@ -34,28 +50,50 @@ export default function SignInPage() {
   } | null>(null);
 
   const showError = (text: string) => {
-    setFormMessage({ type: 'error', text });
+    setFormMessage({
+      type: 'error',
+      text,
+    });
   };
 
   const showSuccess = (text: string) => {
-    setFormMessage({ type: 'success', text });
+    setFormMessage({
+      type: 'success',
+      text,
+    });
   };
 
+  // Redirect existing sessions to the correct dashboard.
   useEffect(() => {
+    let active = true;
+
     const checkSession = async () => {
       const {
         data: { session },
+        error,
       } = await supabase.auth.getSession();
 
-      if (session) {
-        router.replace('/dashboard/overview');
+      if (!active || error || !session) {
+        return;
       }
+
+      const destination = getDashboardRoute(
+        session.user.user_metadata?.account_type
+      );
+
+      router.replace(destination);
     };
 
     checkSession();
+
+    return () => {
+      active = false;
+    };
   }, [router, supabase]);
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (
+    e: FormEvent<HTMLFormElement>
+  ) => {
     e.preventDefault();
 
     if (loading) return;
@@ -74,7 +112,10 @@ export default function SignInPage() {
     setFormMessage(null);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const {
+        data,
+        error,
+      } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
@@ -100,9 +141,20 @@ export default function SignInPage() {
         return;
       }
 
+      if (!data.user) {
+        showError(
+          'We could not verify your account. Please try again.'
+        );
+        return;
+      }
+
       showSuccess('Signed in successfully.');
 
-      window.location.replace('/dashboard/overview');
+      const destination = getDashboardRoute(
+        data.user.user_metadata?.account_type
+      );
+
+      window.location.replace(destination);
     } catch (error) {
       console.error('Email sign-in error:', error);
 
@@ -161,13 +213,17 @@ export default function SignInPage() {
                   className="relative flex h-10 cursor-not-allowed items-center justify-center gap-2 bg-gray-50 px-3 text-xs font-medium text-gray-400"
                 >
                   Use Phone
+
                   <span className="rounded-full bg-gray-200 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-gray-500">
                     Soon
                   </span>
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form
+                onSubmit={handleSubmit}
+                className="space-y-5"
+              >
                 {formMessage && (
                   <p
                     role="alert"
@@ -241,7 +297,9 @@ export default function SignInPage() {
                       disabled={loading}
                       className="absolute right-0 top-0 flex h-12 w-12 items-center justify-center text-gray-400 transition hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50"
                       aria-label={
-                        showPassword ? 'Hide password' : 'Show password'
+                        showPassword
+                          ? 'Hide password'
+                          : 'Show password'
                       }
                     >
                       {showPassword ? (
@@ -260,7 +318,9 @@ export default function SignInPage() {
                   className="group flex h-12 w-full items-center justify-between bg-emerald-900 px-4 text-[13px] font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span>
-                    {loading ? 'Signing in...' : 'Sign in to workspace'}
+                    {loading
+                      ? 'Signing in...'
+                      : 'Sign in to workspace'}
                   </span>
 
                   {loading ? (
@@ -275,6 +335,7 @@ export default function SignInPage() {
               <div className="mt-6 border-t border-gray-100 pt-5 text-center">
                 <p className="text-xs leading-5 text-gray-500">
                   Don&apos;t have an account?{' '}
+
                   <Link
                     href="/auth/signup"
                     className="font-medium text-emerald-900 transition hover:underline"
