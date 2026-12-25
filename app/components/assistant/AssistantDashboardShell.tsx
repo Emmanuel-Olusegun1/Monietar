@@ -183,8 +183,8 @@ export default function AssistantDashboardShell({
         return;
       }
 
-      // Business membership, business status and module permissions
-      // have already been verified securely by the server layout.
+      // Membership, business status and permissions have already
+      // been verified securely by the server layout.
       const loadedPermissions: Permission[] =
         initialAccess.permissions.map((permission) => ({
           module: permission.module,
@@ -194,7 +194,9 @@ export default function AssistantDashboardShell({
       setPermissions(loadedPermissions);
 
       const currentItem = NAVIGATION.find(
-        (item) => item.href === pathname
+        (item) =>
+          pathname === item.href ||
+          pathname.startsWith(`${item.href}/`)
       );
 
       if (currentItem) {
@@ -210,31 +212,9 @@ export default function AssistantDashboardShell({
         }
       }
 
-      if (pathname.startsWith('/assistant/cash-vault')) {
-        const canViewVault = loadedPermissions.some(
-          (permission) =>
-            permission.module === 'cash_vault' &&
-            permission.can_view
-        );
-
-        if (canViewVault) {
-          const {
-            data: assignments,
-            error: assignmentError,
-          } = await supabase
-            .from('cash_vault_access')
-            .select('cash_vault_id')
-            .eq('business_id', initialAccess.businessId)
-            .eq('member_user_id', user.id);
-
-          if (assignmentError) throw assignmentError;
-
-          if (!assignments?.length) {
-            router.replace('/assistant/overview');
-            return;
-          }
-        }
-      }
+      // Do not redirect assistants merely because they have no
+      // Cash Vault assignment. The Cash Vault page should render
+      // its own empty state when no vault is assigned.
     } catch (error) {
       console.error(
         'Assistant dashboard access error:',
@@ -493,7 +473,9 @@ export default function AssistantDashboardShell({
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-gray-900">
                 {NAVIGATION.find(
-                  (item) => item.href === pathname
+                  (item) =>
+                    pathname === item.href ||
+                    pathname.startsWith(`${item.href}/`)
                 )?.label || 'Assistant workspace'}
               </p>
 
