@@ -1,8 +1,8 @@
+
 'use client';
 
 import {
   AlertCircle,
-  ArrowDownToLine,
   ArrowUp,
   Boxes,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+
 import {
   useCallback,
   useEffect,
@@ -100,16 +101,23 @@ interface InventoryResponse {
   success: boolean;
   message?: string;
   data?: {
-    products: Product[];
-    categories: ProductCategory[];
+    products?: Product[];
+    categories?: ProductCategory[];
     business?: {
       id: string;
       name: string;
       currency?: string;
     };
-    permissions: InventoryPermissions;
+    permissions?: unknown;
   };
 }
+
+const DEFAULT_PERMISSIONS: InventoryPermissions = {
+  can_view: false,
+  can_create: false,
+  can_update: false,
+  can_delete: false,
+};
 
 const EMPTY_FORM: ProductForm = {
   name: '',
@@ -195,9 +203,51 @@ function getStatusClasses(status: ProductStatus) {
   }
 }
 
+function normalizePermissions(value: unknown): InventoryPermissions {
+  if (!value || typeof value !== 'object') {
+    return { ...DEFAULT_PERMISSIONS };
+  }
+
+  if (Array.isArray(value)) {
+    const inventoryPermission = value.find(
+      (permission) =>
+        permission &&
+        typeof permission === 'object' &&
+        permission.module === 'inventory',
+    );
+
+    if (!inventoryPermission) {
+      return { ...DEFAULT_PERMISSIONS };
+    }
+
+    return {
+      can_view: inventoryPermission.can_view === true,
+      can_create: inventoryPermission.can_create === true,
+      can_update: inventoryPermission.can_update === true,
+      can_delete: inventoryPermission.can_delete === true,
+    };
+  }
+
+  const permissions = value as Record<string, unknown>;
+
+  const inventoryPermission =
+    permissions.inventory &&
+    typeof permissions.inventory === 'object'
+      ? (permissions.inventory as Record<string, unknown>)
+      : permissions;
+
+  return {
+    can_view: inventoryPermission.can_view === true,
+    can_create: inventoryPermission.can_create === true,
+    can_update: inventoryPermission.can_update === true,
+    can_delete: inventoryPermission.can_delete === true,
+  };
+}
+
 function normalizeProduct(product: Partial<Product>): Product {
   const currentStock = toNumber(product.current_stock);
   const reservedStock = toNumber(product.reserved_stock);
+
   const availableStock =
     product.available_stock === undefined ||
     product.available_stock === null
@@ -217,7 +267,10 @@ function normalizeProduct(product: Partial<Product>): Product {
     unit: product.unit ?? 'piece',
     cost_price: toNumber(product.cost_price),
     selling_price: toNumber(product.selling_price),
-    currency: String(product.currency).toUpperCase() === 'XOF' ? 'XOF' : 'NGN',
+    currency:
+      String(product.currency).toUpperCase() === 'XOF'
+        ? 'XOF'
+        : 'NGN',
     minimum_stock: toNumber(product.minimum_stock),
     reorder_level: toNumber(product.reorder_level),
     current_stock: currentStock,
@@ -288,6 +341,7 @@ function MetricCard({
           </p>
           <p className="mt-1 text-xs text-gray-400">{description}</p>
         </div>
+
         <div className="flex h-9 w-9 items-center justify-center bg-gray-50 text-emerald-900">
           {icon}
         </div>
@@ -299,12 +353,10 @@ function MetricCard({
 export default function AssistantInventoryPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
-  const [permissions, setPermissions] = useState<InventoryPermissions>({
-    can_view: false,
-    can_create: false,
-    can_update: false,
-    can_delete: false,
-  });
+
+  const [permissions, setPermissions] =
+    useState<InventoryPermissions>(DEFAULT_PERMISSIONS);
+
   const [businessName, setBusinessName] = useState('Your business');
 
   const [loading, setLoading] = useState(true);
@@ -314,14 +366,21 @@ export default function AssistantInventoryPage() {
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+
   const [inventoryFilter, setInventoryFilter] =
     useState<InventoryFilter>('all');
+
   const [showFilters, setShowFilters] = useState(false);
-  const [openProductMenu, setOpenProductMenu] = useState<string | null>(null);
+  const [openProductMenu, setOpenProductMenu] =
+    useState<string | null>(null);
 
   const [showProductModal, setShowProductModal] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [productForm, setProductForm] = useState<ProductForm>(EMPTY_FORM);
+  const [editingProduct, setEditingProduct] =
+    useState<Product | null>(null);
+
+  const [productForm, setProductForm] =
+    useState<ProductForm>(EMPTY_FORM);
+
   const [savingProduct, setSavingProduct] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
@@ -332,14 +391,17 @@ export default function AssistantInventoryPage() {
   const [categoryError, setCategoryError] = useState<string | null>(null);
 
   const [stockAction, setStockAction] = useState<StockAction | null>(null);
+
   const [selectedStockProduct, setSelectedStockProduct] =
     useState<Product | null>(null);
+
   const [stockQuantity, setStockQuantity] = useState('');
   const [savingStock, setSavingStock] = useState(false);
+
   const [stockFormError, setStockFormError] = useState<string | null>(null);
 
-  const canCreate = permissions.can_create;
-  const canUpdate = permissions.can_update;
+  const canCreate = permissions.can_create === true;
+  const canUpdate = permissions.can_update === true;
 
   const loadData = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -350,18 +412,40 @@ export default function AssistantInventoryPage() {
       const response = await fetch('/api/assistant/inventory', {
         method: 'GET',
         cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+        },
       });
 
-      const result = (await response.json()) as InventoryResponse;
+      let result: InventoryResponse;
 
-      if (!response.ok || !result.success || !result.data) {
-        throw new Error(result.message || 'Unable to load inventory.');
+      try {
+        result = (await response.json()) as InventoryResponse;
+      } catch {
+        throw new Error(
+          'The inventory API returned an invalid response. Please check the server route.',
+        );
       }
 
-      setProducts((result.data.products ?? []).map(normalizeProduct));
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(
+          result.message || 'Unable to load inventory.',
+        );
+      }
+
+      setProducts(
+        (result.data.products ?? []).map(normalizeProduct),
+      );
+
       setCategories(result.data.categories ?? []);
-      setPermissions(result.data.permissions);
-      setBusinessName(result.data.business?.name || 'Your business');
+
+      setPermissions(
+        normalizePermissions(result.data.permissions),
+      );
+
+      setBusinessName(
+        result.data.business?.name || 'Your business',
+      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -382,7 +466,10 @@ export default function AssistantInventoryPage() {
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener(
+      'visibilitychange',
+      handleVisibilityChange,
+    );
 
     return () => {
       document.removeEventListener(
@@ -408,7 +495,8 @@ export default function AssistantInventoryPage() {
   const totalUnits = useMemo(
     () =>
       physicalProducts.reduce(
-        (total, product) => total + getAvailableStock(product),
+        (total, product) =>
+          total + getAvailableStock(product),
         0,
       ),
     [physicalProducts],
@@ -443,12 +531,19 @@ export default function AssistantInventoryPage() {
   const stockValueDisplay = useMemo(() => {
     const parts: string[] = [];
 
-    if (stockValueByCurrency.NGN > 0 || stockValueByCurrency.XOF === 0) {
-      parts.push(formatMoney(stockValueByCurrency.NGN, 'NGN'));
+    if (
+      stockValueByCurrency.NGN > 0 ||
+      stockValueByCurrency.XOF === 0
+    ) {
+      parts.push(
+        formatMoney(stockValueByCurrency.NGN, 'NGN'),
+      );
     }
 
     if (stockValueByCurrency.XOF > 0) {
-      parts.push(formatMoney(stockValueByCurrency.XOF, 'XOF'));
+      parts.push(
+        formatMoney(stockValueByCurrency.XOF, 'XOF'),
+      );
     }
 
     return parts.join(' · ');
@@ -480,14 +575,24 @@ export default function AssistantInventoryPage() {
         (inventoryFilter === 'out' && status === 'Out of stock') ||
         (inventoryFilter === 'services' && status === 'Service');
 
-      return matchesSearch && matchesCategory && matchesStatus;
+      return (
+        matchesSearch &&
+        matchesCategory &&
+        matchesStatus
+      );
     });
-  }, [products, search, categoryFilter, inventoryFilter]);
+  }, [
+    products,
+    search,
+    categoryFilter,
+    inventoryFilter,
+  ]);
 
   const attentionProducts = useMemo(
     () =>
       [...lowStockProducts, ...outOfStockProducts].sort(
-        (a, b) => getAvailableStock(a) - getAvailableStock(b),
+        (a, b) =>
+          getAvailableStock(a) - getAvailableStock(b),
       ),
     [lowStockProducts, outOfStockProducts],
   );
@@ -496,7 +601,15 @@ export default function AssistantInventoryPage() {
     field: keyof ProductForm,
     value: string | boolean,
   ) {
-    setProductForm((current) => ({ ...current, [field]: value }));
+    setProductForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  function showSuccess(message: string) {
+    setSuccess(message);
+    window.setTimeout(() => setSuccess(null), 3500);
   }
 
   function openAddProduct() {
@@ -516,6 +629,7 @@ export default function AssistantInventoryPage() {
 
     setOpenProductMenu(null);
     setEditingProduct(product);
+
     setProductForm({
       name: product.name,
       sku: product.sku ?? '',
@@ -527,22 +641,37 @@ export default function AssistantInventoryPage() {
       selling_price: String(product.selling_price),
       currency: product.currency,
       minimum_stock: String(
-        Math.max(product.minimum_stock, product.reorder_level),
+        Math.max(
+          product.minimum_stock,
+          product.reorder_level,
+        ),
       ),
       reorder_level: String(
-        Math.max(product.minimum_stock, product.reorder_level),
+        Math.max(
+          product.minimum_stock,
+          product.reorder_level,
+        ),
       ),
       current_stock: String(product.current_stock),
       is_service: product.is_service,
     });
+
     setFormError(null);
+
     setShowOptionalDetails(
-      Boolean(product.sku || product.barcode || product.description),
+      Boolean(
+        product.sku ||
+          product.barcode ||
+          product.description,
+      ),
     );
+
     setShowProductModal(true);
   }
 
   async function handleAddCategory() {
+    if (!canCreate) return;
+
     const name = newCategoryName.trim();
 
     if (!name) {
@@ -551,7 +680,8 @@ export default function AssistantInventoryPage() {
     }
 
     const existing = categories.find(
-      (category) => category.name.toLowerCase() === name.toLowerCase(),
+      (category) =>
+        category.name.toLowerCase() === name.toLowerCase(),
     );
 
     if (existing) {
@@ -559,6 +689,7 @@ export default function AssistantInventoryPage() {
         ...current,
         category_id: existing.id,
       }));
+
       setShowNewCategory(false);
       setNewCategoryName('');
       setCategoryError(null);
@@ -569,50 +700,85 @@ export default function AssistantInventoryPage() {
     setCategoryError(null);
 
     try {
-      const response = await fetch('/api/assistant/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create_category',
-          name,
-        }),
-      });
+      const response = await fetch(
+        '/api/assistant/inventory',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            action: 'create_category',
+            name,
+          }),
+        },
+      );
 
       const result = await response.json();
 
-      if (!response.ok || !result.success || !result.data?.category) {
-        throw new Error(result.message || 'Unable to create category.');
+      if (
+        !response.ok ||
+        !result.success ||
+        !result.data?.category
+      ) {
+        throw new Error(
+          result.message || 'Unable to create category.',
+        );
       }
 
-      const created = result.data.category as ProductCategory;
+      const created =
+        result.data.category as ProductCategory;
 
       setCategories((current) =>
-        [...current, created].sort((a, b) => a.name.localeCompare(b.name)),
+        [...current, created].sort((a, b) =>
+          a.name.localeCompare(b.name),
+        ),
       );
+
       setProductForm((current) => ({
         ...current,
         category_id: created.id,
       }));
+
       setNewCategoryName('');
       setShowNewCategory(false);
     } catch (err) {
       setCategoryError(
-        err instanceof Error ? err.message : 'Unable to create category.',
+        err instanceof Error
+          ? err.message
+          : 'Unable to create category.',
       );
     } finally {
       setSavingCategory(false);
     }
   }
 
-  async function handleSaveProduct(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveProduct(
+    event: FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
 
+    if (editingProduct ? !canUpdate : !canCreate) return;
+
     const name = productForm.name.trim();
-    const costPrice = Number(productForm.cost_price || 0);
-    const sellingPrice = Number(productForm.selling_price || 0);
-    const currentStock = Number(productForm.current_stock || 0);
+
+    const costPrice = Number(
+      productForm.cost_price || 0,
+    );
+
+    const sellingPrice = Number(
+      productForm.selling_price || 0,
+    );
+
+    const currentStock = Number(
+      productForm.current_stock || 0,
+    );
+
     const reorderLevel = Number(
-      productForm.reorder_level || productForm.minimum_stock || 0,
+      productForm.reorder_level ||
+        productForm.minimum_stock ||
+        0,
     );
 
     if (!name) {
@@ -653,14 +819,19 @@ export default function AssistantInventoryPage() {
     setFormError(null);
 
     const payload = {
-      action: editingProduct ? 'update_product' : 'create_product',
+      action: editingProduct
+        ? 'update_product'
+        : 'create_product',
+
       product_id: editingProduct?.id,
+
       product: {
         category_id: productForm.category_id || null,
         sku: productForm.sku.trim() || null,
         barcode: productForm.barcode.trim() || null,
         name,
-        description: productForm.description.trim() || null,
+        description:
+          productForm.description.trim() || null,
         unit: productForm.unit.trim() || 'piece',
         cost_price: costPrice,
         selling_price: sellingPrice,
@@ -668,33 +839,52 @@ export default function AssistantInventoryPage() {
         minimum_stock: Math.round(reorderLevel),
         reorder_level: Math.round(reorderLevel),
         is_service: productForm.is_service,
+
         ...(productForm.is_service
           ? { current_stock: 0 }
           : !editingProduct
-            ? { current_stock: Math.round(currentStock) }
+            ? {
+                current_stock: Math.round(currentStock),
+              }
             : {}),
       },
     };
 
     try {
-      const response = await fetch('/api/assistant/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const response = await fetch(
+        '/api/assistant/inventory',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(payload),
+        },
+      );
 
       const result = await response.json();
 
-      if (!response.ok || !result.success || !result.data?.product) {
-        throw new Error(result.message || 'Unable to save product.');
+      if (
+        !response.ok ||
+        !result.success ||
+        !result.data?.product
+      ) {
+        throw new Error(
+          result.message || 'Unable to save product.',
+        );
       }
 
-      const savedProduct = normalizeProduct(result.data.product);
+      const savedProduct = normalizeProduct(
+        result.data.product,
+      );
 
       setProducts((current) =>
         editingProduct
           ? current.map((item) =>
-              item.id === savedProduct.id ? savedProduct : item,
+              item.id === savedProduct.id
+                ? savedProduct
+                : item,
             )
           : [savedProduct, ...current],
       );
@@ -702,18 +892,27 @@ export default function AssistantInventoryPage() {
       setShowProductModal(false);
       setEditingProduct(null);
       setProductForm(EMPTY_FORM);
-      setSuccess(editingProduct ? 'Product updated.' : 'Product added.');
-      window.setTimeout(() => setSuccess(null), 3500);
+
+      showSuccess(
+        editingProduct
+          ? 'Product updated.'
+          : 'Product added.',
+      );
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : 'Unable to save this product.',
+        err instanceof Error
+          ? err.message
+          : 'Unable to save this product.',
       );
     } finally {
       setSavingProduct(false);
     }
   }
 
-  function openStockModal(product: Product, action: StockAction) {
+  function openStockModal(
+    product: Product,
+    action: StockAction,
+  ) {
     if (!canUpdate || product.is_service) return;
 
     setOpenProductMenu(null);
@@ -732,15 +931,25 @@ export default function AssistantInventoryPage() {
     setStockFormError(null);
   }
 
-  async function handleStockUpdate(event: FormEvent<HTMLFormElement>) {
+  async function handleStockUpdate(
+    event: FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
 
-    if (!stockAction || !selectedStockProduct) return;
+    if (
+      !canUpdate ||
+      !stockAction ||
+      !selectedStockProduct
+    ) {
+      return;
+    }
 
     const quantity = Number(stockQuantity);
 
     if (!Number.isInteger(quantity) || quantity <= 0) {
-      setStockFormError('Enter a whole number greater than zero.');
+      setStockFormError(
+        'Enter a whole number greater than zero.',
+      );
       return;
     }
 
@@ -760,40 +969,61 @@ export default function AssistantInventoryPage() {
     setStockFormError(null);
 
     try {
-      const response = await fetch('/api/assistant/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: stockAction === 'add' ? 'receive_stock' : 'adjust_stock',
-          product_id: selectedStockProduct.id,
-          quantity,
-        }),
-      });
+      const response = await fetch(
+        '/api/assistant/inventory',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            action:
+              stockAction === 'add'
+                ? 'receive_stock'
+                : 'adjust_stock',
+            product_id: selectedStockProduct.id,
+            quantity,
+          }),
+        },
+      );
 
       const result = await response.json();
 
-      if (!response.ok || !result.success || !result.data?.product) {
-        throw new Error(result.message || 'Unable to update stock.');
+      if (
+        !response.ok ||
+        !result.success ||
+        !result.data?.product
+      ) {
+        throw new Error(
+          result.message || 'Unable to update stock.',
+        );
       }
 
-      const updatedProduct = normalizeProduct(result.data.product);
+      const updatedProduct = normalizeProduct(
+        result.data.product,
+      );
 
       setProducts((current) =>
         current.map((item) =>
-          item.id === updatedProduct.id ? updatedProduct : item,
+          item.id === updatedProduct.id
+            ? updatedProduct
+            : item,
         ),
       );
 
-      setSuccess(
+      showSuccess(
         stockAction === 'add'
           ? 'Received stock recorded.'
           : 'Stock quantity corrected.',
       );
-      window.setTimeout(() => setSuccess(null), 3500);
+
       closeStockModal();
     } catch (err) {
       setStockFormError(
-        err instanceof Error ? err.message : 'Unable to update stock.',
+        err instanceof Error
+          ? err.message
+          : 'Unable to update stock.',
       );
     } finally {
       setSavingStock(false);
@@ -818,12 +1048,14 @@ export default function AssistantInventoryPage() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center bg-amber-50 text-amber-700">
             <CircleAlert size={22} />
           </div>
+
           <h1 className="mt-4 text-lg font-semibold text-gray-950">
             Inventory access unavailable
           </h1>
+
           <p className="mt-2 text-sm leading-6 text-gray-500">
-            Your business owner has not granted you permission to view inventory.
-            Contact them if you need access.
+            Your business owner has not granted you permission
+            to view inventory. Contact them if you need access.
           </p>
         </div>
       </div>
@@ -845,7 +1077,8 @@ export default function AssistantInventoryPage() {
             </h1>
 
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-500">
-              View products, monitor stock levels and keep the catalogue up to date.
+              View products, monitor stock levels and keep the
+              catalogue up to date.
             </p>
           </div>
 
@@ -879,7 +1112,9 @@ export default function AssistantInventoryPage() {
         {error && (
           <div className="mb-6 flex items-start gap-3 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <AlertCircle size={17} className="mt-0.5 shrink-0" />
+
             <div className="flex-1">{error}</div>
+
             <button
               type="button"
               onClick={() => void loadData()}
@@ -904,20 +1139,24 @@ export default function AssistantInventoryPage() {
             description="Products and services in your catalogue"
             icon={<Package size={18} />}
           />
+
           <MetricCard
             label="Available units"
             value={formatNumber(totalUnits)}
             description="Physical stock available for sale"
             icon={<Boxes size={18} />}
           />
+
           <MetricCard
             label="Needs attention"
             value={formatNumber(
-              lowStockProducts.length + outOfStockProducts.length,
+              lowStockProducts.length +
+                outOfStockProducts.length,
             )}
             description={`${lowStockProducts.length} low stock · ${outOfStockProducts.length} out of stock`}
             icon={<CircleAlert size={18} />}
           />
+
           <MetricCard
             label="Estimated stock value"
             value={stockValueDisplay}
@@ -935,6 +1174,7 @@ export default function AssistantInventoryPage() {
                     <h2 className="text-base font-semibold text-gray-950">
                       Product catalogue
                     </h2>
+
                     <p className="mt-1 text-xs text-gray-500">
                       {formatNumber(filteredProducts.length)} products shown
                     </p>
@@ -946,9 +1186,12 @@ export default function AssistantInventoryPage() {
                         size={16}
                         className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
                       />
+
                       <input
                         value={search}
-                        onChange={(event) => setSearch(event.target.value)}
+                        onChange={(event) =>
+                          setSearch(event.target.value)
+                        }
                         placeholder="Search products, SKU..."
                         className="h-10 w-full border border-gray-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-emerald-900"
                       />
@@ -956,7 +1199,9 @@ export default function AssistantInventoryPage() {
 
                     <button
                       type="button"
-                      onClick={() => setShowFilters((value) => !value)}
+                      onClick={() =>
+                        setShowFilters((value) => !value)
+                      }
                       className={`flex h-10 items-center justify-center gap-2 border px-3 text-sm ${
                         showFilters
                           ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
@@ -965,9 +1210,12 @@ export default function AssistantInventoryPage() {
                     >
                       <SlidersHorizontal size={15} />
                       Filters
+
                       <ChevronDown
                         size={14}
-                        className={showFilters ? 'rotate-180' : ''}
+                        className={
+                          showFilters ? 'rotate-180' : ''
+                        }
                       />
                     </button>
                   </div>
@@ -979,6 +1227,7 @@ export default function AssistantInventoryPage() {
                       <label className="mb-1.5 block text-xs font-medium text-gray-600">
                         Category
                       </label>
+
                       <select
                         value={categoryFilter}
                         onChange={(event) =>
@@ -986,9 +1235,15 @@ export default function AssistantInventoryPage() {
                         }
                         className="h-10 w-full border border-gray-300 bg-white px-3 text-sm outline-none focus:border-emerald-900"
                       >
-                        <option value="all">All categories</option>
+                        <option value="all">
+                          All categories
+                        </option>
+
                         {categories.map((category) => (
-                          <option key={category.id} value={category.id}>
+                          <option
+                            key={category.id}
+                            value={category.id}
+                          >
                             {category.name}
                           </option>
                         ))}
@@ -999,6 +1254,7 @@ export default function AssistantInventoryPage() {
                       <label className="mb-1.5 block text-xs font-medium text-gray-600">
                         Stock status
                       </label>
+
                       <select
                         value={inventoryFilter}
                         onChange={(event) =>
@@ -1038,7 +1294,10 @@ export default function AssistantInventoryPage() {
                       <tr>
                         <td colSpan={7} className="py-20 text-center">
                           <div className="flex items-center justify-center gap-2 text-sm text-gray-500">
-                            <Loader2 size={17} className="animate-spin" />
+                            <Loader2
+                              size={17}
+                              className="animate-spin"
+                            />
                             Loading inventory...
                           </div>
                         </td>
@@ -1050,16 +1309,19 @@ export default function AssistantInventoryPage() {
                             size={25}
                             className="mx-auto text-gray-300"
                           />
+
                           <p className="mt-3 text-sm font-medium text-gray-900">
                             {products.length === 0
                               ? 'No products yet'
                               : 'No products found'}
                           </p>
+
                           <p className="mt-1 text-xs text-gray-400">
                             {products.length === 0
                               ? 'Products added to this business will appear here.'
                               : 'Try changing your search or filters.'}
                           </p>
+
                           {products.length === 0 && canCreate && (
                             <button
                               type="button"
@@ -1074,7 +1336,8 @@ export default function AssistantInventoryPage() {
                     ) : (
                       filteredProducts.map((product) => {
                         const status = getProductStatus(product);
-                        const availableStock = getAvailableStock(product);
+                        const availableStock =
+                          getAvailableStock(product);
 
                         return (
                           <tr
@@ -1084,16 +1347,23 @@ export default function AssistantInventoryPage() {
                             <td className="px-5 py-4">
                               <div className="flex min-w-0 items-center gap-3">
                                 <ProductImage product={product} />
+
                                 <div className="min-w-0">
                                   <p className="truncate text-sm font-medium text-gray-900">
                                     {product.name}
                                   </p>
+
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-400">
-                                    <span>{product.category_name}</span>
+                                    <span>
+                                      {product.category_name}
+                                    </span>
+
                                     {product.sku && (
                                       <>
                                         <span>·</span>
-                                        <span>SKU {product.sku}</span>
+                                        <span>
+                                          SKU {product.sku}
+                                        </span>
                                       </>
                                     )}
                                   </div>
@@ -1108,6 +1378,7 @@ export default function AssistantInventoryPage() {
                                   product.currency,
                                 )}
                               </p>
+
                               <p className="mt-1 text-xs text-gray-400">
                                 per {product.unit || 'unit'}
                               </p>
@@ -1123,6 +1394,7 @@ export default function AssistantInventoryPage() {
                                   <p className="text-sm font-medium text-gray-900">
                                     {formatNumber(availableStock)}
                                   </p>
+
                                   <p className="mt-1 text-xs text-gray-400">
                                     {product.unit || 'pieces'}
                                   </p>
@@ -1182,7 +1454,9 @@ export default function AssistantInventoryPage() {
                                   {canUpdate && (
                                     <button
                                       type="button"
-                                      onClick={() => openEditProduct(product)}
+                                      onClick={() =>
+                                        openEditProduct(product)
+                                      }
                                       className="w-full px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
                                     >
                                       Edit product
@@ -1200,6 +1474,7 @@ export default function AssistantInventoryPage() {
                                       >
                                         Record stock received
                                       </button>
+
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -1225,22 +1500,28 @@ export default function AssistantInventoryPage() {
               <div className="md:hidden">
                 {loading ? (
                   <div className="flex min-h-[280px] items-center justify-center gap-2 text-sm text-gray-500">
-                    <Loader2 size={17} className="animate-spin" />
+                    <Loader2
+                      size={17}
+                      className="animate-spin"
+                    />
                     Loading inventory...
                   </div>
                 ) : filteredProducts.length === 0 ? (
                   <div className="flex min-h-[280px] flex-col items-center justify-center px-6 text-center">
                     <Package size={25} className="text-gray-300" />
+
                     <p className="mt-3 text-sm font-medium text-gray-900">
                       {products.length === 0
                         ? 'No products yet'
                         : 'No products found'}
                     </p>
+
                     <p className="mt-1 text-xs text-gray-400">
                       {products.length === 0
                         ? 'Products added to this business will appear here.'
                         : 'Try changing your search or filters.'}
                     </p>
+
                     {products.length === 0 && canCreate && (
                       <button
                         type="button"
@@ -1257,17 +1538,25 @@ export default function AssistantInventoryPage() {
                       <div key={product.id} className="p-5">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-3">
-                            <ProductImage product={product} large />
+                            <ProductImage
+                              product={product}
+                              large
+                            />
+
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium text-gray-900">
                                 {product.name}
                               </p>
+
                               <p className="mt-1 truncate text-xs text-gray-400">
                                 {product.category_name}
                               </p>
                             </div>
                           </div>
-                          <StatusBadge status={getProductStatus(product)} />
+
+                          <StatusBadge
+                            status={getProductStatus(product)}
+                          />
                         </div>
 
                         <div className="mt-5 grid grid-cols-2 gap-4">
@@ -1275,6 +1564,7 @@ export default function AssistantInventoryPage() {
                             <p className="text-xs text-gray-400">
                               Selling price
                             </p>
+
                             <p className="mt-1 text-sm font-medium text-gray-900">
                               {formatMoney(
                                 product.selling_price,
@@ -1282,10 +1572,12 @@ export default function AssistantInventoryPage() {
                               )}
                             </p>
                           </div>
+
                           <div>
                             <p className="text-xs text-gray-400">
                               Available stock
                             </p>
+
                             <p className="mt-1 text-sm font-medium text-gray-900">
                               {product.is_service
                                 ? 'Service'
@@ -1302,6 +1594,7 @@ export default function AssistantInventoryPage() {
                               <span className="text-xs text-gray-400">
                                 Low-stock warning
                               </span>
+
                               <span className="text-xs font-medium text-gray-700">
                                 {Math.max(
                                   product.reorder_level,
@@ -1316,10 +1609,12 @@ export default function AssistantInventoryPage() {
                                   : 'Not set'}
                               </span>
                             </div>
+
                             <div className="mt-3 flex items-center justify-between">
                               <span className="text-xs text-gray-400">
                                 Stock value
                               </span>
+
                               <span className="text-xs font-medium text-gray-700">
                                 {formatMoney(
                                   getStockValue(product),
@@ -1344,6 +1639,7 @@ export default function AssistantInventoryPage() {
                                   <Plus size={14} />
                                   Receive stock
                                 </button>
+
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1356,10 +1652,13 @@ export default function AssistantInventoryPage() {
                                 </button>
                               </>
                             )}
+
                             {canUpdate && (
                               <button
                                 type="button"
-                                onClick={() => openEditProduct(product)}
+                                onClick={() =>
+                                  openEditProduct(product)
+                                }
                                 className="border border-gray-300 px-3 py-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
                               >
                                 Edit product
@@ -1378,9 +1677,11 @@ export default function AssistantInventoryPage() {
               <p className="text-sm font-medium text-gray-900">
                 Keep stock records accurate
               </p>
+
               <p className="mt-1 text-xs leading-5 text-gray-500">
-                Record new stock when items arrive and correct quantities after
-                a physical stock count. Available stock excludes reserved items.
+                Record new stock when items arrive and correct
+                quantities after a physical stock count. Available
+                stock excludes reserved items.
               </p>
             </div>
           </div>
@@ -1393,11 +1694,16 @@ export default function AssistantInventoryPage() {
                     <h2 className="text-sm font-semibold text-gray-950">
                       Needs attention
                     </h2>
+
                     <p className="mt-1 text-xs text-gray-500">
                       Products that may need restocking
                     </p>
                   </div>
-                  <CircleAlert size={18} className="text-amber-600" />
+
+                  <CircleAlert
+                    size={18}
+                    className="text-amber-600"
+                  />
                 </div>
               </div>
 
@@ -1408,9 +1714,11 @@ export default function AssistantInventoryPage() {
                       size={22}
                       className="mx-auto text-emerald-600"
                     />
+
                     <p className="mt-3 text-sm font-medium text-gray-900">
                       Everything looks good
                     </p>
+
                     <p className="mt-1 text-xs text-gray-400">
                       No low-stock or out-of-stock products.
                     </p>
@@ -1423,17 +1731,24 @@ export default function AssistantInventoryPage() {
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <ProductImage product={product} />
+
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-gray-900">
                             {product.name}
                           </p>
+
                           <p className="mt-1 text-xs text-gray-400">
-                            {formatNumber(getAvailableStock(product))}{' '}
+                            {formatNumber(
+                              getAvailableStock(product),
+                            )}{' '}
                             {product.unit || 'pieces'} available
                           </p>
                         </div>
                       </div>
-                      <StatusBadge status={getProductStatus(product)} />
+
+                      <StatusBadge
+                        status={getProductStatus(product)}
+                      />
                     </div>
                   ))
                 )}
@@ -1446,41 +1761,62 @@ export default function AssistantInventoryPage() {
                   Inventory summary
                 </h2>
               </div>
+
               <div className="space-y-4 p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-gray-500">
                     Healthy products
                   </span>
+
                   <span className="text-sm font-semibold text-emerald-700">
                     {
                       physicalProducts.filter(
-                        (product) => getProductStatus(product) === 'Healthy',
+                        (product) =>
+                          getProductStatus(product) === 'Healthy',
                       ).length
                     }
                   </span>
                 </div>
+
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-500">Low stock</span>
+                  <span className="text-xs text-gray-500">
+                    Low stock
+                  </span>
+
                   <span className="text-sm font-semibold text-amber-700">
                     {lowStockProducts.length}
                   </span>
                 </div>
+
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-500">Out of stock</span>
+                  <span className="text-xs text-gray-500">
+                    Out of stock
+                  </span>
+
                   <span className="text-sm font-semibold text-red-700">
                     {outOfStockProducts.length}
                   </span>
                 </div>
+
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-500">Services</span>
+                  <span className="text-xs text-gray-500">
+                    Services
+                  </span>
+
                   <span className="text-sm font-semibold text-gray-900">
-                    {products.filter((product) => product.is_service).length}
+                    {
+                      products.filter(
+                        (product) => product.is_service,
+                      ).length
+                    }
                   </span>
                 </div>
+
                 <div className="border-t border-gray-100 pt-4">
                   <p className="text-xs leading-5 text-gray-400">
-                    Stock value is estimated from available quantities and
-                    recorded cost prices. Services are excluded.
+                    Stock value is estimated from available
+                    quantities and recorded cost prices. Services
+                    are excluded.
                   </p>
                 </div>
               </div>
@@ -1490,9 +1826,10 @@ export default function AssistantInventoryPage() {
 
         <div className="mt-6 border-t border-gray-200 pt-5">
           <p className="text-xs leading-5 text-gray-500">
-            Inventory changes are recorded against the business catalogue.
-            Your access to product and stock actions is controlled by the
-            permissions granted by the business owner.
+            Inventory changes are recorded against the business
+            catalogue. Your access to product and stock actions is
+            controlled by the permissions granted by the business
+            owner.
           </p>
         </div>
       </div>
@@ -1503,18 +1840,23 @@ export default function AssistantInventoryPage() {
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-950">
-                  {editingProduct ? 'Edit product' : 'Add a product'}
+                  {editingProduct
+                    ? 'Edit product'
+                    : 'Add a product'}
                 </h2>
+
                 <p className="mt-1 text-xs text-gray-500">
                   {editingProduct
                     ? 'Update the details saved in the business catalogue.'
                     : 'Add a product or service to the business catalogue.'}
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={() => {
                   if (savingProduct) return;
+
                   setShowProductModal(false);
                   setEditingProduct(null);
                 }}
@@ -1528,7 +1870,10 @@ export default function AssistantInventoryPage() {
 
             {formError && (
               <div className="mx-5 mt-4 flex items-start gap-3 border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-                <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                <AlertCircle
+                  size={15}
+                  className="mt-0.5 shrink-0"
+                />
                 <span>{formError}</span>
               </div>
             )}
@@ -1547,12 +1892,17 @@ export default function AssistantInventoryPage() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="sm:col-span-2">
                       <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                        Product name <span className="text-red-500">*</span>
+                        Product name{' '}
+                        <span className="text-red-500">*</span>
                       </label>
+
                       <input
                         value={productForm.name}
                         onChange={(event) =>
-                          updateProductForm('name', event.target.value)
+                          updateProductForm(
+                            'name',
+                            event.target.value,
+                          )
                         }
                         placeholder="e.g. Rice, bottled water, Ankara fabric"
                         className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
@@ -1565,6 +1915,7 @@ export default function AssistantInventoryPage() {
                         <label className="block text-xs font-medium text-gray-700">
                           Category
                         </label>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -1574,7 +1925,9 @@ export default function AssistantInventoryPage() {
                           }}
                           className="text-xs font-medium text-emerald-800 hover:text-emerald-950"
                         >
-                          {showNewCategory ? 'Choose existing' : '+ Add your own'}
+                          {showNewCategory
+                            ? 'Choose existing'
+                            : '+ Add your own'}
                         </button>
                       </div>
 
@@ -1582,13 +1935,20 @@ export default function AssistantInventoryPage() {
                         <select
                           value={productForm.category_id}
                           onChange={(event) =>
-                            updateProductForm('category_id', event.target.value)
+                            updateProductForm(
+                              'category_id',
+                              event.target.value,
+                            )
                           }
                           className="h-11 w-full border border-gray-300 bg-white px-3 text-sm outline-none focus:border-emerald-900"
                         >
                           <option value="">No category</option>
+
                           {categories.map((category) => (
-                            <option key={category.id} value={category.id}>
+                            <option
+                              key={category.id}
+                              value={category.id}
+                            >
                               {category.name}
                             </option>
                           ))}
@@ -1598,22 +1958,29 @@ export default function AssistantInventoryPage() {
                           <input
                             value={newCategoryName}
                             onChange={(event) =>
-                              setNewCategoryName(event.target.value)
+                              setNewCategoryName(
+                                event.target.value,
+                              )
                             }
                             placeholder="e.g. Drinks, Groceries, Clothing"
                             className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                             maxLength={60}
                           />
+
                           <button
                             type="button"
                             onClick={handleAddCategory}
                             disabled={
-                              savingCategory || !newCategoryName.trim()
+                              savingCategory ||
+                              !newCategoryName.trim()
                             }
                             className="h-9 border border-emerald-800 px-3 text-xs font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
                           >
-                            {savingCategory ? 'Adding category...' : 'Save category'}
+                            {savingCategory
+                              ? 'Adding category...'
+                              : 'Save category'}
                           </button>
+
                           {categoryError && (
                             <p className="text-xs text-amber-700">
                               {categoryError}
@@ -1627,15 +1994,20 @@ export default function AssistantInventoryPage() {
                       <label className="mb-1.5 block text-xs font-medium text-gray-700">
                         Unit
                       </label>
+
                       <input
                         list="assistant-inventory-unit-suggestions"
                         value={productForm.unit}
                         onChange={(event) =>
-                          updateProductForm('unit', event.target.value)
+                          updateProductForm(
+                            'unit',
+                            event.target.value,
+                          )
                         }
                         placeholder="e.g. bag, bottle, kg"
                         className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                       />
+
                       <datalist id="assistant-inventory-unit-suggestions">
                         {[
                           'piece',
@@ -1665,14 +2037,19 @@ export default function AssistantInventoryPage() {
                       type="checkbox"
                       checked={productForm.is_service}
                       onChange={(event) =>
-                        updateProductForm('is_service', event.target.checked)
+                        updateProductForm(
+                          'is_service',
+                          event.target.checked,
+                        )
                       }
                       className="mt-0.5 h-4 w-4 accent-emerald-900"
                     />
+
                     <span>
                       <span className="block text-sm font-medium text-gray-900">
                         This is a service, not a physical product
                       </span>
+
                       <span className="mt-1 block text-xs leading-5 text-gray-500">
                         Use this for services that do not have stock quantities.
                       </span>
@@ -1690,6 +2067,7 @@ export default function AssistantInventoryPage() {
                       <label className="mb-1.5 block text-xs font-medium text-gray-700">
                         Currency
                       </label>
+
                       <select
                         value={productForm.currency}
                         onChange={(event) =>
@@ -1709,13 +2087,17 @@ export default function AssistantInventoryPage() {
                       <label className="mb-1.5 block text-xs font-medium text-gray-700">
                         Selling price
                       </label>
+
                       <input
                         type="number"
                         min="0"
                         step="0.01"
                         value={productForm.selling_price}
                         onChange={(event) =>
-                          updateProductForm('selling_price', event.target.value)
+                          updateProductForm(
+                            'selling_price',
+                            event.target.value,
+                          )
                         }
                         placeholder="What do you sell it for?"
                         className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
@@ -1724,57 +2106,79 @@ export default function AssistantInventoryPage() {
 
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                        Cost price <span className="font-normal text-gray-400">(optional)</span>
+                        Cost price{' '}
+                        <span className="font-normal text-gray-400">
+                          (optional)
+                        </span>
                       </label>
+
                       <input
                         type="number"
                         min="0"
                         step="0.01"
                         value={productForm.cost_price}
                         onChange={(event) =>
-                          updateProductForm('cost_price', event.target.value)
+                          updateProductForm(
+                            'cost_price',
+                            event.target.value,
+                          )
                         }
                         placeholder="What does it cost?"
                         className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                       />
                     </div>
 
-                    {!editingProduct && !productForm.is_service && (
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-gray-700">
-                          Current quantity
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={productForm.current_stock}
-                          onChange={(event) =>
-                            updateProductForm('current_stock', event.target.value)
-                          }
-                          placeholder="e.g. 25"
-                          className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
-                        />
-                      </div>
-                    )}
+                    {!editingProduct &&
+                      !productForm.is_service && (
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-gray-700">
+                            Current quantity
+                          </label>
+
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={productForm.current_stock}
+                            onChange={(event) =>
+                              updateProductForm(
+                                'current_stock',
+                                event.target.value,
+                              )
+                            }
+                            placeholder="e.g. 25"
+                            className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
+                          />
+                        </div>
+                      )}
 
                     {!productForm.is_service && (
                       <div className="sm:col-span-2">
                         <label className="mb-1.5 block text-xs font-medium text-gray-700">
                           Low-stock warning level
                         </label>
+
                         <input
                           type="number"
                           min="0"
                           step="1"
-                          value={productForm.reorder_level || productForm.minimum_stock}
+                          value={
+                            productForm.reorder_level ||
+                            productForm.minimum_stock
+                          }
                           onChange={(event) => {
-                            updateProductForm('reorder_level', event.target.value);
-                            updateProductForm('minimum_stock', event.target.value);
+                            const value = event.target.value;
+
+                            setProductForm((current) => ({
+                              ...current,
+                              reorder_level: value,
+                              minimum_stock: value,
+                            }));
                           }}
                           placeholder="e.g. 5"
                           className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                         />
+
                         <p className="mt-1 text-xs text-gray-400">
                           Leave blank if you do not need a warning level.
                         </p>
@@ -1799,12 +2203,16 @@ export default function AssistantInventoryPage() {
                           (optional)
                         </span>
                       </span>
+
                       <span className="mt-1 block text-xs font-normal text-gray-500">
                         Product code, barcode and description.
                       </span>
                     </span>
+
                     <span className="shrink-0 text-xs font-medium text-emerald-900">
-                      {showOptionalDetails ? 'Hide details' : 'Show details'}
+                      {showOptionalDetails
+                        ? 'Hide details'
+                        : 'Show details'}
                     </span>
                   </button>
 
@@ -1814,10 +2222,14 @@ export default function AssistantInventoryPage() {
                         <label className="mb-1.5 block text-xs font-medium text-gray-700">
                           SKU / product code
                         </label>
+
                         <input
                           value={productForm.sku}
                           onChange={(event) =>
-                            updateProductForm('sku', event.target.value)
+                            updateProductForm(
+                              'sku',
+                              event.target.value,
+                            )
                           }
                           placeholder="e.g. RICE-001"
                           className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
@@ -1828,10 +2240,14 @@ export default function AssistantInventoryPage() {
                         <label className="mb-1.5 block text-xs font-medium text-gray-700">
                           Barcode
                         </label>
+
                         <input
                           value={productForm.barcode}
                           onChange={(event) =>
-                            updateProductForm('barcode', event.target.value)
+                            updateProductForm(
+                              'barcode',
+                              event.target.value,
+                            )
                           }
                           placeholder="Scan or enter barcode"
                           className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
@@ -1842,10 +2258,14 @@ export default function AssistantInventoryPage() {
                         <label className="mb-1.5 block text-xs font-medium text-gray-700">
                           Description
                         </label>
+
                         <textarea
                           value={productForm.description}
                           onChange={(event) =>
-                            updateProductForm('description', event.target.value)
+                            updateProductForm(
+                              'description',
+                              event.target.value,
+                            )
                           }
                           placeholder="Add details that help identify this product."
                           rows={3}
@@ -1863,6 +2283,7 @@ export default function AssistantInventoryPage() {
                 type="button"
                 onClick={() => {
                   if (savingProduct) return;
+
                   setShowProductModal(false);
                   setEditingProduct(null);
                 }}
@@ -1871,6 +2292,7 @@ export default function AssistantInventoryPage() {
               >
                 Cancel
               </button>
+
               <button
                 type="submit"
                 form="assistant-inventory-product-form"
@@ -1878,9 +2300,15 @@ export default function AssistantInventoryPage() {
                 className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
               >
                 {savingProduct && (
-                  <Loader2 size={15} className="animate-spin" />
+                  <Loader2
+                    size={15}
+                    className="animate-spin"
+                  />
                 )}
-                {editingProduct ? 'Save changes' : 'Add product'}
+
+                {editingProduct
+                  ? 'Save changes'
+                  : 'Add product'}
               </button>
             </div>
           </div>
@@ -1897,10 +2325,12 @@ export default function AssistantInventoryPage() {
                     ? 'Record stock received'
                     : 'Correct stock quantity'}
                 </h2>
+
                 <p className="mt-1 text-xs text-gray-500">
                   {selectedStockProduct.name}
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={closeStockModal}
@@ -1914,24 +2344,41 @@ export default function AssistantInventoryPage() {
 
             {stockFormError && (
               <div className="mx-5 mt-5 flex items-start gap-3 border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-                <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                <AlertCircle
+                  size={15}
+                  className="mt-0.5 shrink-0"
+                />
                 <span>{stockFormError}</span>
               </div>
             )}
 
-            <form onSubmit={handleStockUpdate} className="p-5">
+            <form
+              onSubmit={handleStockUpdate}
+              className="p-5"
+            >
               <div className="mb-5 border border-gray-200 bg-gray-50 p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-500">Current available stock</span>
+                  <span className="text-xs text-gray-500">
+                    Current available stock
+                  </span>
+
                   <span className="text-sm font-semibold text-gray-900">
-                    {formatNumber(getAvailableStock(selectedStockProduct))}{' '}
+                    {formatNumber(
+                      getAvailableStock(selectedStockProduct),
+                    )}{' '}
                     {selectedStockProduct.unit || 'pieces'}
                   </span>
                 </div>
+
                 <div className="mt-2 flex items-center justify-between">
-                  <span className="text-xs text-gray-500">Status</span>
+                  <span className="text-xs text-gray-500">
+                    Status
+                  </span>
+
                   <StatusBadge
-                    status={getProductStatus(selectedStockProduct)}
+                    status={getProductStatus(
+                      selectedStockProduct,
+                    )}
                   />
                 </div>
               </div>
@@ -1941,21 +2388,27 @@ export default function AssistantInventoryPage() {
                   ? 'How many items did you receive?'
                   : 'What is the correct total quantity?'}
               </label>
+
               <input
                 type="number"
                 min="1"
                 step="1"
                 value={stockQuantity}
-                onChange={(event) => setStockQuantity(event.target.value)}
-                placeholder={stockAction === 'add' ? 'e.g. 10' : 'e.g. 25'}
+                onChange={(event) =>
+                  setStockQuantity(event.target.value)
+                }
+                placeholder={
+                  stockAction === 'add' ? 'e.g. 10' : 'e.g. 25'
+                }
                 className="h-11 w-full border border-gray-300 px-3 text-sm outline-none focus:border-emerald-900"
                 required
               />
 
               <div className="mt-4 border border-gray-200 bg-gray-50 p-3">
                 <p className="text-xs leading-5 text-gray-500">
-                  Your available quantity will update after the change is saved.
-                  Reserved quantities cannot be reduced by a stock correction.
+                  Your available quantity will update after the
+                  change is saved. Reserved quantities cannot be
+                  reduced by a stock correction.
                 </p>
               </div>
 
@@ -1968,14 +2421,19 @@ export default function AssistantInventoryPage() {
                 >
                   Cancel
                 </button>
+
                 <button
                   type="submit"
                   disabled={savingStock}
                   className="flex h-10 items-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
                   {savingStock && (
-                    <Loader2 size={15} className="animate-spin" />
+                    <Loader2
+                      size={15}
+                      className="animate-spin"
+                    />
                   )}
+
                   {stockAction === 'add'
                     ? 'Save received stock'
                     : 'Save correction'}
