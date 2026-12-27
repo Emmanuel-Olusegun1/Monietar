@@ -1135,6 +1135,13 @@ export default function InventoryPage() {
       return;
     }
 
+    // A product must belong to the active business so the owner INSERT RLS policy can verify ownership.
+    if (!activeBusinessId) {
+      setFormError('Your business profile could not be verified. Please refresh and try again.');
+      setSavingProduct(false);
+      return;
+    }
+
     const productPayload = {
       category_id: productForm.category_id || null,
       sku: productForm.sku.trim() || null,
@@ -1202,6 +1209,7 @@ export default function InventoryPage() {
         .insert({
           ...productPayload,
           user_id: user.id,
+          business_id: activeBusinessId,
           current_stock: productForm.is_service ? 0 : Math.round(currentStock),
           reserved_stock: 0,
           is_active: true,
