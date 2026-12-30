@@ -46,7 +46,7 @@ import { createClient } from '@/lib/supabase/client';
 
 type SaleStatus = 'Completed' | 'Pending' | 'Cancelled' | string;
 type Currency = 'NGN' | 'XOF';
-type Period = 'Today' | 'This week' | 'This month' | 'Last month';
+type Period = 'Today' | 'This week' | 'This month' | 'Last month' | 'All time';
 type PaymentMethod = 'card' | 'bank_transfer';
 type AuthorizationType = 'pin' | 'otp' | null;
 
@@ -226,6 +226,10 @@ function parseDate(value: string) {
 }
 
 function getPeriodRange(period: Period) {
+  if (period === 'All time') {
+    return { start: new Date(0), end: new Date(8640000000000000) };
+  }
+
   const now = new Date();
   const start = new Date(now);
   const end = new Date(now);
@@ -2757,6 +2761,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <option>This week</option>
                 <option>This month</option>
                 <option>Last month</option>
+                <option>All time</option>
               </select>
               <ChevronDown
                 size={15}
