@@ -2854,7 +2854,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   {toNumber(paymentCashAmount) > 0 && <label className="mt-3 block text-xs font-medium text-gray-700">Cash received into<select value={paymentCashVaultId} onChange={e => setPaymentCashVaultId(e.target.value)} className="mt-1 w-full border border-gray-200 bg-white px-3 py-2 text-sm"><option value="">Select Cash Vault</option>{saleCashVaults.filter(v => v.currency === paymentTarget.currency).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
 
                   <p className="mt-3 text-xs text-gray-500">Payment total: {formatCurrency(toNumber(paymentCashAmount) + toNumber(paymentTransferAmount), paymentTarget.currency)}. The database rejects payments above the balance owed.</p>
-                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'Saving…' : 'Save payment'}</button></div>
+                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'Savingï¿½' : 'Save payment'}</button></div>
                 </div>
               </div>
             )}
