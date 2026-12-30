@@ -86,7 +86,7 @@ interface CreditSaleRecord {
   paid_cash_amount: number;
   paid_transfer_amount: number;
   outstanding_amount: number;
-  status: 'Unpaid' | 'Partly paid' | 'Paid';
+  status: 'Unpaid' | 'Paid a little' | 'Paid';
   payment_count: number;
 }
 
@@ -180,7 +180,7 @@ const formatCurrency = (amount: number, currency: Currency = 'NGN') => {
     return `CFA ${Math.round(amount).toLocaleString('en-US')}`;
   }
 
-  return `₦${amount.toLocaleString('en-NG', {
+  return `ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦${amount.toLocaleString('en-NG', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -297,7 +297,13 @@ function formatSaleTime(sale: Sale) {
 function getStatusClasses(status: SaleStatus) {
   switch (status.toLowerCase()) {
     case 'completed':
+    case 'paid':
       return 'border-emerald-200 bg-emerald-50 text-emerald-800';
+    case 'part-paid':
+    case 'credit':
+      return 'border-amber-200 bg-amber-50 text-amber-800';
+    case 'overdue':
+      return 'border-red-200 bg-red-50 text-red-800';
     case 'pending':
       return 'border-amber-200 bg-amber-50 text-amber-800';
     case 'cancelled':
@@ -308,6 +314,13 @@ function getStatusClasses(status: SaleStatus) {
   }
 }
 
+function getDisplaySaleStatus(group: SaleGroup) {
+  if (!group.isCreditSale || !group.creditDetails) return group.status;
+  const credit = group.creditDetails;
+  if (credit.outstanding_amount <= 0) return 'Paid';
+  if (credit.due_date && credit.due_date < getDateKey(new Date())) return 'Overdue';
+  return credit.paid_amount > 0 ? 'Part-paid' : 'Credit';
+}
 function StatusBadge({ status }: { status: SaleStatus }) {
   const label = status.charAt(0).toUpperCase() + status.slice(1);
 
@@ -947,7 +960,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             paid_cash_amount: paymentSummary.cash,
             paid_transfer_amount: paymentSummary.transfer,
             outstanding_amount: outstanding,
-            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Partly paid' : 'Unpaid',
+            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Paid a little' : 'Unpaid',
             payment_count: paymentSummary.count,
           });
           return result;
@@ -1543,7 +1556,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const matchesSearch = !query || searchable.includes(query);
       const matchesStatus =
         statusFilter === 'All statuses' ||
-        group.status.toLowerCase() === statusFilter.toLowerCase();
+        getDisplaySaleStatus(group).toLowerCase() === statusFilter.toLowerCase();
 
       return matchesSearch && matchesStatus;
     });
@@ -1622,17 +1635,17 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const counts: Record<string, number> = {};
 
     periodGroups.forEach((group) => {
-      const status =
-        group.status.charAt(0).toUpperCase() + group.status.slice(1);
+      const status = getDisplaySaleStatus(group);
+      const label = status.charAt(0).toUpperCase() + status.slice(1);
 
-      counts[status] = (counts[status] ?? 0) + 1;
+      counts[label] = (counts[label] ?? 0) + 1;
     });
 
     return counts;
   }, [periodGroups]);
 
-  const completedCount = statusCounts.Completed ?? 0;
-  const pendingCount = statusCounts.Pending ?? 0;
+  const completedCount = periodGroups.filter(isCompletedGroup).length;
+
 
   function refreshSales() {
     setOpenSaleMenu(null);
@@ -1774,7 +1787,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const meta = [
       ['INVOICE / REFERENCE', group.reference],
       ['ISSUE DATE', formatSaleDate(group.saleDate)],
-      ['PAYMENT STATUS', group.isCreditSale && group.creditDetails ? (group.creditDetails.status === 'Paid' ? 'PAID IN FULL' : group.creditDetails.paid_amount > 0 ? 'PARTLY PAID' : 'NOT PAID YET') : group.status.toUpperCase()],
+      ['SALE STATUS', getDisplaySaleStatus(group).toUpperCase()],
     ];
     const metaColumn = contentWidth / 3;
     meta.forEach(([label, value], index) => {
@@ -1882,12 +1895,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       ctx.fillRect(left, creditY, contentWidth, 190);
       ctx.fillStyle = '#92400e';
       ctx.font = '700 20px Arial, sans-serif';
-      ctx.fillText('PAYMENT SUMMARY', left + 24, creditY + 38);
+      ctx.fillText('How payments are going', left + 24, creditY + 38);
       ctx.fillStyle = muted;
       ctx.font = '600 16px Arial, sans-serif';
-      ctx.fillText('TOTAL SALE', left + 24, creditY + 78);
-      ctx.fillText('PAID SO FAR', left + 330, creditY + 78);
-      ctx.fillText('STILL OWED', left + 650, creditY + 78);
+      ctx.fillText('Sale amount', left + 24, creditY + 78);
+      ctx.fillText('Paid so far', left + 330, creditY + 78);
+      ctx.fillText('Still to pay', left + 650, creditY + 78);
       ctx.fillStyle = ink;
       ctx.font = '700 22px Arial, sans-serif';
       ctx.fillText(formatCurrency(credit.total_amount, credit.currency), left + 24, creditY + 112);
@@ -1898,7 +1911,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       ctx.fillStyle = muted;
       ctx.font = '16px Arial, sans-serif';
       ctx.fillText(`Cash received: ${formatCurrency(credit.paid_cash_amount, credit.currency)}`, left + 24, creditY + 154);
-      ctx.fillText(`Bank transfer received: ${formatCurrency(credit.paid_transfer_amount, credit.currency)}`, left + 430, creditY + 154);
+      ctx.fillText(`Transfer received: ${formatCurrency(credit.paid_transfer_amount, credit.currency)}`, left + 430, creditY + 154);
+      ctx.fillText(`${credit.payment_count} payments received`, left + 24, creditY + 178);
       y = creditY + 190;
     }
 
@@ -2747,42 +2761,30 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           </div>
         )}
 
-        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-6">
+        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-4">
           <Metric
             label="Sales revenue"
-            value={loading ? '—' : formatCurrency(revenue, selectedCurrency)}
+            value={loading ? '...' : formatCurrency(revenue, selectedCurrency)}
             icon={<CircleDollarSign size={18} />}
             description={`${period.toLowerCase()} completed ${selectedCurrency} sales`}
           />
           <Metric
             label="Sales"
-            value={loading ? '—' : formatNumber(completedCount)}
+            value={loading ? '...' : formatNumber(completedCount)}
             icon={<ShoppingBag size={18} />}
             description={`Completed ${selectedCurrency} purchases`}
           />
           <Metric
             label="Units sold"
-            value={loading ? '—' : formatNumber(totalUnits)}
+            value={loading ? '...' : formatNumber(totalUnits)}
             icon={<Package size={18} />}
             description="Products moved"
           />
           <Metric
             label="Average sale"
-            value={loading ? '—' : formatCurrency(averageSale, selectedCurrency)}
+            value={loading ? '...' : formatCurrency(averageSale, selectedCurrency)}
             icon={<TrendingUp size={18} />}
             description="Average completed purchase"
-          />
-          <Metric
-            label="Still to be paid"
-            value={loading ? '—' : formatCurrency(totalCreditOutstanding, selectedCurrency)}
-            icon={<Clock3 size={18} />}
-            description={`${outstandingCreditSales.length} customers still owe money`}
-          />
-          <Metric
-            label="Paid towards credit"
-            value={loading ? '—' : formatCurrency(totalCreditCollected, selectedCurrency)}
-            icon={<CircleDollarSign size={18} />}
-            description="Payments customers have made towards credit sales"
           />
         </div>
 
@@ -2791,8 +2793,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             <section className="border border-gray-200 bg-white">
               <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-sm font-semibold text-gray-900">Credit sales</p>
-                  <p className="mt-1 text-xs text-gray-500">See how much each customer has paid and still owes in {selectedCurrency}.</p>
+                  <p className="text-sm font-semibold text-gray-900">Who owes me</p>
+                  <p className="mt-1 text-xs text-gray-500">See what each customer still needs to pay.</p>
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-gray-500">Total still to be paid</p>
@@ -2808,7 +2810,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div className="px-5 py-8 text-center">
                   <CreditCard size={22} className="mx-auto text-gray-300" />
                   <p className="mt-3 text-sm font-medium text-gray-800">No {selectedCurrency} credit sales yet</p>
-                  <p className="mt-1 text-xs text-gray-500">Credit sales will show here, along with how much each customer has paid and still owes.</p>
+                  <p className="mt-1 text-xs text-gray-500">Each customer's sale, payments so far, and amount left to pay appear here.</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -2826,10 +2828,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       return <tr key={credit.id} className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]">
                         <td className="px-5 py-4"><p className="text-sm font-medium text-gray-900">{credit.customer_name}</p><p className="mt-1 text-xs text-gray-400">{credit.customer_phone || `Sale ${credit.id.slice(0, 8).toUpperCase()}`}</p></td>
                         <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(credit.total_amount, credit.currency)}</td>
-                        <td className="px-4 py-4"><p className="text-sm font-medium text-emerald-800">{formatCurrency(credit.paid_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-400">Cash {formatCurrency(credit.paid_cash_amount, credit.currency)} · Transfer {formatCurrency(credit.paid_transfer_amount, credit.currency)}</p><p className="mt-0.5 text-[10px] text-gray-400">{credit.payment_count} {credit.payment_count === 1 ? 'payment' : 'payments'}</p></td>
+                        <td className="px-4 py-4"><p className="text-sm font-medium text-emerald-800">{formatCurrency(credit.paid_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-400">Cash {formatCurrency(credit.paid_cash_amount, credit.currency)} ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Transfer {formatCurrency(credit.paid_transfer_amount, credit.currency)}</p><p className="mt-0.5 text-[10px] text-gray-400">{credit.payment_count} {credit.payment_count === 1 ? 'payment' : 'payments'}</p></td>
                         <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(credit.outstanding_amount, credit.currency)}</td>
-                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date set'}{overdue ? ' · Overdue' : ''}</td>
-                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Partly paid' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status === 'Paid' ? 'Paid in full' : credit.status === 'Partly paid' ? 'Partly paid' : 'Not paid yet'}</span></td>
+                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date set'}{overdue ? ' ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Overdue' : ''}</td>
+                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Paid a little' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status === 'Paid' ? 'Paid' : credit.status === 'Paid a little' ? 'Paid a little' : 'Still owes'}</span></td>
                         <td className="px-4 py-4">{credit.outstanding_amount > 0 && canCreateSales && <button type="button" onClick={() => { setPaymentTarget(credit); setPaymentIdempotencyKey(crypto.randomUUID()); setPaymentCashVaultId(''); setPaymentCashAmount('0'); setPaymentTransferAmount('0'); setPaymentError(''); }} className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50">Record payment</button>}</td>
                       </tr>;
                     })}</tbody>
@@ -2854,7 +2856,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   {toNumber(paymentCashAmount) > 0 && <label className="mt-3 block text-xs font-medium text-gray-700">Cash received into<select value={paymentCashVaultId} onChange={e => setPaymentCashVaultId(e.target.value)} className="mt-1 w-full border border-gray-200 bg-white px-3 py-2 text-sm"><option value="">Select Cash Vault</option>{saleCashVaults.filter(v => v.currency === paymentTarget.currency).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
 
                   <p className="mt-3 text-xs text-gray-500">Payment total: {formatCurrency(toNumber(paymentCashAmount) + toNumber(paymentTransferAmount), paymentTarget.currency)}. The database rejects payments above the balance owed.</p>
-                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'Saving�' : 'Save payment'}</button></div>
+                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'SavingÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½' : 'Save payment'}</button></div>
                 </div>
               </div>
             )}
@@ -3015,6 +3017,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     >
                       <option>All statuses</option>
                       <option>Completed</option>
+                      <option>Credit</option>
+                      <option>Part-paid</option>
+                      <option>Paid</option>
+                      <option>Overdue</option>
                       <option>Pending</option>
                       <option>Cancelled</option>
                     </select>
@@ -3138,7 +3144,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           </td>
 
                           <td className="px-4 py-4">
-                            <StatusBadge status={group.status} />
+                            <StatusBadge status={getDisplaySaleStatus(group)} />
                           </td>
 
                           <td className="relative px-4 py-4">
@@ -3240,7 +3246,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         <div>
                           <p className="text-xs text-gray-500">Items</p>
                           <p className="mt-1 text-sm text-gray-800">
-                            {group.items.length} lines ·{' '}
+                            {group.items.length} lines ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·{' '}
                             {formatNumber(group.totalQuantity)} units
                           </p>
                         </div>
@@ -3253,7 +3259,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         <div>
                           <p className="text-xs text-gray-500">Status</p>
                           <div className="mt-1">
-                            <StatusBadge status={group.status} />
+                            <StatusBadge status={getDisplaySaleStatus(group)} />
                           </div>
                         </div>
                       </div>
@@ -3292,45 +3298,28 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             <section className="border border-gray-200 bg-white p-5">
               <div className="mb-5">
                 <p className="text-sm font-semibold text-gray-900">
-                  Sales status
+                  Sale status
                 </p>
                 <p className="mt-1 text-xs text-gray-500">
-                  {selectedCurrency} purchases by status
+                  See which sales are paid or still on credit
                 </p>
               </div>
 
               <div className="space-y-4">
-                <StatusSummary
-                  label="Completed"
-                  count={completedCount}
-                  total={periodGroups.length}
-                  className="text-emerald-700"
-                />
-                <StatusSummary
-                  label="Pending"
-                  count={pendingCount}
-                  total={periodGroups.length}
-                  className="text-amber-700"
-                />
-                <StatusSummary
-                  label="Other"
-                  count={Math.max(
-                    periodGroups.length - completedCount - pendingCount,
-                    0
-                  )}
-                  total={periodGroups.length}
-                  className="text-gray-600"
-                />
+                {Object.entries(statusCounts).map(([label, count]) => (
+                  <StatusSummary key={label} label={label === 'Part-paid' ? 'Paid a little' : label} count={count} total={periodGroups.length} className={label === 'Paid' || label === 'Completed' ? 'text-emerald-700' : label === 'Overdue' ? 'text-red-700' : 'text-amber-700'} />
+                ))}
+                {periodGroups.length === 0 && <p className="text-xs text-gray-500">No sales for this time.</p>}
               </div>
             </section>
 
             <section className="border border-gray-200 bg-white p-5">
               <div className="mb-5">
                 <p className="text-sm font-semibold text-gray-900">
-                  Best-selling products
+                  Fast moving goods
                 </p>
                 <p className="mt-1 text-xs text-gray-500">
-                  Based on units sold in {selectedCurrency}
+                  Goods customers buy most in {selectedCurrency}
                 </p>
               </div>
 
@@ -3338,7 +3327,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div className="py-6 text-center">
                   <Package size={22} className="mx-auto text-gray-300" />
                   <p className="mt-3 text-xs text-gray-500">
-                    No {selectedCurrency} product sales yet.
+                    No goods sold yet in {selectedCurrency}.
                   </p>
                 </div>
               ) : (
@@ -3582,8 +3571,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                   }
                                 >
                                   {product.name}
-                                  {product.sku ? ` · ${product.sku}` : ''}
-                                  {' · '}
+                                  {product.sku ? ` ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ${product.sku}` : ''}
+                                  {' ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· '}
                                   {product.currency}
                                 </option>
                               ))}
@@ -3645,7 +3634,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             {selectedProduct.is_service
                               ? 'Service'
                               : `Available: ${formatNumber(selectedProductStock ?? 0)} ${selectedProduct.unit || 'units'}`}
-                            {' · '}
+                            {' ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· '}
                             Currency: {selectedProduct.currency}
                           </div>
                           <div className="text-xs font-medium text-gray-800">
@@ -3703,7 +3692,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                     {item.productName}
                                   </p>
                                   <p className="mt-1 text-xs text-gray-500">
-                                    {item.currency} ·{' '}
+                                    {item.currency} ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·{' '}
                                     {item.unit ||
                                       (item.isService ? 'service' : 'unit')}
                                   </p>
@@ -3790,7 +3779,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         </label>
                         <div className="flex border border-gray-200 bg-white">
                           <span className="border-r border-gray-200 px-3 py-2.5 text-xs text-gray-500">
-                            ₦ per 1 XOF
+                            ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ per 1 XOF
                           </span>
                           <input
                             id="sale-exchange-rate"
@@ -3980,7 +3969,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                 .filter((vault) => vault.currency === cartCurrency)
                                 .map((vault) => (
                                   <option key={vault.id} value={vault.id}>
-                                    {vault.name} · {formatCurrency(vault.balance, vault.currency)}
+                                    {vault.name} ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {formatCurrency(vault.balance, vault.currency)}
                                   </option>
                                 ))}
                             </select>
@@ -4117,7 +4106,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div>
                   <p className="text-xs text-gray-500">Status</p>
                   <div className="mt-1">
-                    <StatusBadge status={selectedSale.status} />
+                    <StatusBadge status={getDisplaySaleStatus(selectedSale)} />
                   </div>
                 </div>
                 <div>
@@ -4143,7 +4132,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           {item.product_name}
                         </p>
                         <p className="mt-1 text-xs text-gray-500">
-                          {formatNumber(item.quantity)} ×{' '}
+                          {formatNumber(item.quantity)} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â{' '}
                           {formatCurrency(item.unit_price, item.currency)}
                         </p>
                       </div>
@@ -4258,7 +4247,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         copy without the watermark.
                       </p>
                       <p className="mt-2 text-sm font-semibold text-emerald-900">
-                        {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                        {receiptSale.currency === 'XOF' ? 'CFA 100' : 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦100'}
                       </p>
                       <button
                         type="button"
@@ -4344,8 +4333,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   Unlock receipt
                 </p>
                 <p className="mt-1 text-xs text-gray-500">
-                  One-time payment ·{' '}
-                  {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                  One-time payment ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·{' '}
+                  {receiptSale.currency === 'XOF' ? 'CFA 100' : 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦100'}
                 </p>
               </div>
               <button
@@ -4392,7 +4381,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     <div>
                       <p className="text-[11px] text-gray-500">Account name</p>
                       <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {bankTransferDetails.accountName || '—'}
+                        {bankTransferDetails.accountName || 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â'}
                       </p>
                     </div>
                     <div>
@@ -4446,7 +4435,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     {checkoutBusy && (
                       <Loader2 size={16} className="animate-spin" />
                     )}
-                    I've transferred — verify payment
+                    I've transferred ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â verify payment
                   </button>
                 </div>
               ) : authorizationType ? (
@@ -4525,7 +4514,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       receipt only. Your original sales record will not change.
                     </p>
                     <p className="mt-3 text-lg font-bold text-emerald-900">
-                      {receiptSale.currency === 'XOF' ? 'CFA 100' : '₦100'}
+                      {receiptSale.currency === 'XOF' ? 'CFA 100' : 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦100'}
                     </p>
                   </div>
 
@@ -4815,13 +4804,3 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
