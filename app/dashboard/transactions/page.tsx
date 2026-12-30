@@ -1019,8 +1019,42 @@ export default function TransactionsPage() {
   );
 
   const [selectedReceipt, setSelectedReceipt] = useState<Transaction | null>(null);
+  const [reversalTarget, setReversalTarget] = useState<Transaction | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
+  const [reversalIdempotencyKey, setReversalIdempotencyKey] = useState('');
+  const [reversalBusy, setReversalBusy] = useState(false);
+  const [reversalError, setReversalError] = useState('');
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptMessage, setReceiptMessage] = useState('');
+
+  async function submitTransactionReversal() {
+    if (!reversalTarget || !reversalReason.trim()) {
+      setReversalError('Enter a reason for this correction.');
+      return;
+    }
+
+    setReversalBusy(true);
+    setReversalError('');
+    try {
+      const { data, error: rpcError } = await supabase.rpc('reverse_transaction', {
+        p_transaction_id: reversalTarget.id,
+        p_reason: reversalReason.trim(),
+        p_idempotency_key: reversalIdempotencyKey,
+      });
+      if (rpcError) throw rpcError;
+      if (!data?.success) throw new Error(data?.message || 'This entry was not corrected.');
+
+      setReversalTarget(null);
+      setReversalReason('');
+      setReversalIdempotencyKey('');
+      setSelectedReceipt(null);
+      await loadTransactions();
+    } catch (error) {
+      setReversalError(error instanceof Error ? error.message : 'This entry was not corrected.');
+    } finally {
+      setReversalBusy(false);
+    }
+  }
 
   /*
   |--------------------------------------------------------------------------
@@ -4678,7 +4712,49 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
             <FileText size={15} />
             Print / Save as PDF
           </button>
+
+          {!/^(REV-|CSREV-|REVSALE-)/i.test(selectedReceipt.reference) && (
+            <button
+              type="button"
+              onClick={() => {
+                setReversalTarget(selectedReceipt);
+                setReversalReason('');
+                setReversalError('');
+                setReversalIdempotencyKey(crypto.randomUUID());
+                setSelectedReceipt(null);
+              }}
+              className="col-span-2 flex h-11 items-center justify-center gap-2 border border-red-200 bg-red-50 text-xs font-semibold text-red-800 transition hover:bg-red-100"
+            >
+              Correct this entry
+            </button>
+          )}
         </div>
+      </div>
+    </div>
+  </div>
+)}
+
+{reversalTarget && (
+  <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="transaction-reversal-title">
+    <div className="w-full max-w-md border border-gray-200 bg-white p-5 shadow-xl">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 id="transaction-reversal-title" className="text-lg font-semibold text-gray-950">Correct this entry</h2>
+          <p className="mt-1 text-sm text-gray-600">Monietar will add a linked correction and keep this entry in your records.</p>
+        </div>
+        <button type="button" onClick={() => setReversalTarget(null)} disabled={reversalBusy} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+      </div>
+      <div className="mb-4 border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
+        <p className="font-medium">{reversalTarget.description}</p>
+        <p className="mt-1">{formatCurrency(reversalTarget.amount, reversalTarget.currency)} · {formatTransactionDate(reversalTarget.date)}</p>
+      </div>
+      {reversalError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{reversalError}</p>}
+      <label htmlFor="transaction-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>
+      <textarea id="transaction-reversal-reason" value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} disabled={reversalBusy} rows={3} maxLength={500} placeholder="For example: wrong amount entered" className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+      <p className="mt-2 text-xs leading-5 text-gray-500">Cash, transfer, or stock linked to this entry will be corrected where needed.</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <button type="button" onClick={() => setReversalTarget(null)} disabled={reversalBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button>
+        <button type="button" onClick={submitTransactionReversal} disabled={reversalBusy || !reversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{reversalBusy ? 'Saving correction...' : 'Save correction'}</button>
       </div>
     </div>
   </div>

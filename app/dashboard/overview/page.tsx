@@ -1319,9 +1319,19 @@ export default function OverviewPage() {
               error: Error | null;
             }
           | null = null;
+        const reversedSaleIds = new Set<string>();
 
         if (activeBusiness) {
           const businessId = activeBusiness.id;
+
+          const saleReversalsResponse = await supabase
+            .from('sale_reversals')
+            .select('original_sale_ids')
+            .eq('business_id', businessId);
+          if (saleReversalsResponse.error) throw saleReversalsResponse.error;
+          for (const reversal of saleReversalsResponse.data ?? []) {
+            for (const saleId of reversal.original_sale_ids ?? []) reversedSaleIds.add(String(saleId));
+          }
 
           const cashVaultsResponse = await supabase
             .from('cash_vaults')
@@ -1489,20 +1499,20 @@ export default function OverviewPage() {
         );
 
         setRecentSales(
-          (recentSalesResult.data ?? []) as RecentSale[]
+          ((recentSalesResult.data ?? []) as RecentSale[]).filter((sale) => !reversedSaleIds.has(String(sale.id)))
         );
 
         setCashVaults(cashVaultsResult?.data ?? []);
         setProducts(productsResult?.data ?? []);
-        setSales(salesResult?.data ?? []);
+        setSales((salesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
 
-        setPreviousSales(previousSalesResult?.data ?? []);
+        setPreviousSales((previousSalesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
 
         setAllTimeTransactions(
           (allTimeTransactionsResult.data ?? []) as Transaction[]
         );
 
-        setAllTimeSales(allTimeSalesResult?.data ?? []);
+        setAllTimeSales((allTimeSalesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
       } catch (loadError) {
         console.error(
           'Failed to load dashboard overview:',

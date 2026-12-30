@@ -70,6 +70,7 @@ interface Sale {
   notes: string | null;
   transaction_id: string | null;
   credit_sale_id: string | null;
+  item_label: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -90,6 +91,16 @@ interface CreditSaleRecord {
   outstanding_amount: number;
   status: 'Unpaid' | 'Paid a little' | 'Paid';
   payment_count: number;
+}
+
+interface CreditCustomerSummary {
+  key: string;
+  name: string;
+  phone: string | null;
+  sale_count: number;
+  total_amount: number;
+  paid_amount: number;
+  outstanding_amount: number;
 }
 
 interface Product {
@@ -142,6 +153,8 @@ interface SaleGroup {
   customerReference: string | null;
   notes: string | null;
   creditDetails: CreditSaleRecord | null;
+  reversed: boolean;
+  reversalReason: string | null;
 }
 
 interface ProductPerformance {
@@ -264,7 +277,7 @@ function isCompletedSale(sale: Sale) {
 }
 
 function isCompletedGroup(group: SaleGroup) {
-  return group.status.toLowerCase() === 'completed';
+  return !group.reversed && group.status.toLowerCase() === 'completed';
 }
 
 function formatSaleDate(dateValue: string) {
@@ -308,12 +321,15 @@ function getStatusClasses(status: SaleStatus) {
     case 'part-paid':
     case 'credit':
       return 'border-amber-200 bg-amber-50 text-amber-800';
+    case 'unpaid':
+      return 'border-gray-200 bg-gray-50 text-gray-700';
     case 'overdue':
       return 'border-red-200 bg-red-50 text-red-800';
     case 'pending':
       return 'border-amber-200 bg-amber-50 text-amber-800';
     case 'cancelled':
     case 'canceled':
+    case 'reversed':
       return 'border-red-200 bg-red-50 text-red-800';
     default:
       return 'border-gray-200 bg-gray-50 text-gray-700';
@@ -321,11 +337,12 @@ function getStatusClasses(status: SaleStatus) {
 }
 
 function getDisplaySaleStatus(group: SaleGroup) {
+  if (group.reversed) return 'Reversed';
   if (!group.isCreditSale || !group.creditDetails) return group.status;
   const credit = group.creditDetails;
   if (credit.outstanding_amount <= 0) return 'Paid';
   if (credit.due_date && credit.due_date < getDateKey(new Date())) return 'Overdue';
-  return credit.paid_amount > 0 ? 'Part-paid' : 'Credit';
+  return credit.paid_amount > 0 ? 'Part-paid' : 'Unpaid';
 }
 function StatusBadge({ status }: { status: SaleStatus }) {
   const label = status.charAt(0).toUpperCase() + status.slice(1);
@@ -595,6 +612,7 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [creditSales, setCreditSales] = useState<CreditSaleRecord[]>([]);
+  const [saleReversals, setSaleReversals] = useState<Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
@@ -633,12 +651,15 @@ export default function SalesPage() {
   const [saleNotes, setSaleNotes] = useState('');
   const [saleExchangeRate, setSaleExchangeRate] = useState('');
   const [isCreditSale, setIsCreditSale] = useState(false);
+  const [creditTotalOnly, setCreditTotalOnly] = useState(false);
+  const [creditSaleTotalAmount, setCreditSaleTotalAmount] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [saleDueDate, setSaleDueDate] = useState('');
   const [initialCashAmount, setInitialCashAmount] = useState('0');
   const [initialTransferAmount, setInitialTransferAmount] = useState('0');
   const [initialCashVaultId, setInitialCashVaultId] = useState('');
   const [paymentTarget, setPaymentTarget] = useState<CreditSaleRecord | null>(null);
+  const [customerHistoryTarget, setCustomerHistoryTarget] = useState<Pick<CreditCustomerSummary, 'name' | 'phone'> | null>(null);
   const [paymentCashAmount, setPaymentCashAmount] = useState('0');
   const [paymentTransferAmount, setPaymentTransferAmount] = useState('0');
   const [paymentCashVaultId, setPaymentCashVaultId] = useState('');
@@ -648,6 +669,11 @@ export default function SalesPage() {
   const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState('');
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
+  const [saleReversalTarget, setSaleReversalTarget] = useState<SaleGroup | null>(null);
+  const [saleReversalReason, setSaleReversalReason] = useState('');
+  const [saleReversalKey, setSaleReversalKey] = useState('');
+  const [saleReversalBusy, setSaleReversalBusy] = useState(false);
+  const [saleReversalError, setSaleReversalError] = useState('');
   const [receiptSale, setReceiptSale] = useState<SaleGroup | null>(null);
   const [receiptUnlocked, setReceiptUnlocked] = useState(false);
   const [hasPaidPlan, setHasPaidPlan] = useState(false);
@@ -762,6 +788,7 @@ export default function SalesPage() {
           customer_name,
           customer_reference,
           notes,
+          item_label,
           created_at,
           updated_at,
           products ( id, name )
@@ -777,7 +804,7 @@ export default function SalesPage() {
           })
         : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult] =
+      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult, saleReversalsResult] =
         await Promise.all([
           salesQuery,
           productsQuery,
@@ -802,6 +829,10 @@ export default function SalesPage() {
           supabase
             .from('credit_sale_payment_reversals')
             .select('id, payment_id, amount, cash_amount, transfer_amount, created_at')
+            .eq('business_id', resolvedBusinessId),
+          supabase
+            .from('sale_reversals')
+            .select('source_sale_transaction_id, credit_sale_id, reason')
             .eq('business_id', resolvedBusinessId),
         ]);
 
@@ -865,7 +896,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             product_id: sale.product_id ?? null,
             transaction_id: sale.transaction_id ?? null,
             credit_sale_id: sale.credit_sale_id ?? null,
-            product_name: productRelation?.name ?? 'Unlinked product',
+            product_name: productRelation?.name ?? sale.item_label ?? 'Unlinked product',
             quantity: toNumber(sale.quantity),
             unit_price: toNumber(sale.unit_price),
             unit_cost: sale.unit_cost === null || sale.unit_cost === undefined
@@ -879,6 +910,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             customer_name: sale.customer_name ?? null,
             customer_reference: sale.customer_reference ?? null,
             notes: sale.notes ?? null,
+            item_label: sale.item_label ?? null,
             created_at: String(sale.created_at ?? ''),
             updated_at: String(sale.updated_at ?? ''),
           });
@@ -979,6 +1011,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         }, []);
 
       setCreditSales(normalizedCreditSales);
+      if (saleReversalsResult.error) throw saleReversalsResult.error;
+      setSaleReversals((saleReversalsResult.data ?? []) as Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>);
 
      const normalizedProducts: Product[] = (
   (productsResult.data ?? []) as any[]
@@ -1050,6 +1084,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     [cartItems]
   );
 
+  const saleCurrency = isCreditSale && creditTotalOnly ? selectedCurrency : cartCurrency;
+  const saleTotal = isCreditSale && creditTotalOnly ? toNumber(creditSaleTotalAmount) : cartTotal;
+
   const cartQuantity = useMemo(
     () => cartItems.reduce((sum, item) => sum + toNumber(item.quantity), 0),
     [cartItems]
@@ -1066,6 +1103,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     setSaleNotes('');
     setSaleExchangeRate('');
     setIsCreditSale(false);
+    setCreditTotalOnly(false);
+    setCreditSaleTotalAmount('');
     setCustomerPhone('');
     setSaleDueDate('');
     setInitialCashAmount('0');
@@ -1261,14 +1300,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       return;
     }
 
-    if (cartItems.length === 0) {
+    const isTotalOnlyCreditSale = isCreditSale && creditTotalOnly;
+    if (cartItems.length === 0 && !isTotalOnlyCreditSale) {
       setSaleFormError('Add at least one product to this sale.');
       return;
     }
 
-    const currency = cartItems[0].currency;
-    if (!SUPPORTED_CURRENCIES.includes(currency)) {
+    const currency = isTotalOnlyCreditSale ? selectedCurrency : cartItems[0]?.currency;
+    if (!currency || !SUPPORTED_CURRENCIES.includes(currency)) {
       setSaleFormError('Only NGN and XOF are currently supported.');
+      return;
+    }
+
+    if (isTotalOnlyCreditSale && (!Number.isFinite(saleTotal) || saleTotal <= 0)) {
+      setSaleFormError('Enter a sale total greater than zero.');
       return;
     }
 
@@ -1336,8 +1381,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const cashAmount = Number(initialCashAmount || 0);
       const transferAmount = Number(initialTransferAmount || 0);
       if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(transferAmount) || transferAmount < 0) throw new Error('Enter valid cash and transfer amounts.');
-      if (isCreditSale && cashAmount + transferAmount > cartTotal) throw new Error('The payment received cannot be more than the sale total.');
-      if (!isCreditSale && Math.abs(cashAmount + transferAmount - cartTotal) > 0.01) throw new Error('Cash and transfer must add up to the full sale total.');
+      if (isCreditSale && cashAmount + transferAmount > saleTotal) throw new Error('The payment received cannot be more than the sale total.');
+      if (!isCreditSale && Math.abs(cashAmount + transferAmount - saleTotal) > 0.01) throw new Error('Cash and transfer must add up to the full sale total.');
       if (cashAmount > 0 && !initialCashVaultId) throw new Error('Choose the Cash Vault that received the cash.');
 
       if (isCreditSale) {
@@ -1362,7 +1407,22 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           setCreditSaleIdempotencyKey(idempotencyKey);
         }
 
-        const result = await supabase.rpc('record_credit_sale', {
+        const result = isTotalOnlyCreditSale
+          ? await supabase.rpc('record_credit_sale_total', {
+              p_business_id: businessId,
+              p_total_amount: saleTotal,
+              p_currency: currency,
+              p_customer_name: customerName.trim(),
+              p_idempotency_key: idempotencyKey,
+              p_customer_phone: customerPhone.trim() || null,
+              p_sale_date: saleDate,
+              p_due_date: saleDueDate || null,
+              p_initial_cash_amount: cashAmount,
+              p_initial_transfer_amount: transferAmount,
+              p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
+              p_notes: saleNotes.trim() || null,
+            })
+          : await supabase.rpc('record_credit_sale', {
           p_items: cartItems.map((item) => ({
             product_id: item.productId,
             quantity: toNumber(item.quantity),
@@ -1448,6 +1508,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const allSaleGroups = useMemo(() => {
     const groups = new Map<string, SaleGroup>();
+    const reversalByTransaction = new Map(
+      saleReversals
+        .filter((reversal) => reversal.source_sale_transaction_id)
+        .map((reversal) => [String(reversal.source_sale_transaction_id), reversal])
+    );
+    const reversalByCreditSale = new Map(
+      saleReversals
+        .filter((reversal) => reversal.credit_sale_id)
+        .map((reversal) => [String(reversal.credit_sale_id), reversal])
+    );
 
     for (const sale of currencySales) {
       const key = sale.credit_sale_id ? `credit-${sale.credit_sale_id}` : sale.transaction_id ?? `legacy-${sale.id}`;
@@ -1459,6 +1529,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         existing.creditDetails = existing.creditDetails ?? creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null;
         existing.totalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
+        const reversal = sale.credit_sale_id
+          ? reversalByCreditSale.get(sale.credit_sale_id)
+          : sale.transaction_id
+            ? reversalByTransaction.get(sale.transaction_id)
+            : undefined;
+        existing.reversed = Boolean(reversal);
+        existing.reversalReason = reversal?.reason ?? null;
 
         if (!existing.productNames.includes(sale.product_name)) {
           existing.productNames.push(sale.product_name);
@@ -1484,6 +1561,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           customerReference: sale.customer_reference,
           notes: sale.notes,
           creditDetails: creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null,
+          reversed: Boolean(
+            sale.credit_sale_id
+              ? reversalByCreditSale.get(sale.credit_sale_id)
+              : sale.transaction_id
+                ? reversalByTransaction.get(sale.transaction_id)
+                : undefined
+          ),
+          reversalReason: (
+            sale.credit_sale_id
+              ? reversalByCreditSale.get(sale.credit_sale_id)
+              : sale.transaction_id
+                ? reversalByTransaction.get(sale.transaction_id)
+                : undefined
+          )?.reason ?? null,
         });
       }
     }
@@ -1492,7 +1583,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [currencySales, creditSales]);
+  }, [currencySales, creditSales, saleReversals]);
 
   const periodGroups = useMemo(() => {
     const { start, end } = getPeriodRange(period);
@@ -1538,14 +1629,64 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   const averageSale = revenue / Math.max(completedGroups.length, 1);
 
   const currencyCreditSales = useMemo(
-    () => creditSales.filter((sale) => sale.currency === selectedCurrency),
-    [creditSales, selectedCurrency]
+    () => creditSales.filter((sale) => sale.currency === selectedCurrency && !saleReversals.some((reversal) => reversal.credit_sale_id === sale.id)),
+    [creditSales, selectedCurrency, saleReversals]
   );
 
   const outstandingCreditSales = useMemo(
     () => currencyCreditSales.filter((sale) => sale.outstanding_amount > 0),
     [currencyCreditSales]
   );
+
+  const creditCustomers = useMemo(() => {
+    const customers = new Map<string, CreditCustomerSummary>();
+
+    for (const sale of currencyCreditSales) {
+      const phone = sale.customer_phone?.trim() || null;
+      const phoneKey = phone?.replace(/\D/g, '') || '';
+      const nameKey = sale.customer_name.trim().toLocaleLowerCase();
+      const key = phoneKey ? `phone:${phoneKey}` : `name:${nameKey}`;
+      const current = customers.get(key) ?? {
+        key,
+        name: sale.customer_name,
+        phone,
+        sale_count: 0,
+        total_amount: 0,
+        paid_amount: 0,
+        outstanding_amount: 0,
+      };
+
+      current.sale_count += 1;
+      current.total_amount += sale.total_amount;
+      current.paid_amount += sale.paid_amount;
+      current.outstanding_amount += sale.outstanding_amount;
+      customers.set(key, current);
+    }
+
+    return Array.from(customers.values()).sort(
+      (a, b) => b.outstanding_amount - a.outstanding_amount
+    );
+  }, [currencyCreditSales]);
+
+  const customersWhoOwe = useMemo(
+    () => creditCustomers.filter((customer) => customer.outstanding_amount > 0),
+    [creditCustomers]
+  );
+
+  const customerHistoryGroups = useMemo(() => {
+    const targetName = customerHistoryTarget?.name.trim().toLocaleLowerCase();
+    if (!targetName) return [];
+    const targetPhone = customerHistoryTarget?.phone?.replace(/\D/g, '') || '';
+
+    return allSaleGroups
+      .filter((group) => {
+        const groupPhone = (group.creditDetails?.customer_phone || group.customerReference || '')
+          .replace(/\D/g, '');
+        if (targetPhone && groupPhone) return groupPhone === targetPhone;
+        return group.customerName?.trim().toLocaleLowerCase() === targetName;
+      })
+      .sort((a, b) => b.saleDate.localeCompare(a.saleDate));
+  }, [allSaleGroups, customerHistoryTarget]);
 
   const totalCreditOutstanding = useMemo(
     () => outstandingCreditSales.reduce((sum, sale) => sum + sale.outstanding_amount, 0),
@@ -2671,6 +2812,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const cash = Number(paymentCashAmount || 0);
       const transfer = Number(paymentTransferAmount || 0);
       if (!Number.isFinite(cash) || !Number.isFinite(transfer) || cash < 0 || transfer < 0 || cash + transfer <= 0) throw new Error('Enter a valid payment amount.');
+      if (Math.round((cash + transfer) * 100) > Math.round(paymentTarget.outstanding_amount * 100)) throw new Error('This payment is more than the amount still owed.');
       if (cash > 0 && !paymentCashVaultId) throw new Error('Select the Cash Vault receiving the cash.');
       const { data, error: rpcError } = await supabase.rpc('record_credit_sale_payment', {
         p_credit_sale_id: paymentTarget.id,
@@ -2690,6 +2832,39 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setPaymentError(e instanceof Error ? e.message : 'Payment was not recorded.');
     } finally {
       setPaymentBusy(false);
+    }
+  }
+
+  async function submitSaleReversal() {
+    if (!saleReversalTarget || !saleReversalReason.trim()) {
+      setSaleReversalError('Say why this sale needs correcting.');
+      return;
+    }
+    setSaleReversalBusy(true);
+    setSaleReversalError('');
+    try {
+      const { data, error: rpcError } = saleReversalTarget.isCreditSale
+        ? await supabase.rpc('reverse_credit_sale', {
+            p_credit_sale_id: saleReversalTarget.creditSaleId,
+            p_reason: saleReversalReason.trim(),
+            p_idempotency_key: saleReversalKey,
+          })
+        : await supabase.rpc('reverse_transaction', {
+            p_transaction_id: saleReversalTarget.transactionId,
+            p_reason: saleReversalReason.trim(),
+            p_idempotency_key: saleReversalKey,
+          });
+      if (rpcError) throw rpcError;
+      if (!data?.success) throw new Error(data?.message || 'The sale was not corrected.');
+      setSaleReversalTarget(null);
+      setSaleReversalReason('');
+      setSaleReversalKey('');
+      setSelectedSale(null);
+      await loadSales(true);
+    } catch (error) {
+      setSaleReversalError(error instanceof Error ? error.message : 'The sale was not corrected.');
+    } finally {
+      setSaleReversalBusy(false);
     }
   }
   return (
@@ -2842,9 +3017,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               <div className="grid grid-cols-1 divide-y divide-gray-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                 <div className="px-5 py-4"><p className="text-xs text-gray-500">Total credit sales</p><p className="mt-1 text-lg font-semibold text-gray-950">{formatCurrency(totalCreditValue, selectedCurrency)}</p></div>
                 <div className="px-5 py-4"><p className="text-xs text-gray-500">Paid so far</p><p className="mt-1 text-lg font-semibold text-emerald-800">{formatCurrency(totalCreditCollected, selectedCurrency)}</p></div>
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Customers who still owe</p><p className="mt-1 text-lg font-semibold text-gray-950">{outstandingCreditSales.length}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Customers who still owe</p><p className="mt-1 text-lg font-semibold text-gray-950">{customersWhoOwe.length}</p></div>
               </div>
-              {outstandingCreditSales.length === 0 ? (
+              {customersWhoOwe.length === 0 ? (
                 <div className="px-5 py-8 text-center">
                   <CreditCard size={22} className="mx-auto text-gray-300" />
                   <p className="mt-3 text-sm font-medium text-gray-800">Nobody owes you in {selectedCurrency} right now</p>
@@ -2852,32 +3027,76 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[720px]">
+                  <table className="w-full min-w-[620px]">
                     <thead><tr className="border-b border-gray-200 bg-[#fafafa] text-left">
                       <th className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Customer</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sale total</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Credit sales</th>
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Paid</th>
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Still to pay</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Pay by</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Payment status</th><th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Action</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sales</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Action</th>
                     </tr></thead>
-                    <tbody>{outstandingCreditSales.slice(0, 8).map((credit) => {
-                      const overdue = Boolean(credit.due_date && credit.outstanding_amount > 0 && new Date(`${credit.due_date}T23:59:59`) < new Date());
-                      return <tr key={credit.id} className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]">
-                        <td className="px-5 py-4"><p className="text-sm font-medium text-gray-900">{credit.customer_name}</p><p className="mt-1 text-xs text-gray-400">{credit.customer_phone || `Sale ${credit.id.slice(0, 8).toUpperCase()}`}</p></td>
-                        <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(credit.total_amount, credit.currency)}</td>
-                        <td className="px-4 py-4"><p className="text-sm font-medium text-emerald-800">{formatCurrency(credit.paid_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-500">Cash: {formatCurrency(credit.paid_cash_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-500">Transfer: {formatCurrency(credit.paid_transfer_amount, credit.currency)}</p><p className="mt-0.5 text-[10px] text-gray-400">{credit.payment_count} {credit.payment_count === 1 ? 'payment' : 'payments'}</p></td>
-                        <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(credit.outstanding_amount, credit.currency)}</td>
-                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date'}{overdue ? ' - Overdue' : ''}</td>
-                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Paid a little' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status === 'Paid' ? 'Paid' : credit.status === 'Paid a little' ? 'Paid a little' : 'Still owes'}</span></td>
-                        <td className="px-4 py-4">{credit.outstanding_amount > 0 && canCreateSales && <button type="button" onClick={() => { setPaymentTarget(credit); setPaymentIdempotencyKey(crypto.randomUUID()); setPaymentCashVaultId(''); setPaymentCashAmount('0'); setPaymentTransferAmount('0'); setPaymentError(''); }} className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50">Record payment</button>}</td>
+                    <tbody>{customersWhoOwe.slice(0, 8).map((customer) => {
+                      return <tr key={customer.key} className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]">
+                        <td className="px-5 py-4"><p className="text-sm font-medium text-gray-900">{customer.name}</p><p className="mt-1 text-xs text-gray-400">{customer.phone || 'Customer'}</p></td>
+                        <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(customer.total_amount, selectedCurrency)}</td>
+                        <td className="px-4 py-4 text-sm font-medium text-emerald-800">{formatCurrency(customer.paid_amount, selectedCurrency)}</td>
+                        <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(customer.outstanding_amount, selectedCurrency)}</td>
+                        <td className="px-4 py-4 text-sm text-gray-500">{customer.sale_count}</td>
+                        <td className="px-4 py-4"><button type="button" onClick={() => setCustomerHistoryTarget(customer)} className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">View history</button></td>
                       </tr>;
                     })}</tbody>
                   </table>
-                  {outstandingCreditSales.length > 8 && <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500">Showing 8 of {outstandingCreditSales.length} customers who still owe.</p>}
+                  {customersWhoOwe.length > 8 && <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500">Showing 8 of {customersWhoOwe.length} customers who still owe.</p>}
                 </div>
               )}
             </section>
+
+            {customerHistoryTarget && (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="customer-history-title">
+                <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
+                  <div className="sticky top-0 flex items-center justify-between border-b border-gray-200 bg-white px-5 py-4">
+                    <div>
+                      <h2 id="customer-history-title" className="text-lg font-semibold text-gray-950">Customer history</h2>
+                      <p className="mt-1 text-sm text-gray-600">{customerHistoryTarget.name}</p>
+                    </div>
+                    <button type="button" onClick={() => setCustomerHistoryTarget(null)} aria-label="Close customer history" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+                  </div>
+                  {customerHistoryGroups.length === 0 ? (
+                    <p className="px-5 py-8 text-center text-sm text-gray-500">No sales found for this customer in {selectedCurrency}.</p>
+                  ) : (
+                    <div className="divide-y divide-gray-100">
+                      {customerHistoryGroups.map((group) => {
+                        const credit = group.creditDetails;
+                        const displayStatus = getDisplaySaleStatus(group);
+                        const overdue = displayStatus === 'Overdue';
+
+                        return (
+                          <div key={group.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-gray-900">{group.productNames.join(', ')}</p>
+                              <p className="mt-1 text-xs text-gray-500">{formatSaleDate(group.saleDate)} · {group.isCreditSale ? 'Credit sale' : 'Paid sale'}</p>
+                              <p className="mt-1 text-xs text-gray-600">
+                                Sale {formatCurrency(group.totalAmount, group.currency)}
+                                {credit ? ` · Paid ${formatCurrency(credit.paid_amount, credit.currency)} · Still to pay ${formatCurrency(credit.outstanding_amount, credit.currency)}` : ''}
+                              </p>
+                              {credit?.due_date && <p className={`mt-1 text-xs ${overdue ? 'font-medium text-red-700' : 'text-gray-500'}`}>Pay by {formatSaleDate(credit.due_date)}{overdue ? ' · Overdue' : ''}</p>}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <span className={`inline-flex items-center border px-2 py-1 text-[11px] font-medium ${getStatusClasses(displayStatus)}`}>{displayStatus}</span>
+                              {credit && credit.outstanding_amount > 0 && canCreateSales && (
+                                <button type="button" onClick={() => { setPaymentTarget(credit); setPaymentIdempotencyKey(crypto.randomUUID()); setPaymentCashVaultId(''); setPaymentCashAmount('0'); setPaymentTransferAmount('0'); setPaymentError(''); }} className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50">Record payment</button>
+                              )}
+                              <button type="button" onClick={() => setSelectedSale(group)} className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">View sale</button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {paymentTarget && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="credit-payment-title">
@@ -3055,7 +3274,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     >
                       <option>All statuses</option>
                       <option>Completed</option>
-                      <option>Credit</option>
+                      <option>Unpaid</option>
                       <option>Part-paid</option>
                       <option>Paid</option>
                       <option>Overdue</option>
@@ -3211,6 +3430,21 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                 >
                                   View purchase
                                 </button>
+                                {group.customerName && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCustomerHistoryTarget({
+                                        name: group.customerName as string,
+                                        phone: group.creditDetails?.customer_phone ?? null,
+                                      });
+                                      setOpenSaleMenu(null);
+                                    }}
+                                    className="w-full px-4 py-2.5 text-left text-xs text-gray-700 hover:bg-gray-50"
+                                  >
+                                    Customer history
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -3302,7 +3536,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         </div>
                       </div>
 
-                      <div className="mt-4 flex gap-2">
+                      <div className="mt-4 flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => setSelectedSale(group)}
@@ -3310,6 +3544,18 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         >
                           View details
                         </button>
+                        {group.customerName && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomerHistoryTarget({
+                              name: group.customerName as string,
+                              phone: group.creditDetails?.customer_phone ?? null,
+                            })}
+                            className="flex-1 border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700"
+                          >
+                            Customer history
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void openReceipt(group)}
@@ -3345,7 +3591,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
               <div className="space-y-4">
                 {Object.entries(statusCounts).map(([label, count]) => (
-                  <StatusSummary key={label} label={label === 'Part-paid' ? 'Paid a little' : label} count={count} total={periodGroups.length} className={label === 'Paid' || label === 'Completed' ? 'text-emerald-700' : label === 'Overdue' ? 'text-red-700' : 'text-amber-700'} />
+                  <StatusSummary key={label} label={label} count={count} total={periodGroups.length} className={label === 'Paid' || label === 'Completed' ? 'text-emerald-700' : label === 'Overdue' ? 'text-red-700' : 'text-amber-700'} />
                 ))}
                 {periodGroups.length === 0 && <p className="text-xs text-gray-500">No sales for this time.</p>}
               </div>
@@ -3540,7 +3786,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div className="grid grid-cols-2 gap-2 border border-gray-200 p-1">
                   <button
                     type="button"
-                    onClick={() => setIsCreditSale(false)}
+                    onClick={() => { setIsCreditSale(false); setCreditTotalOnly(false); }}
                     disabled={recordingSale}
                     className={`px-3 py-2 text-sm font-medium transition ${!isCreditSale ? 'bg-emerald-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
                   >
@@ -3556,7 +3802,23 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   </button>
                 </div>
 
-                {products.length === 0 ? (
+                {isCreditSale && (
+                  <div>
+                    <p className="mb-2 text-xs font-medium text-gray-700">How do you want to record this sale?</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => setCreditTotalOnly(false)} disabled={recordingSale} className={`border px-3 py-2 text-xs font-medium ${!creditTotalOnly ? 'border-emerald-900 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}>Add items</button>
+                      <button type="button" onClick={() => { setCreditTotalOnly(true); setCartItems([]); setSelectedProductId(''); }} disabled={recordingSale} className={`border px-3 py-2 text-xs font-medium ${creditTotalOnly ? 'border-emerald-900 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}>Enter total only</button>
+                    </div>
+                  </div>
+                )}
+
+                {isCreditSale && creditTotalOnly ? (
+                  <div className="space-y-2 border border-gray-200 bg-gray-50 p-4">
+                    <label htmlFor="credit-sale-total" className="block text-xs font-medium text-gray-700">Sale total ({selectedCurrency})</label>
+                    <input id="credit-sale-total" type="number" min="0.01" step="0.01" value={creditSaleTotalAmount} onChange={(event) => setCreditSaleTotalAmount(event.target.value)} disabled={recordingSale} placeholder="0.00" className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-900" />
+                    <p className="text-xs leading-5 text-gray-500">Use this when you do not have the item details. Stock will not change because no products were listed.</p>
+                  </div>
+                ) : products.length === 0 ? (
                   <div className="border border-amber-200 bg-amber-50 px-4 py-4">
                     <p className="text-sm font-medium text-amber-900">
                       No supported products are available in your inventory.
@@ -3966,7 +4228,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               id="initial-cash-amount"
                               type="number"
                               min="0"
-                              max={cartTotal}
+                              max={saleTotal}
                               step="0.01"
                               value={initialCashAmount}
                               onChange={(event) => setInitialCashAmount(event.target.value)}
@@ -3982,7 +4244,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               id="initial-transfer-amount"
                               type="number"
                               min="0"
-                              max={cartTotal}
+                              max={saleTotal}
                               step="0.01"
                               value={initialTransferAmount}
                               onChange={(event) => setInitialTransferAmount(event.target.value)}
@@ -4006,7 +4268,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             >
                               <option value="">Select Cash Vault</option>
                               {saleCashVaults
-                                .filter((vault) => vault.currency === cartCurrency)
+                                .filter((vault) => vault.currency === saleCurrency)
                                 .map((vault) => (
                                   <option key={vault.id} value={vault.id}>
                                     {vault.name} - {formatCurrency(vault.balance, vault.currency)}
@@ -4024,12 +4286,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           <span className="text-gray-600">{isCreditSale ? 'Still to pay' : 'Sale total'}</span>
                           <span className="font-semibold text-gray-900">
                             {formatCurrency(
-                              isCreditSale ? Math.max(0, cartTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)) : toNumber(initialCashAmount) + toNumber(initialTransferAmount),
-                              cartCurrency
+                              isCreditSale ? Math.max(0, saleTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)) : toNumber(initialCashAmount) + toNumber(initialTransferAmount),
+                              saleCurrency
                             )}
                           </span>
                         </div>
-                        {isCreditSale && cartCurrency === 'XOF' && (
+                        {isCreditSale && saleCurrency === 'XOF' && (
                           <p className="text-xs leading-5 text-red-700">
                             XOF credit sales are temporarily disabled until the credit-sale backend supports the agreed exchange rate. Ordinary XOF sales remain available.
                           </p>
@@ -4061,17 +4323,17 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           Purchase total
                         </span>
                         <span className="text-lg font-semibold text-gray-950">
-                          {formatCurrency(cartTotal, cartCurrency)}
+                          {formatCurrency(saleTotal, saleCurrency)}
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center justify-between">
+                      {!creditTotalOnly && <div className="mt-1 flex items-center justify-between">
                         <span className="text-xs text-gray-500">
                           Total quantity
                         </span>
                         <span className="text-xs font-medium text-gray-700">
                           {formatNumber(cartQuantity)}
                         </span>
-                      </div>
+                      </div>}
                     </div>
                   </>
                 )}
@@ -4091,7 +4353,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   disabled={
                     !canCreateSales ||
                     recordingSale ||
-                    cartItems.length === 0
+                    cartItems.length === 0 && !(isCreditSale && creditTotalOnly)
                   }
                   className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -4215,6 +4477,48 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <Receipt size={16} />
                 View receipt
               </button>
+              {!selectedSale.reversed && (selectedSale.isCreditSale || selectedSale.transactionId) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleReversalTarget(selectedSale);
+                    setSaleReversalReason('');
+                    setSaleReversalError('');
+                    setSaleReversalKey(crypto.randomUUID());
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-2 border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800 hover:bg-red-100"
+                >
+                  Correct this sale
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {saleReversalTarget && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="sale-reversal-title">
+          <div className="w-full max-w-md border border-gray-200 bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 id="sale-reversal-title" className="text-lg font-semibold text-gray-950">Correct this sale</h2>
+                <p className="mt-1 text-sm text-gray-600">The sale will stay in your records. Monietar will add a correction and update the related figures.</p>
+              </div>
+              <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+            </div>
+            <div className="mb-4 border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
+              <p className="font-medium">{saleReversalTarget.productNames.join(', ')}</p>
+              <p className="mt-1">{formatCurrency(saleReversalTarget.totalAmount, saleReversalTarget.currency)} · {formatSaleDate(saleReversalTarget.saleDate)}</p>
+            </div>
+            {saleReversalError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{saleReversalError}</p>}
+            {saleReversalTarget.isCreditSale && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && (
+              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Reverse each payment for this sale first. Then you can correct the sale.</p>
+            )}
+            <label htmlFor="sale-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>
+            <textarea id="sale-reversal-reason" value={saleReversalReason} onChange={(event) => setSaleReversalReason(event.target.value)} disabled={saleReversalBusy} rows={3} maxLength={500} placeholder="For example: wrong amount entered" className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button>
+              <button type="button" onClick={submitSaleReversal} disabled={saleReversalBusy || !saleReversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saleReversalBusy ? 'Saving correction...' : 'Save correction'}</button>
             </div>
           </div>
         </div>

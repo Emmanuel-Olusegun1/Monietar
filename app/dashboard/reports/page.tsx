@@ -167,6 +167,7 @@ export default function ReportsPage() {
   const [selectedCurrency, setSelectedCurrency] = useState<Currency>('NGN');
   const [periodOpen, setPeriodOpen] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [reversedSaleTransactionIds, setReversedSaleTransactionIds] = useState<Set<string>>(new Set());
   const [vaults, setVaults] = useState<Vault[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -182,12 +183,13 @@ export default function ReportsPage() {
       setLoading(false);
       return;
     }
-    const [transactionResult, vaultResult] = await Promise.all([
+    const [transactionResult, vaultResult, saleReversalResult] = await Promise.all([
       supabase.from('transactions').select('id,user_id,type,amount,category,description,date,created_at,status,currency,exchange_rate,amount_base,reference,notes,is_deleted,source,cash_vault_id')
         .eq('user_id', user.id).eq('status', 'completed').or('is_deleted.is.null,is_deleted.eq.false')
         .in('currency', CURRENCIES).order('date', { ascending: false }).order('created_at', { ascending: false }),
       supabase.from('cash_vaults').select('id,name,currency,balance,capacity,capacity_limit,is_included,purchase_status')
         .eq('user_id', user.id).eq('purchase_status', 'active').in('currency', CURRENCIES),
+      supabase.from('sale_reversals').select('source_sale_transaction_id'),
     ]);
     if (transactionResult.error) {
       console.error('Reports transaction error:', transactionResult.error);
@@ -202,6 +204,15 @@ export default function ReportsPage() {
     } else {
       setVaults((vaultResult.data || []) as Vault[]);
     }
+    if (saleReversalResult.error) {
+      console.error('Reports sale correction error:', saleReversalResult.error);
+      setError('We could not load corrected sales. Please try again.');
+      setLoading(false);
+      return;
+    }
+    setReversedSaleTransactionIds(new Set((saleReversalResult.data ?? [])
+      .map((row: { source_sale_transaction_id: string | null }) => row.source_sale_transaction_id)
+      .filter((id: string | null): id is string => Boolean(id))));
     setTransactions(((transactionResult.data || []) as Transaction[]).filter(t => currencyOf(t.currency) !== null));
     setLoading(false);
   }, [supabase]);
@@ -236,10 +247,10 @@ export default function ReportsPage() {
   }, [currentTransactions]);
 
   const salesSummary = useMemo(() => {
-    const sales = currentTransactions.filter(t => isIncome(t) && (t.category || '').trim().toLowerCase() === 'sales');
+    const sales = currentTransactions.filter(t => isIncome(t) && (t.category || '').trim().toLowerCase() === 'sales' && !reversedSaleTransactionIds.has(t.id));
     const total = sales.reduce((sum, t) => sum + amountOf(t), 0);
     return { total, count: sales.length, average: sales.length ? total / sales.length : 0 };
-  }, [currentTransactions]);
+  }, [currentTransactions, reversedSaleTransactionIds]);
 
   const monthlyTrend = useMemo(() => {
     const [y, m] = today.split('-').map(Number);
