@@ -91,15 +91,6 @@ interface SaleCashVault {
   balance: number;
 }
 
-interface SaleBankAccount {
-  id: string;
-  name: string;
-  institution: string | null;
-  account_number: string | null;
-  currency: Currency;
-  current_balance: number;
-}
-
 interface CartItem {
   key: string;
   productId: string;
@@ -564,7 +555,6 @@ export default function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
-  const [saleBankAccounts, setSaleBankAccounts] = useState<SaleBankAccount[]>([]);
 
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [canCreateSales, setCanCreateSales] = useState(false);
@@ -606,7 +596,6 @@ export default function SalesPage() {
   const [initialCashAmount, setInitialCashAmount] = useState('0');
   const [initialTransferAmount, setInitialTransferAmount] = useState('0');
   const [initialCashVaultId, setInitialCashVaultId] = useState('');
-  const [initialAccountId, setInitialAccountId] = useState('');
   const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState('');
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
@@ -736,15 +725,10 @@ export default function SalesPage() {
           })
         : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult, accountsResult, ownVaultsResult, assignedVaultAccessResult] =
+      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult] =
         await Promise.all([
           salesQuery,
           productsQuery,
-          supabase
-            .from('accounts')
-            .select('id, name, institution, account_number, currency, current_balance')
-            .eq('business_id', resolvedBusinessId)
-            .eq('is_active', true),
           supabase
             .from('cash_vaults')
             .select('id, name, currency, balance')
@@ -756,7 +740,6 @@ export default function SalesPage() {
             .eq('member_user_id', user.id),
         ]);
 
-      if (accountsResult.error) throw accountsResult.error;
       if (ownVaultsResult.error) throw ownVaultsResult.error;
       if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
 
@@ -789,24 +772,6 @@ export default function SalesPage() {
       }
 
       setSaleCashVaults(Array.from(vaultsById.values()));
-      setSaleBankAccounts(
-        ((accountsResult.data ?? []) as any[]).reduce<SaleBankAccount[]>(
-          (result, account) => {
-            const currency = normalizeCurrency(account.currency);
-            if (!currency) return result;
-            result.push({
-              id: String(account.id),
-              name: String(account.name),
-              institution: account.institution ?? null,
-              account_number: account.account_number ?? null,
-              currency,
-              current_balance: toNumber(account.current_balance),
-            });
-            return result;
-          },
-          []
-        )
-      );
 
       if (salesResult.error) {
         console.error('Sales load error:', salesResult.error);
@@ -946,7 +911,6 @@ export default function SalesPage() {
     setInitialCashAmount('0');
     setInitialTransferAmount('0');
     setInitialCashVaultId('');
-    setInitialAccountId('');
     setCreditSaleIdempotencyKey('');
     setSaleFormError(null);
   }
@@ -1238,9 +1202,6 @@ export default function SalesPage() {
         if (cashAmount > 0 && !initialCashVaultId) {
           throw new Error('Select the Cash Vault receiving the cash.');
         }
-        if (transferAmount > 0 && !initialAccountId) {
-          throw new Error('Select the bank account receiving the transfer.');
-        }
         if (saleDueDate && saleDueDate < saleDate) {
           throw new Error('The due date cannot be before the sale date.');
         }
@@ -1267,7 +1228,7 @@ export default function SalesPage() {
           p_idempotency_key: idempotencyKey,
           p_initial_cash_amount: cashAmount,
           p_initial_transfer_amount: transferAmount,
-          p_account_id: transferAmount > 0 ? initialAccountId : null,
+          p_account_id: null,
         });
 
         data = result.data;
@@ -3720,37 +3681,11 @@ export default function SalesPage() {
                           </div>
                         )}
 
-                        <div>
-                          <label htmlFor="initial-bank-account" className="mb-2 block text-xs font-medium text-gray-700">
-                            Bank account receiving the transfer
-                          </label>
-                          <select
-                            id="initial-bank-account"
-                            value={initialAccountId}
-                            onChange={(event) => setInitialAccountId(event.target.value)}
-                            disabled={recordingSale}
-                            className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
-                          >
-                            <option value="">Select bank account</option>
-                            {saleBankAccounts
-                              .filter((account) => account.currency === cartCurrency)
-                              .map((account) => (
-                                <option key={account.id} value={account.id}>
-                                  {account.name}
-                                  {account.institution ? ` · ${account.institution}` : ''}
-                                  {account.account_number ? ` · ${account.account_number}` : ''}
-                                </option>
-                              ))}
-                          </select>
-                          {saleBankAccounts.filter((account) => account.currency === cartCurrency).length === 0 && (
-                            <p className="mt-1.5 text-xs text-amber-700">
-                              No active {cartCurrency} bank accounts are available for this business. Add or activate a bank account before recording a transfer.
-                            </p>
-                          )}
-                          <p className="mt-1.5 text-xs text-gray-500">
-                            Select the account where the customer's transfer was received. This selection is required when the transfer amount is greater than zero.
+                        {toNumber(initialTransferAmount) > 0 && (
+                          <p className="text-xs leading-5 text-gray-500">
+                            Bank transfers are recorded as a payment method only. No bank account selection is required and no bank account balance is changed.
                           </p>
-                        </div>
+                        )}
 
                         <div className="flex items-center justify-between border-t border-amber-200 pt-3 text-sm">
                           <span className="text-gray-600">Balance still owed</span>
