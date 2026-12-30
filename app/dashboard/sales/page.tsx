@@ -84,6 +84,22 @@ interface Product {
   is_service: boolean | null;
 }
 
+interface SaleCashVault {
+  id: string;
+  name: string;
+  currency: Currency;
+  balance: number;
+}
+
+interface SaleBankAccount {
+  id: string;
+  name: string;
+  institution: string | null;
+  account_number: string | null;
+  currency: Currency;
+  current_balance: number;
+}
+
 interface CartItem {
   key: string;
   productId: string;
@@ -547,6 +563,8 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
+  const [saleBankAccounts, setSaleBankAccounts] = useState<SaleBankAccount[]>([]);
 
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [canCreateSales, setCanCreateSales] = useState(false);
@@ -582,6 +600,14 @@ export default function SalesPage() {
   const [saleDate, setSaleDate] = useState(getDateKey(new Date()));
   const [saleNotes, setSaleNotes] = useState('');
   const [saleExchangeRate, setSaleExchangeRate] = useState('');
+  const [isCreditSale, setIsCreditSale] = useState(false);
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [saleDueDate, setSaleDueDate] = useState('');
+  const [initialCashAmount, setInitialCashAmount] = useState('0');
+  const [initialTransferAmount, setInitialTransferAmount] = useState('0');
+  const [initialCashVaultId, setInitialCashVaultId] = useState('');
+  const [initialAccountId, setInitialAccountId] = useState('');
+  const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState('');
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
   const [receiptSale, setReceiptSale] = useState<SaleGroup | null>(null);
@@ -710,10 +736,77 @@ export default function SalesPage() {
           })
         : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult] = await Promise.all([
-        salesQuery,
-        productsQuery,
-      ]);
+      const [salesResult, productsResult, accountsResult, ownVaultsResult, assignedVaultAccessResult] =
+        await Promise.all([
+          salesQuery,
+          productsQuery,
+          supabase
+            .from('accounts')
+            .select('id, name, institution, account_number, currency, current_balance')
+            .eq('business_id', resolvedBusinessId)
+            .eq('is_active', true),
+          supabase
+            .from('cash_vaults')
+            .select('id, name, currency, balance')
+            .eq('user_id', user.id),
+          supabase
+            .from('cash_vault_access')
+            .select('cash_vault_id')
+            .eq('business_id', resolvedBusinessId)
+            .eq('member_user_id', user.id),
+        ]);
+
+      if (accountsResult.error) throw accountsResult.error;
+      if (ownVaultsResult.error) throw ownVaultsResult.error;
+      if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
+
+      const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
+        .map((item: any) => item.cash_vault_id)
+        .filter((id: unknown): id is string => typeof id === 'string');
+
+      const assignedVaultsResult = assignedVaultIds.length > 0
+        ? await supabase
+            .from('cash_vaults')
+            .select('id, name, currency, balance')
+            .in('id', assignedVaultIds)
+        : { data: [], error: null };
+
+      if (assignedVaultsResult.error) throw assignedVaultsResult.error;
+
+      const vaultsById = new Map<string, SaleCashVault>();
+      for (const vault of [
+        ...(ownVaultsResult.data ?? []),
+        ...(assignedVaultsResult.data ?? []),
+      ] as any[]) {
+        const currency = normalizeCurrency(vault.currency);
+        if (!currency) continue;
+        vaultsById.set(String(vault.id), {
+          id: String(vault.id),
+          name: String(vault.name),
+          currency,
+          balance: toNumber(vault.balance),
+        });
+      }
+
+      setSaleCashVaults(Array.from(vaultsById.values()));
+      setSaleBankAccounts(
+        ((accountsResult.data ?? []) as any[]).reduce<SaleBankAccount[]>(
+          (result, account) => {
+            const currency = normalizeCurrency(account.currency);
+            if (!currency) return result;
+            result.push({
+              id: String(account.id),
+              name: String(account.name),
+              institution: account.institution ?? null,
+              account_number: account.account_number ?? null,
+              currency,
+              current_balance: toNumber(account.current_balance),
+            });
+            return result;
+          },
+          []
+        )
+      );
 
       if (salesResult.error) {
         console.error('Sales load error:', salesResult.error);
@@ -847,6 +940,14 @@ export default function SalesPage() {
     setSaleDate(getDateKey(new Date()));
     setSaleNotes('');
     setSaleExchangeRate('');
+    setIsCreditSale(false);
+    setCustomerPhone('');
+    setSaleDueDate('');
+    setInitialCashAmount('0');
+    setInitialTransferAmount('0');
+    setInitialCashVaultId('');
+    setInitialAccountId('');
+    setCreditSaleIdempotencyKey('');
     setSaleFormError(null);
   }
 
@@ -1106,30 +1207,104 @@ export default function SalesPage() {
         throw new Error('You need to be signed in to record a sale.');
       }
 
-      const { data, error: rpcError } = await supabase.rpc(
-        'record_inventory_sale_multi',
-        {
+      let data: any;
+      let rpcError: any;
+
+      if (isCreditSale) {
+        if (!customerName.trim()) {
+          throw new Error('Enter the customer name for a credit sale.');
+        }
+
+        // The current credit-sale RPC stores NGN/XOF amounts at a 1:1 base rate.
+        // Until its exchange-rate argument is added, prevent incorrect XOF base values.
+        if (currency === 'XOF') {
+          throw new Error(
+            'Credit sales in XOF are temporarily unavailable until the exchange-rate handling is added. Ordinary XOF sales are unaffected.'
+          );
+        }
+
+        const cashAmount = Number(initialCashAmount || 0);
+        const transferAmount = Number(initialTransferAmount || 0);
+
+        if (!Number.isFinite(cashAmount) || cashAmount < 0) {
+          throw new Error('Enter a valid initial cash amount.');
+        }
+        if (!Number.isFinite(transferAmount) || transferAmount < 0) {
+          throw new Error('Enter a valid initial transfer amount.');
+        }
+        if (cashAmount + transferAmount > cartTotal) {
+          throw new Error('The initial payment cannot exceed the sale total.');
+        }
+        if (cashAmount > 0 && !initialCashVaultId) {
+          throw new Error('Select the Cash Vault receiving the cash.');
+        }
+        if (transferAmount > 0 && !initialAccountId) {
+          throw new Error('Select the bank account receiving the transfer.');
+        }
+        if (saleDueDate && saleDueDate < saleDate) {
+          throw new Error('The due date cannot be before the sale date.');
+        }
+
+        const idempotencyKey = creditSaleIdempotencyKey || crypto.randomUUID();
+        if (!creditSaleIdempotencyKey) {
+          setCreditSaleIdempotencyKey(idempotencyKey);
+        }
+
+        const result = await supabase.rpc('record_credit_sale', {
           p_items: cartItems.map((item) => ({
             product_id: item.productId,
             quantity: toNumber(item.quantity),
             unit_price: toNumber(item.unitPrice),
           })),
           p_currency: currency,
-          p_exchange_rate: exchangeRate,
+          p_customer_name: customerName.trim(),
+          p_customer_phone: customerPhone.trim() || null,
           p_sale_date: saleDate,
-          p_customer_name: customerName.trim() || null,
-          p_customer_reference: customerReference.trim() || null,
+          p_due_date: saleDueDate || null,
+          p_initial_paid: 0,
+          p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
           p_notes: saleNotes.trim() || null,
+          p_idempotency_key: idempotencyKey,
+          p_initial_cash_amount: cashAmount,
+          p_initial_transfer_amount: transferAmount,
+          p_account_id: transferAmount > 0 ? initialAccountId : null,
+        });
+
+        data = result.data;
+        rpcError = result.error;
+
+        if (!rpcError && !data?.success) {
+          throw new Error(data?.message || 'The credit sale was not recorded.');
         }
-      );
+      } else {
+        const result = await supabase.rpc(
+          'record_inventory_sale_multi',
+          {
+            p_items: cartItems.map((item) => ({
+              product_id: item.productId,
+              quantity: toNumber(item.quantity),
+              unit_price: toNumber(item.unitPrice),
+            })),
+            p_currency: currency,
+            p_exchange_rate: exchangeRate,
+            p_sale_date: saleDate,
+            p_customer_name: customerName.trim() || null,
+            p_customer_reference: customerReference.trim() || null,
+            p_notes: saleNotes.trim() || null,
+          }
+        );
+
+        data = result.data;
+        rpcError = result.error;
+
+        if (!rpcError && (!data?.success || !data?.transaction_id)) {
+          throw new Error(
+            data?.message || 'The sale was not recorded. Please try again.'
+          );
+        }
+      }
 
       if (rpcError) throw rpcError;
-
-      if (!data?.success || !data?.transaction_id) {
-        throw new Error(
-          data?.message || 'The sale was not recorded. Please try again.'
-        );
-      }
 
       setShowRecordSale(false);
       resetSaleForm();
@@ -3068,6 +3243,25 @@ export default function SalesPage() {
                   </div>
                 )}
 
+                <div className="grid grid-cols-2 gap-2 border border-gray-200 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreditSale(false)}
+                    disabled={recordingSale}
+                    className={`px-3 py-2 text-sm font-medium transition ${!isCreditSale ? 'bg-emerald-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                  >
+                    Paid sale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCreditSale(true)}
+                    disabled={recordingSale}
+                    className={`px-3 py-2 text-sm font-medium transition ${isCreditSale ? 'bg-emerald-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                  >
+                    Credit sale
+                  </button>
+                </div>
+
                 {products.length === 0 ? (
                   <div className="border border-amber-200 bg-amber-50 px-4 py-4">
                     <p className="text-sm font-medium text-amber-900">
@@ -3406,6 +3600,26 @@ export default function SalesPage() {
                       </div>
                     </div>
 
+                    {isCreditSale && (
+                      <div>
+                        <label
+                          htmlFor="customer-phone"
+                          className="mb-2 block text-xs font-medium text-gray-700"
+                        >
+                          Customer phone (optional)
+                        </label>
+                        <input
+                          id="customer-phone"
+                          type="tel"
+                          value={customerPhone}
+                          onChange={(event) => setCustomerPhone(event.target.value)}
+                          disabled={recordingSale}
+                          placeholder="Phone number"
+                          className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-emerald-900 disabled:bg-gray-50"
+                        />
+                      </div>
+                    )}
+
                     <div>
                       <label
                         htmlFor="sale-date"
@@ -3422,6 +3636,138 @@ export default function SalesPage() {
                         className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                       />
                     </div>
+
+                    {isCreditSale && (
+                      <div className="space-y-4 border border-amber-200 bg-amber-50/40 p-4">
+                        <div>
+                          <p className="text-sm font-semibold text-gray-900">Payment and due date</p>
+                          <p className="mt-1 text-xs leading-5 text-gray-600">
+                            Record any amount received now. The remaining balance will be tracked under Who owes me.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label htmlFor="sale-due-date" className="mb-2 block text-xs font-medium text-gray-700">
+                            Due date (optional)
+                          </label>
+                          <input
+                            id="sale-due-date"
+                            type="date"
+                            min={saleDate}
+                            value={saleDueDate}
+                            onChange={(event) => setSaleDueDate(event.target.value)}
+                            disabled={recordingSale}
+                            className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="initial-cash-amount" className="mb-2 block text-xs font-medium text-gray-700">
+                              Cash received now
+                            </label>
+                            <input
+                              id="initial-cash-amount"
+                              type="number"
+                              min="0"
+                              max={cartTotal}
+                              step="0.01"
+                              value={initialCashAmount}
+                              onChange={(event) => setInitialCashAmount(event.target.value)}
+                              disabled={recordingSale}
+                              className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="initial-transfer-amount" className="mb-2 block text-xs font-medium text-gray-700">
+                              Bank transfer received now
+                            </label>
+                            <input
+                              id="initial-transfer-amount"
+                              type="number"
+                              min="0"
+                              max={cartTotal}
+                              step="0.01"
+                              value={initialTransferAmount}
+                              onChange={(event) => setInitialTransferAmount(event.target.value)}
+                              disabled={recordingSale}
+                              className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                            />
+                          </div>
+                        </div>
+
+                        {toNumber(initialCashAmount) > 0 && (
+                          <div>
+                            <label htmlFor="initial-cash-vault" className="mb-2 block text-xs font-medium text-gray-700">
+                              Cash received into
+                            </label>
+                            <select
+                              id="initial-cash-vault"
+                              value={initialCashVaultId}
+                              onChange={(event) => setInitialCashVaultId(event.target.value)}
+                              disabled={recordingSale}
+                              className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                            >
+                              <option value="">Select Cash Vault</option>
+                              {saleCashVaults
+                                .filter((vault) => vault.currency === cartCurrency)
+                                .map((vault) => (
+                                  <option key={vault.id} value={vault.id}>
+                                    {vault.name} · {formatCurrency(vault.balance, vault.currency)}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div>
+                          <label htmlFor="initial-bank-account" className="mb-2 block text-xs font-medium text-gray-700">
+                            Bank account receiving the transfer
+                          </label>
+                          <select
+                            id="initial-bank-account"
+                            value={initialAccountId}
+                            onChange={(event) => setInitialAccountId(event.target.value)}
+                            disabled={recordingSale}
+                            className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                          >
+                            <option value="">Select bank account</option>
+                            {saleBankAccounts
+                              .filter((account) => account.currency === cartCurrency)
+                              .map((account) => (
+                                <option key={account.id} value={account.id}>
+                                  {account.name}
+                                  {account.institution ? ` · ${account.institution}` : ''}
+                                  {account.account_number ? ` · ${account.account_number}` : ''}
+                                </option>
+                              ))}
+                          </select>
+                          {saleBankAccounts.filter((account) => account.currency === cartCurrency).length === 0 && (
+                            <p className="mt-1.5 text-xs text-amber-700">
+                              No active {cartCurrency} bank accounts are available for this business. Add or activate a bank account before recording a transfer.
+                            </p>
+                          )}
+                          <p className="mt-1.5 text-xs text-gray-500">
+                            Select the account where the customer's transfer was received. This selection is required when the transfer amount is greater than zero.
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-amber-200 pt-3 text-sm">
+                          <span className="text-gray-600">Balance still owed</span>
+                          <span className="font-semibold text-gray-900">
+                            {formatCurrency(
+                              Math.max(0, cartTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)),
+                              cartCurrency
+                            )}
+                          </span>
+                        </div>
+                        {cartCurrency === 'XOF' && (
+                          <p className="text-xs leading-5 text-red-700">
+                            XOF credit sales are temporarily disabled until the credit-sale backend supports the agreed exchange rate. Ordinary XOF sales remain available.
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div>
                       <label
@@ -3484,7 +3830,7 @@ export default function SalesPage() {
                   {recordingSale && (
                     <Loader2 size={16} className="animate-spin" />
                   )}
-                  {recordingSale ? 'Recording...' : 'Record purchase'}
+                  {recordingSale ? 'Recording...' : isCreditSale ? 'Record credit sale' : 'Record purchase'}
                 </button>
               </div>
             </form>
