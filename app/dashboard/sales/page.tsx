@@ -59,6 +59,8 @@ interface Sale {
   product_name: string;
   quantity: number;
   unit_price: number;
+  unit_cost: number | null;
+  unit_cost_currency: Currency | null;
   total_amount: number;
   currency: Currency;
   status: SaleStatus;
@@ -747,6 +749,8 @@ export default function SalesPage() {
           credit_sale_id,
           quantity,
           unit_price,
+          unit_cost,
+          unit_cost_currency,
           total_amount,
           currency,
           status,
@@ -761,8 +765,8 @@ export default function SalesPage() {
         .eq('business_id', resolvedBusinessId)
         .order('created_at', { ascending: false });
 
-      // Product cost prices are intentionally not exposed to the Sales page.
-      // The database trigger captures cost price securely when the sale is recorded.
+      // Saved cost on each sale lets this page show gross profit without using
+      // today's product cost for older sales.
       const productsQuery = access.canCreateSales === true
         ? supabase.rpc('get_sales_products', {
             p_business_id: resolvedBusinessId,
@@ -860,6 +864,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             product_name: productRelation?.name ?? 'Unlinked product',
             quantity: toNumber(sale.quantity),
             unit_price: toNumber(sale.unit_price),
+            unit_cost: sale.unit_cost === null || sale.unit_cost === undefined
+              ? null
+              : toNumber(sale.unit_cost),
+            unit_cost_currency: normalizeCurrency(sale.unit_cost_currency),
             total_amount: toNumber(sale.total_amount),
             currency,
             status: sale.status ?? 'Completed',
@@ -1500,6 +1508,28 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     () => completedGroups.reduce((sum, group) => sum + group.totalAmount, 0),
     [completedGroups]
   );
+
+  const grossProfitSummary = useMemo(() => {
+    let productCosts = 0;
+    let missingCostLines = 0;
+
+    for (const group of completedGroups) {
+      for (const sale of group.items) {
+        if (sale.unit_cost === null || sale.unit_cost_currency !== selectedCurrency) {
+          missingCostLines += 1;
+          continue;
+        }
+
+        productCosts += sale.unit_cost * sale.quantity;
+      }
+    }
+
+    return {
+      productCosts,
+      grossProfit: revenue - productCosts,
+      missingCostLines,
+    };
+  }, [completedGroups, revenue, selectedCurrency]);
 
   const averageSale = revenue / Math.max(completedGroups.length, 1);
 
@@ -2764,7 +2794,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           </div>
         )}
 
-        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-3">
           <Metric
             label="Sales revenue"
             value={loading ? '...' : formatCurrency(revenue, selectedCurrency)}
@@ -2772,16 +2802,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             description={`${period.toLowerCase()} completed ${selectedCurrency} sales`}
           />
           <Metric
-            label="Sales"
-            value={loading ? '...' : formatNumber(completedCount)}
-            icon={<ShoppingBag size={18} />}
-            description={`Completed ${selectedCurrency} purchases`}
-          />
-          <Metric
-            label="Units sold"
-            value={loading ? '...' : formatNumber(totalUnits)}
-            icon={<Package size={18} />}
-            description="Products moved"
+            label="Profit / loss"
+            value={loading
+              ? '...'
+              : grossProfitSummary.missingCostLines > 0
+                ? 'Not enough cost info'
+                : formatCurrency(grossProfitSummary.grossProfit, selectedCurrency)}
+            icon={<TrendingUp size={18} />}
+            description={grossProfitSummary.missingCostLines > 0
+              ? `${formatCurrency(revenue, selectedCurrency)} sales; ${grossProfitSummary.missingCostLines} sale item(s) need a saved cost price.`
+              : `${formatCurrency(revenue, selectedCurrency)} sales minus ${formatCurrency(grossProfitSummary.productCosts, selectedCurrency)} product costs. Before other business spending.`}
           />
           <Metric
             label="Average sale"
