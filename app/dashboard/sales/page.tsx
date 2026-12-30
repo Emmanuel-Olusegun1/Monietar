@@ -1321,6 +1321,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       let data: any;
       let rpcError: any;
+      const cashAmount = Number(initialCashAmount || 0);
+      const transferAmount = Number(initialTransferAmount || 0);
+      if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(transferAmount) || transferAmount < 0) throw new Error('Enter valid cash and transfer amounts.');
+      if (isCreditSale && cashAmount + transferAmount > cartTotal) throw new Error('The payment received cannot be more than the sale total.');
+      if (!isCreditSale && Math.abs(cashAmount + transferAmount - cartTotal) > 0.01) throw new Error('Cash and transfer must add up to the full sale total.');
+      if (cashAmount > 0 && !initialCashVaultId) throw new Error('Choose the Cash Vault that received the cash.');
 
       if (isCreditSale) {
         if (!customerName.trim()) {
@@ -1335,21 +1341,6 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           );
         }
 
-        const cashAmount = Number(initialCashAmount || 0);
-        const transferAmount = Number(initialTransferAmount || 0);
-
-        if (!Number.isFinite(cashAmount) || cashAmount < 0) {
-          throw new Error('Enter a valid initial cash amount.');
-        }
-        if (!Number.isFinite(transferAmount) || transferAmount < 0) {
-          throw new Error('Enter a valid initial transfer amount.');
-        }
-        if (cashAmount + transferAmount > cartTotal) {
-          throw new Error('The initial payment cannot exceed the sale total.');
-        }
-        if (cashAmount > 0 && !initialCashVaultId) {
-          throw new Error('Select the Cash Vault receiving the cash.');
-        }
         if (saleDueDate && saleDueDate < saleDate) {
           throw new Error('The due date cannot be before the sale date.');
         }
@@ -1387,7 +1378,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         }
       } else {
         const result = await supabase.rpc(
-          'record_inventory_sale_multi',
+          'record_inventory_sale_multi_with_payment',
           {
             p_items: cartItems.map((item) => ({
               product_id: item.productId,
@@ -1400,6 +1391,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             p_customer_name: customerName.trim() || null,
             p_customer_reference: customerReference.trim() || null,
             p_notes: saleNotes.trim() || null,
+            p_cash_amount: cashAmount,
+            p_transfer_amount: transferAmount,
+            p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
           }
         );
 
@@ -3902,16 +3896,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       />
                     </div>
 
-                    {isCreditSale && (
+                    {(
                       <div className="space-y-4 border border-amber-200 bg-amber-50/40 p-4">
                         <div>
-                          <p className="text-sm font-semibold text-gray-900">Payment and due date</p>
+                          <p className="text-sm font-semibold text-gray-900">{isCreditSale ? 'Payment received now' : 'How did the customer pay?'}</p>
                           <p className="mt-1 text-xs leading-5 text-gray-600">
-                            Record any amount received now. The remaining balance will be tracked under Who owes me.
+                            {isCreditSale ? 'Enter any cash or transfer received now. The rest stays under Who owes me.' : 'Enter cash, transfer, or both. Together they must equal the sale total.'}
                           </p>
                         </div>
-
-                        <div>
+                        {isCreditSale && (
+                          <div>
                           <label htmlFor="sale-due-date" className="mb-2 block text-xs font-medium text-gray-700">
                             Due date (optional)
                           </label>
@@ -3925,6 +3919,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                           />
                         </div>
+
+                        )}
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
@@ -3986,19 +3982,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         )}
 
                         <p className="text-xs leading-5 text-gray-500">
-                          Bank transfers are recorded as a payment method only. No bank account selection is required and no bank account balance is changed.
+                          You can enter cash and transfer together. A Cash Vault is only needed when you enter cash.
                         </p>
 
                         <div className="flex items-center justify-between border-t border-amber-200 pt-3 text-sm">
-                          <span className="text-gray-600">Balance still owed</span>
+                          <span className="text-gray-600">{isCreditSale ? 'Still to pay' : 'Sale total'}</span>
                           <span className="font-semibold text-gray-900">
                             {formatCurrency(
-                              Math.max(0, cartTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)),
+                              isCreditSale ? Math.max(0, cartTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)) : toNumber(initialCashAmount) + toNumber(initialTransferAmount),
                               cartCurrency
                             )}
                           </span>
                         </div>
-                        {cartCurrency === 'XOF' && (
+                        {isCreditSale && cartCurrency === 'XOF' && (
                           <p className="text-xs leading-5 text-red-700">
                             XOF credit sales are temporarily disabled until the credit-sale backend supports the agreed exchange rate. Ordinary XOF sales remain available.
                           </p>
