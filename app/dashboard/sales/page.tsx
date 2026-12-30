@@ -86,7 +86,7 @@ interface CreditSaleRecord {
   paid_cash_amount: number;
   paid_transfer_amount: number;
   outstanding_amount: number;
-  status: 'Unpaid' | 'Part paid' | 'Paid';
+  status: 'Unpaid' | 'Partly paid' | 'Paid';
   payment_count: number;
 }
 
@@ -139,6 +139,7 @@ interface SaleGroup {
   customerName: string | null;
   customerReference: string | null;
   notes: string | null;
+  creditDetails: CreditSaleRecord | null;
 }
 
 interface ProductPerformance {
@@ -778,9 +779,6 @@ export default function SalesPage() {
 
       if (ownVaultsResult.error) throw ownVaultsResult.error;
       if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
-      if (creditSalesResult.error) throw creditSalesResult.error;
-      if (creditPaymentsResult.error) throw creditPaymentsResult.error;
-      if (creditReversalsResult.error) throw creditReversalsResult.error;
 
       const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         .map((item: any) => item.cash_vault_id)
@@ -859,8 +857,44 @@ export default function SalesPage() {
         []
       );
 
+      // Credit-sale rows are linked to sales by credit_sale_id. Load the linked records
+      // directly so the dashboard and invoices use the exact sales shown on this page.
+      let creditSalesData = creditSalesResult.data ?? [];
+      const linkedCreditSaleIds = Array.from(
+        new Set(normalizedSales.map((sale) => sale.credit_sale_id).filter((id): id is string => Boolean(id)))
+      );
+      if (linkedCreditSaleIds.length > 0) {
+        const linkedCreditResult = await supabase
+          .from('credit_sales')
+          .select('id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at')
+          .in('id', linkedCreditSaleIds);
+        if (linkedCreditResult.error) throw linkedCreditResult.error;
+        creditSalesData = linkedCreditResult.data ?? [];
+      } else if (creditSalesResult.error) throw creditSalesResult.error;
+
+      let creditPaymentsData = creditPaymentsResult.data ?? [];
+      if (linkedCreditSaleIds.length > 0) {
+        const linkedPaymentsResult = await supabase
+          .from('credit_sale_payments')
+          .select('id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at')
+          .in('credit_sale_id', linkedCreditSaleIds);
+        if (linkedPaymentsResult.error) throw linkedPaymentsResult.error;
+        creditPaymentsData = linkedPaymentsResult.data ?? [];
+      } else if (creditPaymentsResult.error) throw creditPaymentsResult.error;
+
+      let creditReversalsData = creditReversalsResult.data ?? [];
+      const linkedPaymentIds = creditPaymentsData.map((payment: any) => String(payment.id));
+      if (linkedPaymentIds.length > 0) {
+        const linkedReversalsResult = await supabase
+          .from('credit_sale_payment_reversals')
+          .select('id, payment_id, amount, cash_amount, transfer_amount, created_at')
+          .in('payment_id', linkedPaymentIds);
+        if (linkedReversalsResult.error) throw linkedReversalsResult.error;
+        creditReversalsData = linkedReversalsResult.data ?? [];
+      } else if (creditReversalsResult.error) throw creditReversalsResult.error;
+
       const reversalByPayment = new Map<string, { amount: number; cash: number; transfer: number }>();
-      for (const reversal of creditReversalsResult.data ?? []) {
+      for (const reversal of creditReversalsData) {
         const paymentId = String((reversal as any).payment_id);
         const current = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
         current.amount += toNumber((reversal as any).amount);
@@ -870,7 +904,7 @@ export default function SalesPage() {
       }
 
       const paymentsByCreditSale = new Map<string, { paid: number; cash: number; transfer: number; count: number }>();
-      for (const payment of creditPaymentsResult.data ?? []) {
+      for (const payment of creditPaymentsData) {
         const paymentId = String((payment as any).id);
         const creditSaleId = String((payment as any).credit_sale_id);
         const reversed = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
@@ -885,7 +919,7 @@ export default function SalesPage() {
         paymentsByCreditSale.set(creditSaleId, current);
       }
 
-      const normalizedCreditSales: CreditSaleRecord[] = (creditSalesResult.data ?? [])
+      const normalizedCreditSales: CreditSaleRecord[] = (creditSalesData ?? [])
         .reduce<CreditSaleRecord[]>((result, credit: any) => {
           const currency = normalizeCurrency(credit.currency);
           if (!currency) return result;
@@ -907,7 +941,7 @@ export default function SalesPage() {
             paid_cash_amount: paymentSummary.cash,
             paid_transfer_amount: paymentSummary.transfer,
             outstanding_amount: outstanding,
-            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Unpaid',
+            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Partly paid' : 'Unpaid',
             payment_count: paymentSummary.count,
           });
           return result;
@@ -1391,12 +1425,13 @@ export default function SalesPage() {
     const groups = new Map<string, SaleGroup>();
 
     for (const sale of currencySales) {
-      const key = sale.transaction_id ?? `legacy-${sale.id}`;
+      const key = sale.credit_sale_id ? `credit-${sale.credit_sale_id}` : sale.transaction_id ?? `legacy-${sale.id}`;
       const existing = groups.get(key);
 
       if (existing) {
         existing.items.push(sale);
         existing.isCreditSale = existing.isCreditSale || Boolean(sale.credit_sale_id);
+        existing.creditDetails = existing.creditDetails ?? creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null;
         existing.totalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
 
@@ -1423,6 +1458,7 @@ export default function SalesPage() {
           customerName: sale.customer_name,
           customerReference: sale.customer_reference,
           notes: sale.notes,
+          creditDetails: creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null,
         });
       }
     }
@@ -1431,7 +1467,7 @@ export default function SalesPage() {
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [currencySales]);
+  }, [currencySales, creditSales]);
 
   const periodGroups = useMemo(() => {
     const { start, end } = getPeriodRange(period);
@@ -1616,7 +1652,7 @@ export default function SalesPage() {
     const tableTop = 760;
     const itemHeight = Math.max(group.items.length, 1) * rowHeight;
     const detailsTop = tableTop + 78 + itemHeight + 62;
-    const height = Math.max(1700, detailsTop + 570);
+    const height = Math.max(1900, detailsTop + 900);
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -1714,10 +1750,10 @@ export default function SalesPage() {
     ctx.textAlign = 'right';
     ctx.fillStyle = primary;
     ctx.font = '700 48px Arial, sans-serif';
-    ctx.fillText('INVOICE', right, 112);
+    ctx.fillText(group.isCreditSale ? 'CREDIT SALE' : 'INVOICE', right, 112);
     ctx.fillStyle = muted;
     ctx.font = '600 17px Arial, sans-serif';
-    ctx.fillText('SALES RECEIPT', right, 146);
+    ctx.fillText(group.isCreditSale ? 'PAYMENT RECORD' : 'SALES RECEIPT', right, 146);
     ctx.textAlign = 'left';
 
     const headerBottom = Math.max(250, businessLineY + 30);
@@ -1732,7 +1768,7 @@ export default function SalesPage() {
     const meta = [
       ['INVOICE / REFERENCE', group.reference],
       ['ISSUE DATE', formatSaleDate(group.saleDate)],
-      ['PAYMENT STATUS', group.status.toUpperCase()],
+      ['PAYMENT STATUS', group.isCreditSale && group.creditDetails ? (group.creditDetails.status === 'Paid' ? 'PAID IN FULL' : group.creditDetails.paid_amount > 0 ? 'PARTLY PAID' : 'NOT PAID YET') : group.status.toUpperCase()],
     ];
     const metaColumn = contentWidth / 3;
     meta.forEach(([label, value], index) => {
@@ -1827,11 +1863,38 @@ export default function SalesPage() {
     ctx.stroke();
     ctx.fillStyle = primary;
     ctx.font = '700 18px Arial, sans-serif';
-    ctx.fillText('TOTAL DUE', totalBoxX + 24, y + 108);
+    ctx.fillText(group.isCreditSale ? 'SALE TOTAL' : 'TOTAL PAID', totalBoxX + 24, y + 108);
     ctx.textAlign = 'right';
     ctx.font = '700 29px Arial, sans-serif';
     ctx.fillText(formatCurrency(group.totalAmount, group.currency), right - 24, y + 110);
     ctx.textAlign = 'left';
+
+    if (group.isCreditSale && group.creditDetails) {
+      const credit = group.creditDetails;
+      const creditY = y + 190;
+      ctx.fillStyle = '#fffbeb';
+      ctx.fillRect(left, creditY, contentWidth, 190);
+      ctx.fillStyle = '#92400e';
+      ctx.font = '700 20px Arial, sans-serif';
+      ctx.fillText('PAYMENT SUMMARY', left + 24, creditY + 38);
+      ctx.fillStyle = muted;
+      ctx.font = '600 16px Arial, sans-serif';
+      ctx.fillText('TOTAL SALE', left + 24, creditY + 78);
+      ctx.fillText('PAID SO FAR', left + 330, creditY + 78);
+      ctx.fillText('STILL OWED', left + 650, creditY + 78);
+      ctx.fillStyle = ink;
+      ctx.font = '700 22px Arial, sans-serif';
+      ctx.fillText(formatCurrency(credit.total_amount, credit.currency), left + 24, creditY + 112);
+      ctx.fillStyle = '#047857';
+      ctx.fillText(formatCurrency(credit.paid_amount, credit.currency), left + 330, creditY + 112);
+      ctx.fillStyle = '#b45309';
+      ctx.fillText(formatCurrency(credit.outstanding_amount, credit.currency), left + 650, creditY + 112);
+      ctx.fillStyle = muted;
+      ctx.font = '16px Arial, sans-serif';
+      ctx.fillText(`Cash received: ${formatCurrency(credit.paid_cash_amount, credit.currency)}`, left + 24, creditY + 154);
+      ctx.fillText(`Bank transfer received: ${formatCurrency(credit.paid_transfer_amount, credit.currency)}`, left + 430, creditY + 154);
+      y = creditY + 190;
+    }
 
     const detailsY = y + 204;
     ctx.fillStyle = muted;
@@ -1840,7 +1903,7 @@ export default function SalesPage() {
     ctx.fillStyle = ink;
     ctx.font = '17px Arial, sans-serif';
     ctx.fillText(`Currency: ${group.currency}`, left, detailsY + 34);
-    ctx.fillText(`Purchase date: ${formatSaleDate(group.saleDate)}`, left, detailsY + 64);
+    ctx.fillText(`Sale date: ${formatSaleDate(group.saleDate)}`, left, detailsY + 64);
     if (group.customerReference) {
       ctx.fillText(`Customer reference: ${group.customerReference.slice(0, 64)}`, left, detailsY + 94);
     }
@@ -2675,16 +2738,16 @@ export default function SalesPage() {
             description="Average completed purchase"
           />
           <Metric
-            label="Credit outstanding"
+            label="Still to be paid"
             value={loading ? '—' : formatCurrency(totalCreditOutstanding, selectedCurrency)}
             icon={<Clock3 size={18} />}
-            description={`${outstandingCreditSales.length} customers still owe`}
+            description={`${outstandingCreditSales.length} customers still owe money`}
           />
           <Metric
-            label="Credit collected"
+            label="Paid towards credit"
             value={loading ? '—' : formatCurrency(totalCreditCollected, selectedCurrency)}
             icon={<CircleDollarSign size={18} />}
-            description="Payments received against credit"
+            description="Payments customers have made towards credit sales"
           />
         </div>
 
@@ -2694,34 +2757,34 @@ export default function SalesPage() {
               <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-sm font-semibold text-gray-900">Credit sales</p>
-                  <p className="mt-1 text-xs text-gray-500">Track customer balances, collections and due dates in {selectedCurrency}.</p>
+                  <p className="mt-1 text-xs text-gray-500">See how much each customer has paid and still owes in {selectedCurrency}.</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs text-gray-500">Total outstanding</p>
+                  <p className="text-xs text-gray-500">Total still to be paid</p>
                   <p className="text-lg font-semibold tracking-tight text-amber-700">{formatCurrency(totalCreditOutstanding, selectedCurrency)}</p>
                 </div>
               </div>
               <div className="grid grid-cols-1 divide-y divide-gray-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Credit issued</p><p className="mt-1 text-lg font-semibold text-gray-950">{formatCurrency(totalCreditValue, selectedCurrency)}</p></div>
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Collected so far</p><p className="mt-1 text-lg font-semibold text-emerald-800">{formatCurrency(totalCreditCollected, selectedCurrency)}</p></div>
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Unsettled accounts</p><p className="mt-1 text-lg font-semibold text-gray-950">{outstandingCreditSales.length}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Total credit sales</p><p className="mt-1 text-lg font-semibold text-gray-950">{formatCurrency(totalCreditValue, selectedCurrency)}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Paid so far</p><p className="mt-1 text-lg font-semibold text-emerald-800">{formatCurrency(totalCreditCollected, selectedCurrency)}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Customers who still owe</p><p className="mt-1 text-lg font-semibold text-gray-950">{outstandingCreditSales.length}</p></div>
               </div>
               {currencyCreditSales.length === 0 ? (
                 <div className="px-5 py-8 text-center">
                   <CreditCard size={22} className="mx-auto text-gray-300" />
                   <p className="mt-3 text-sm font-medium text-gray-800">No {selectedCurrency} credit sales yet</p>
-                  <p className="mt-1 text-xs text-gray-500">When you record a credit sale, the customer balance and repayments will appear here.</p>
+                  <p className="mt-1 text-xs text-gray-500">Credit sales will show here, along with how much each customer has paid and still owes.</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[720px]">
                     <thead><tr className="border-b border-gray-200 bg-[#fafafa] text-left">
                       <th className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Customer</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sale value</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sale total</th>
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Paid</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Balance due</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Due date</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Status</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Still to pay</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Pay by</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Payment status</th>
                     </tr></thead>
                     <tbody>{currencyCreditSales.slice(0, 8).map((credit) => {
                       const overdue = Boolean(credit.due_date && credit.outstanding_amount > 0 && new Date(`${credit.due_date}T23:59:59`) < new Date());
@@ -2730,8 +2793,8 @@ export default function SalesPage() {
                         <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(credit.total_amount, credit.currency)}</td>
                         <td className="px-4 py-4"><p className="text-sm font-medium text-emerald-800">{formatCurrency(credit.paid_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-400">Cash {formatCurrency(credit.paid_cash_amount, credit.currency)} · Transfer {formatCurrency(credit.paid_transfer_amount, credit.currency)}</p><p className="mt-0.5 text-[10px] text-gray-400">{credit.payment_count} {credit.payment_count === 1 ? 'payment' : 'payments'}</p></td>
                         <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(credit.outstanding_amount, credit.currency)}</td>
-                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date'}{overdue ? ' · Overdue' : ''}</td>
-                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Part paid' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status}</span></td>
+                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date set'}{overdue ? ' · Overdue' : ''}</td>
+                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Partly paid' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status === 'Paid' ? 'Paid in full' : credit.status === 'Partly paid' ? 'Partly paid' : 'Not paid yet'}</span></td>
                       </tr>;
                     })}</tbody>
                   </table>
