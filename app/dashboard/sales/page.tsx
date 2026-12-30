@@ -67,8 +67,27 @@ interface Sale {
   customer_reference: string | null;
   notes: string | null;
   transaction_id: string | null;
+  credit_sale_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+interface CreditSaleRecord {
+  id: string;
+  customer_name: string;
+  customer_phone: string | null;
+  currency: Currency;
+  total_amount: number;
+  sale_date: string;
+  due_date: string | null;
+  notes: string | null;
+  created_at: string;
+  paid_amount: number;
+  paid_cash_amount: number;
+  paid_transfer_amount: number;
+  outstanding_amount: number;
+  status: 'Unpaid' | 'Part paid' | 'Paid';
+  payment_count: number;
 }
 
 interface Product {
@@ -106,6 +125,8 @@ interface CartItem {
 interface SaleGroup {
   id: string;
   transactionId: string | null;
+  creditSaleId: string | null;
+  isCreditSale: boolean;
   reference: string;
   items: Sale[];
   productNames: string[];
@@ -553,6 +574,7 @@ export default function SalesPage() {
   const supabase = useMemo(() => createClient(), []);
 
   const [sales, setSales] = useState<Sale[]>([]);
+  const [creditSales, setCreditSales] = useState<CreditSaleRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
@@ -701,6 +723,7 @@ export default function SalesPage() {
           user_id,
           product_id,
           transaction_id,
+          credit_sale_id,
           quantity,
           unit_price,
           total_amount,
@@ -725,7 +748,7 @@ export default function SalesPage() {
           })
         : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult] =
+      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult] =
         await Promise.all([
           salesQuery,
           productsQuery,
@@ -738,10 +761,26 @@ export default function SalesPage() {
             .select('cash_vault_id')
             .eq('business_id', resolvedBusinessId)
             .eq('member_user_id', user.id),
+          supabase
+            .from('credit_sales')
+            .select('id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at')
+            .eq('business_id', resolvedBusinessId)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('credit_sale_payments')
+            .select('id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at')
+            .eq('business_id', resolvedBusinessId),
+          supabase
+            .from('credit_sale_payment_reversals')
+            .select('id, payment_id, amount, cash_amount, transfer_amount, created_at')
+            .eq('business_id', resolvedBusinessId),
         ]);
 
       if (ownVaultsResult.error) throw ownVaultsResult.error;
       if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
+      if (creditSalesResult.error) throw creditSalesResult.error;
+      if (creditPaymentsResult.error) throw creditPaymentsResult.error;
+      if (creditReversalsResult.error) throw creditReversalsResult.error;
 
       const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         .map((item: any) => item.cash_vault_id)
@@ -772,7 +811,6 @@ export default function SalesPage() {
       }
 
       setSaleCashVaults(Array.from(vaultsById.values()));
-
       if (salesResult.error) {
         console.error('Sales load error:', salesResult.error);
         setError('We could not load your business sales.');
@@ -801,6 +839,7 @@ export default function SalesPage() {
             user_id: String(sale.user_id),
             product_id: sale.product_id ?? null,
             transaction_id: sale.transaction_id ?? null,
+            credit_sale_id: sale.credit_sale_id ?? null,
             product_name: productRelation?.name ?? 'Unlinked product',
             quantity: toNumber(sale.quantity),
             unit_price: toNumber(sale.unit_price),
@@ -819,6 +858,62 @@ export default function SalesPage() {
         },
         []
       );
+
+      const reversalByPayment = new Map<string, { amount: number; cash: number; transfer: number }>();
+      for (const reversal of creditReversalsResult.data ?? []) {
+        const paymentId = String((reversal as any).payment_id);
+        const current = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
+        current.amount += toNumber((reversal as any).amount);
+        current.cash += toNumber((reversal as any).cash_amount);
+        current.transfer += toNumber((reversal as any).transfer_amount);
+        reversalByPayment.set(paymentId, current);
+      }
+
+      const paymentsByCreditSale = new Map<string, { paid: number; cash: number; transfer: number; count: number }>();
+      for (const payment of creditPaymentsResult.data ?? []) {
+        const paymentId = String((payment as any).id);
+        const creditSaleId = String((payment as any).credit_sale_id);
+        const reversed = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
+        const netAmount = Math.max(toNumber((payment as any).amount) - reversed.amount, 0);
+        const netCash = Math.max(toNumber((payment as any).cash_amount) - reversed.cash, 0);
+        const netTransfer = Math.max(toNumber((payment as any).transfer_amount) - reversed.transfer, 0);
+        const current = paymentsByCreditSale.get(creditSaleId) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
+        current.paid += netAmount;
+        current.cash += netCash;
+        current.transfer += netTransfer;
+        if (netAmount > 0) current.count += 1;
+        paymentsByCreditSale.set(creditSaleId, current);
+      }
+
+      const normalizedCreditSales: CreditSaleRecord[] = (creditSalesResult.data ?? [])
+        .reduce<CreditSaleRecord[]>((result, credit: any) => {
+          const currency = normalizeCurrency(credit.currency);
+          if (!currency) return result;
+          const total = toNumber(credit.total_amount);
+          const paymentSummary = paymentsByCreditSale.get(String(credit.id)) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
+          const paid = Math.min(paymentSummary.paid, total);
+          const outstanding = Math.max(total - paid, 0);
+          result.push({
+            id: String(credit.id),
+            customer_name: String(credit.customer_name ?? 'Customer'),
+            customer_phone: credit.customer_phone ?? null,
+            currency,
+            total_amount: total,
+            sale_date: String(credit.sale_date ?? ''),
+            due_date: credit.due_date ? String(credit.due_date) : null,
+            notes: credit.notes ?? null,
+            created_at: String(credit.created_at ?? ''),
+            paid_amount: paid,
+            paid_cash_amount: paymentSummary.cash,
+            paid_transfer_amount: paymentSummary.transfer,
+            outstanding_amount: outstanding,
+            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Unpaid',
+            payment_count: paymentSummary.count,
+          });
+          return result;
+        }, []);
+
+      setCreditSales(normalizedCreditSales);
 
      const normalizedProducts: Product[] = (
   (productsResult.data ?? []) as any[]
@@ -1301,6 +1396,7 @@ export default function SalesPage() {
 
       if (existing) {
         existing.items.push(sale);
+        existing.isCreditSale = existing.isCreditSale || Boolean(sale.credit_sale_id);
         existing.totalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
 
@@ -1311,6 +1407,8 @@ export default function SalesPage() {
         groups.set(key, {
           id: key,
           transactionId: sale.transaction_id,
+          creditSaleId: sale.credit_sale_id,
+          isCreditSale: Boolean(sale.credit_sale_id),
           reference: sale.transaction_id
             ? sale.transaction_id.slice(0, 8).toUpperCase()
             : sale.id.slice(0, 8).toUpperCase(),
@@ -1355,6 +1453,31 @@ export default function SalesPage() {
   );
 
   const averageSale = revenue / Math.max(completedGroups.length, 1);
+
+  const currencyCreditSales = useMemo(
+    () => creditSales.filter((sale) => sale.currency === selectedCurrency),
+    [creditSales, selectedCurrency]
+  );
+
+  const outstandingCreditSales = useMemo(
+    () => currencyCreditSales.filter((sale) => sale.outstanding_amount > 0),
+    [currencyCreditSales]
+  );
+
+  const totalCreditOutstanding = useMemo(
+    () => outstandingCreditSales.reduce((sum, sale) => sum + sale.outstanding_amount, 0),
+    [outstandingCreditSales]
+  );
+
+  const totalCreditValue = useMemo(
+    () => currencyCreditSales.reduce((sum, sale) => sum + sale.total_amount, 0),
+    [currencyCreditSales]
+  );
+
+  const totalCreditCollected = useMemo(
+    () => currencyCreditSales.reduce((sum, sale) => sum + sale.paid_amount, 0),
+    [currencyCreditSales]
+  );
 
   const totalUnits = useMemo(
     () => completedGroups.reduce((sum, group) => sum + group.totalQuantity, 0),
@@ -2526,7 +2649,7 @@ export default function SalesPage() {
           </div>
         )}
 
-        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-6">
           <Metric
             label="Sales revenue"
             value={loading ? '—' : formatCurrency(revenue, selectedCurrency)}
@@ -2551,10 +2674,72 @@ export default function SalesPage() {
             icon={<TrendingUp size={18} />}
             description="Average completed purchase"
           />
+          <Metric
+            label="Credit outstanding"
+            value={loading ? '—' : formatCurrency(totalCreditOutstanding, selectedCurrency)}
+            icon={<Clock3 size={18} />}
+            description={`${outstandingCreditSales.length} customers still owe`}
+          />
+          <Metric
+            label="Credit collected"
+            value={loading ? '—' : formatCurrency(totalCreditCollected, selectedCurrency)}
+            icon={<CircleDollarSign size={18} />}
+            description="Payments received against credit"
+          />
         </div>
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-6">
+            <section className="border border-gray-200 bg-white">
+              <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-gray-900">Credit sales</p>
+                  <p className="mt-1 text-xs text-gray-500">Track customer balances, collections and due dates in {selectedCurrency}.</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-gray-500">Total outstanding</p>
+                  <p className="text-lg font-semibold tracking-tight text-amber-700">{formatCurrency(totalCreditOutstanding, selectedCurrency)}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 divide-y divide-gray-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Credit issued</p><p className="mt-1 text-lg font-semibold text-gray-950">{formatCurrency(totalCreditValue, selectedCurrency)}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Collected so far</p><p className="mt-1 text-lg font-semibold text-emerald-800">{formatCurrency(totalCreditCollected, selectedCurrency)}</p></div>
+                <div className="px-5 py-4"><p className="text-xs text-gray-500">Unsettled accounts</p><p className="mt-1 text-lg font-semibold text-gray-950">{outstandingCreditSales.length}</p></div>
+              </div>
+              {currencyCreditSales.length === 0 ? (
+                <div className="px-5 py-8 text-center">
+                  <CreditCard size={22} className="mx-auto text-gray-300" />
+                  <p className="mt-3 text-sm font-medium text-gray-800">No {selectedCurrency} credit sales yet</p>
+                  <p className="mt-1 text-xs text-gray-500">When you record a credit sale, the customer balance and repayments will appear here.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[720px]">
+                    <thead><tr className="border-b border-gray-200 bg-[#fafafa] text-left">
+                      <th className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Customer</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sale value</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Paid</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Balance due</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Due date</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Status</th>
+                    </tr></thead>
+                    <tbody>{currencyCreditSales.slice(0, 8).map((credit) => {
+                      const overdue = Boolean(credit.due_date && credit.outstanding_amount > 0 && new Date(`${credit.due_date}T23:59:59`) < new Date());
+                      return <tr key={credit.id} className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]">
+                        <td className="px-5 py-4"><p className="text-sm font-medium text-gray-900">{credit.customer_name}</p><p className="mt-1 text-xs text-gray-400">{credit.customer_phone || `Sale ${credit.id.slice(0, 8).toUpperCase()}`}</p></td>
+                        <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(credit.total_amount, credit.currency)}</td>
+                        <td className="px-4 py-4"><p className="text-sm font-medium text-emerald-800">{formatCurrency(credit.paid_amount, credit.currency)}</p><p className="mt-1 text-[11px] text-gray-400">Cash {formatCurrency(credit.paid_cash_amount, credit.currency)} · Transfer {formatCurrency(credit.paid_transfer_amount, credit.currency)}</p><p className="mt-0.5 text-[10px] text-gray-400">{credit.payment_count} {credit.payment_count === 1 ? 'payment' : 'payments'}</p></td>
+                        <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(credit.outstanding_amount, credit.currency)}</td>
+                        <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date'}{overdue ? ' · Overdue' : ''}</td>
+                        <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Part paid' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status}</span></td>
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                  {currencyCreditSales.length > 8 && <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500">Showing 8 of {currencyCreditSales.length} credit sales.</p>}
+                </div>
+              )}
+            </section>
+
             {/* Transactions-style sales chart */}
             <section className="border border-gray-200 bg-white p-5 sm:p-6">
               <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -2790,9 +2975,12 @@ export default function SalesPage() {
                                     ? group.productNames[0]
                                     : `${group.productNames[0]} + ${group.productNames.length - 1} more`}
                                 </p>
-                                <p className="mt-0.5 text-xs text-gray-500">
-                                  {group.reference}
-                                </p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  <p className="text-xs text-gray-500">{group.reference}</p>
+                                  <span className={`inline-flex border px-1.5 py-0.5 text-[10px] font-medium ${group.isCreditSale ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                                    {group.isCreditSale ? 'Credit sale' : 'Paid sale'}
+                                  </span>
+                                </div>
                               </div>
                             </div>
                           </td>
@@ -2976,7 +3164,7 @@ export default function SalesPage() {
               <div className="border-t border-gray-200 px-5 py-4">
                 <p className="text-xs text-gray-500">
                   Showing {filteredGroups.length} of {periodGroups.length}{' '}
-                  {selectedCurrency} purchases
+                  {selectedCurrency} sales
                 </p>
               </div>
             </section>
@@ -3164,7 +3352,7 @@ export default function SalesPage() {
           <div className="flex flex-col gap-2 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
             <p>Sales are linked directly to your business.</p>
             <p className="text-gray-400">
-              Revenue is calculated from completed {selectedCurrency} purchases
+              Sales revenue is calculated from completed {selectedCurrency} sales
               only.
             </p>
           </div>
@@ -3681,11 +3869,9 @@ export default function SalesPage() {
                           </div>
                         )}
 
-                        {toNumber(initialTransferAmount) > 0 && (
-                          <p className="text-xs leading-5 text-gray-500">
-                            Bank transfers are recorded as a payment method only. No bank account selection is required and no bank account balance is changed.
-                          </p>
-                        )}
+                        <p className="text-xs leading-5 text-gray-500">
+                          Bank transfers are recorded as a payment method only. No bank account selection is required and no bank account balance is changed.
+                        </p>
 
                         <div className="flex items-center justify-between border-t border-amber-200 pt-3 text-sm">
                           <span className="text-gray-600">Balance still owed</span>
