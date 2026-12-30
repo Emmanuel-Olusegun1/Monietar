@@ -619,6 +619,13 @@ export default function SalesPage() {
   const [initialCashAmount, setInitialCashAmount] = useState('0');
   const [initialTransferAmount, setInitialTransferAmount] = useState('0');
   const [initialCashVaultId, setInitialCashVaultId] = useState('');
+  const [paymentTarget, setPaymentTarget] = useState<CreditSaleRecord | null>(null);
+  const [paymentCashAmount, setPaymentCashAmount] = useState('0');
+  const [paymentTransferAmount, setPaymentTransferAmount] = useState('0');
+  const [paymentCashVaultId, setPaymentCashVaultId] = useState('');
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState('');
+  const [paymentError, setPaymentError] = useState('');
   const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState('');
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
@@ -779,8 +786,7 @@ export default function SalesPage() {
 
       if (ownVaultsResult.error) throw ownVaultsResult.error;
       if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
-
-      const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
+const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         .map((item: any) => item.cash_vault_id)
         .filter((id: unknown): id is string => typeof id === 'string');
 
@@ -2606,6 +2612,35 @@ export default function SalesPage() {
     }
   }
 
+  async function submitCreditPayment() {
+    if (!paymentTarget) return;
+    setPaymentBusy(true);
+    setPaymentError('');
+    try {
+      const cash = Number(paymentCashAmount || 0);
+      const transfer = Number(paymentTransferAmount || 0);
+      if (!Number.isFinite(cash) || !Number.isFinite(transfer) || cash < 0 || transfer < 0 || cash + transfer <= 0) throw new Error('Enter a valid payment amount.');
+      if (cash > 0 && !paymentCashVaultId) throw new Error('Select the Cash Vault receiving the cash.');
+      const { data, error: rpcError } = await supabase.rpc('record_credit_sale_payment', {
+        p_credit_sale_id: paymentTarget.id,
+        p_cash_amount: cash,
+        p_transfer_amount: transfer,
+        p_cash_vault_id: cash > 0 ? paymentCashVaultId : null,
+        p_account_id: null,
+        p_payment_date: getDateKey(new Date()),
+        p_notes: null,
+        p_idempotency_key: paymentIdempotencyKey,
+      });
+      if (rpcError) throw rpcError;
+      if (!data?.success) throw new Error(data?.message || 'Payment was not recorded.');
+      setPaymentTarget(null);
+      await loadSales(true);
+    } catch (e) {
+      setPaymentError(e instanceof Error ? e.message : 'Payment was not recorded.');
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
   return (
     <div className="min-h-screen bg-[#f1f1f1] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
       <div className="mx-auto max-w-[1600px]">
@@ -2784,7 +2819,7 @@ export default function SalesPage() {
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Paid</th>
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Still to pay</th>
                       <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Pay by</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Payment status</th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Payment status</th><th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Action</th>
                     </tr></thead>
                     <tbody>{currencyCreditSales.slice(0, 8).map((credit) => {
                       const overdue = Boolean(credit.due_date && credit.outstanding_amount > 0 && new Date(`${credit.due_date}T23:59:59`) < new Date());
@@ -2795,6 +2830,7 @@ export default function SalesPage() {
                         <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(credit.outstanding_amount, credit.currency)}</td>
                         <td className={`px-4 py-4 text-xs ${overdue ? 'font-semibold text-red-700' : 'text-gray-500'}`}>{credit.due_date ? formatSaleDate(credit.due_date) : 'No due date set'}{overdue ? ' Â· Overdue' : ''}</td>
                         <td className="px-4 py-4"><span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${credit.status === 'Paid' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : credit.status === 'Partly paid' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>{credit.status === 'Paid' ? 'Paid in full' : credit.status === 'Partly paid' ? 'Partly paid' : 'Not paid yet'}</span></td>
+                        <td className="px-4 py-4">{credit.outstanding_amount > 0 && canCreateSales && <button type="button" onClick={() => { setPaymentTarget(credit); setPaymentIdempotencyKey(crypto.randomUUID()); setPaymentCashVaultId(''); setPaymentCashAmount('0'); setPaymentTransferAmount('0'); setPaymentError(''); }} className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50">Record payment</button>}</td>
                       </tr>;
                     })}</tbody>
                   </table>
@@ -2803,6 +2839,25 @@ export default function SalesPage() {
               )}
             </section>
 
+            {paymentTarget && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="credit-payment-title">
+                <div className="w-full max-w-lg border border-gray-200 bg-white p-5 shadow-xl">
+                  <div className="mb-4 flex items-start justify-between">
+                    <div><h2 id="credit-payment-title" className="text-lg font-semibold text-gray-950">Record payment</h2><p className="mt-1 text-sm text-gray-600">{paymentTarget.customer_name} owes {formatCurrency(paymentTarget.outstanding_amount, paymentTarget.currency)}.</p></div>
+                    <button type="button" onClick={() => setPaymentTarget(null)} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+                  </div>
+                  {paymentError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs font-medium text-gray-700">Cash received<input type="number" min="0" max={paymentTarget.outstanding_amount} step="0.01" value={paymentCashAmount} onChange={e => setPaymentCashAmount(e.target.value)} className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm" /></label>
+                    <label className="text-xs font-medium text-gray-700">Transfer received<input type="number" min="0" max={paymentTarget.outstanding_amount} step="0.01" value={paymentTransferAmount} onChange={e => setPaymentTransferAmount(e.target.value)} className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm" /></label>
+                  </div>
+                  {toNumber(paymentCashAmount) > 0 && <label className="mt-3 block text-xs font-medium text-gray-700">Cash received into<select value={paymentCashVaultId} onChange={e => setPaymentCashVaultId(e.target.value)} className="mt-1 w-full border border-gray-200 bg-white px-3 py-2 text-sm"><option value="">Select Cash Vault</option>{saleCashVaults.filter(v => v.currency === paymentTarget.currency).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
+
+                  <p className="mt-3 text-xs text-gray-500">Payment total: {formatCurrency(toNumber(paymentCashAmount) + toNumber(paymentTransferAmount), paymentTarget.currency)}. The database rejects payments above the balance owed.</p>
+                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'Saving…' : 'Save payment'}</button></div>
+                </div>
+              </div>
+            )}
             {/* Transactions-style sales chart */}
             <section className="border border-gray-200 bg-white p-5 sm:p-6">
               <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -4760,3 +4815,13 @@ export default function SalesPage() {
     </div>
   );
 }
+
+
+
+
+
+
+
+
+
+
