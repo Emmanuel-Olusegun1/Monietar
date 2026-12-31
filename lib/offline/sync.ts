@@ -9,7 +9,7 @@ import {
   type OfflineEntry,
 } from './store';
 
-let activeSync: Promise<void> | null = null;
+const activeSyncs = new Map<string, Promise<void>>();
 
 function getRpcArgs(value: unknown): Record<string, unknown> {
   if (
@@ -17,13 +17,17 @@ function getRpcArgs(value: unknown): Record<string, unknown> {
     typeof value !== 'object' ||
     Array.isArray(value)
   ) {
-    throw new Error('The saved offline entry contains invalid RPC arguments. Please try recording it again.');
+    throw new Error(
+      'The saved offline entry contains invalid RPC arguments. Please try recording it again.'
+    );
   }
 
   return value as Record<string, unknown>;
 }
 
-async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> {
+async function sendEntry(
+  entry: OfflineEntry
+): Promise<Record<string, unknown>> {
   const supabase = createClient();
   const payload = entry.payload;
   let name: string;
@@ -50,9 +54,10 @@ async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> 
       break;
 
     case 'credit_sale':
-      name = payload.total_only === true
-        ? 'record_credit_sale_total'
-        : 'record_credit_sale';
+      name =
+        payload.total_only === true
+          ? 'record_credit_sale_total'
+          : 'record_credit_sale';
 
       args = {
         ...getRpcArgs(payload.rpc_args),
@@ -65,7 +70,9 @@ async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> 
 
       const creditSaleId =
         typeof payload.credit_sale_entry_id === 'string'
-          ? (await getOfflineEntry(payload.credit_sale_entry_id))?.result?.credit_sale_id
+          ? (
+              await getOfflineEntry(payload.credit_sale_entry_id)
+            )?.result?.credit_sale_id
           : payload.credit_sale_id;
 
       if (typeof creditSaleId !== 'string') {
@@ -113,7 +120,10 @@ async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> 
     );
   }
 
-  if (entry.kind === 'credit_sale' || entry.kind === 'credit_payment') {
+  if (
+    entry.kind === 'credit_sale' ||
+    entry.kind === 'credit_payment'
+  ) {
     const { error: receiptError } = await supabase.rpc(
       'record_offline_sync_receipt',
       {
@@ -135,41 +145,77 @@ export async function syncOfflineEntries(
   userId: string,
   businessId: string
 ): Promise<void> {
-  if (typeof navigator === 'undefined' || !navigator.onLine) return;
-  if (activeSync) return activeSync;
+  if (typeof navigator === 'undefined' || !navigator.onLine) {
+    return;
+  }
 
-  activeSync = (async () => {
-    await recoverInterruptedEntries(userId, businessId);
+  // Do not sync without cross-tab coordination support.
+  // This prevents unsafe concurrent queue recovery.
+  if (!navigator.locks) {
+    console.warn(
+      'Offline sync requires browser Web Locks support.'
+    );
+    return;
+  }
 
-    while (navigator.onLine) {
-      const entry = await claimNextOfflineEntry(userId, businessId);
+  const syncKey = JSON.stringify([userId, businessId]);
 
-      if (!entry) break;
+  // Prevent duplicate sync calls within this tab.
+  const existingSync = activeSyncs.get(syncKey);
 
-      try {
-        const result = await sendEntry(entry);
+  if (existingSync) {
+    return existingSync;
+  }
 
-        await updateOfflineEntry(entry.id, {
-          status: 'synced',
-          syncedAt: new Date().toISOString(),
-          error: null,
-          result,
-        });
-      } catch (error) {
-        await updateOfflineEntry(entry.id, {
-          status: 'failed',
-          error: actionableError(
-            error,
-            'This entry is still waiting to sync.'
-          ),
-        });
+  // Web Locks coordinates the same business queue across browser tabs.
+  const syncPromise = navigator.locks.request(
+    `monietar-offline-sync:${syncKey}`,
+    async () => {
+      if (!navigator.onLine) return;
 
-        break;
+      // Recover interrupted entries only after acquiring
+      // the exclusive cross-tab lock.
+      await recoverInterruptedEntries(userId, businessId);
+
+      while (navigator.onLine) {
+        const entry = await claimNextOfflineEntry(
+          userId,
+          businessId
+        );
+
+        if (!entry) break;
+
+        try {
+          const result = await sendEntry(entry);
+
+          await updateOfflineEntry(entry.id, {
+            status: 'synced',
+            syncedAt: new Date().toISOString(),
+            error: null,
+            result,
+          });
+        } catch (error) {
+          await updateOfflineEntry(entry.id, {
+            status: 'failed',
+            error: actionableError(
+              error,
+              'This entry is still waiting to sync.'
+            ),
+          });
+
+          break;
+        }
       }
     }
-  })().finally(() => {
-    activeSync = null;
-  });
+  );
 
-  return activeSync;
+  activeSyncs.set(syncKey, syncPromise);
+
+  try {
+    await syncPromise;
+  } finally {
+    if (activeSyncs.get(syncKey) === syncPromise) {
+      activeSyncs.delete(syncKey);
+    }
+  }
 }

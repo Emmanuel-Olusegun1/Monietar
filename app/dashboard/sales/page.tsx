@@ -1,12 +1,6 @@
+"use client";
 
-'use client';
-
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   LockKeyhole,
@@ -32,7 +26,7 @@ import {
   CreditCard,
   Landmark,
   ShieldCheck,
-} from 'lucide-react';
+} from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -41,21 +35,28 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-} from 'recharts';
-import { createClient } from '@/lib/supabase/client';
-import { actionableError } from '@/lib/actionable-error';
-import OfflineQueueNotice from '@/components/dashboard/OfflineQueueNotice';
-import { useOfflineQueue } from '@/lib/offline/use-offline-queue';
-import { enqueueOfflineEntry, getOfflineScope, getOfflineSnapshot, saveOfflineScope, saveOfflineSnapshot, type OfflineEntry } from '@/lib/offline/store';
-import { syncOfflineEntries } from '@/lib/offline/sync';
+} from "recharts";
+import { createClient } from "@/lib/supabase/client";
+import { actionableError } from "@/lib/actionable-error";
+import OfflineQueueNotice from "@/components/dashboard/OfflineQueueNotice";
+import { useOfflineQueue } from "@/lib/offline/use-offline-queue";
+import {
+  enqueueOfflineEntry,
+  getOfflineScope,
+  getOfflineSnapshot,
+  saveOfflineScope,
+  saveOfflineSnapshot,
+  type OfflineEntry,
+} from "@/lib/offline/store";
+import { syncOfflineEntries } from "@/lib/offline/sync";
 
-type SaleStatus = 'Completed' | 'Pending' | 'Cancelled' | string;
-type Currency = 'NGN' | 'XOF';
-type Period = 'Today' | 'This week' | 'This month' | 'Last month' | 'All time';
-type PaymentMethod = 'card' | 'bank_transfer';
-type AuthorizationType = 'pin' | 'otp' | null;
+type SaleStatus = "Completed" | "Pending" | "Cancelled" | string;
+type Currency = "NGN" | "XOF";
+type Period = "Today" | "This week" | "This month" | "Last month" | "All time";
+type PaymentMethod = "card" | "bank_transfer";
+type AuthorizationType = "pin" | "otp" | null;
 
-const SUPPORTED_CURRENCIES: Currency[] = ['NGN', 'XOF'];
+const SUPPORTED_CURRENCIES: Currency[] = ["NGN", "XOF"];
 
 interface Sale {
   id: string;
@@ -94,7 +95,7 @@ interface CreditSaleRecord {
   paid_cash_amount: number;
   paid_transfer_amount: number;
   outstanding_amount: number;
-  status: 'Unpaid' | 'Paid a little' | 'Paid';
+  status: "Unpaid" | "Paid a little" | "Paid";
   payment_count: number;
 }
 
@@ -191,39 +192,39 @@ interface CheckoutCustomer {
 }
 
 const INITIAL_CARD = {
-  number: '',
-  expiryMonth: '',
-  expiryYear: '',
-  cvv: '',
+  number: "",
+  expiryMonth: "",
+  expiryYear: "",
+  cvv: "",
 };
 
-const formatCurrency = (amount: number, currency: Currency = 'NGN') => {
-  if (currency === 'XOF') {
-    return `CFA ${Math.round(amount).toLocaleString('en-US')}`;
+const formatCurrency = (amount: number, currency: Currency = "NGN") => {
+  if (currency === "XOF") {
+    return `CFA ${Math.round(amount).toLocaleString("en-US")}`;
   }
 
-  return `\u20A6${amount.toLocaleString('en-NG', {
+  return `\u20A6${amount.toLocaleString("en-NG", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 };
 
 const formatNumber = (value: number) =>
-  new Intl.NumberFormat('en-NG', {
+  new Intl.NumberFormat("en-NG", {
     maximumFractionDigits: 2,
   }).format(value);
 
 const toNumber = (value: unknown): number => {
   if (value === null || value === undefined) return 0;
-  if (typeof value !== 'number' && typeof value !== 'string') return 0;
-  if (typeof value === 'string' && value.trim() === '') return 0;
+  if (typeof value !== "number" && typeof value !== "string") return 0;
+  if (typeof value === "string" && value.trim() === "") return 0;
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
 function normalizeCurrency(value: unknown): Currency | null {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== "string") return null;
   const currency = value.trim().toUpperCase();
 
   return SUPPORTED_CURRENCIES.includes(currency as Currency)
@@ -233,8 +234,8 @@ function normalizeCurrency(value: unknown): Currency | null {
 
 function getDateKey(date: Date) {
   const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
 
   return `${year}-${month}-${day}`;
 }
@@ -249,7 +250,7 @@ function parseDate(value: string) {
 }
 
 function getPeriodRange(period: Period) {
-  if (period === 'All time') {
+  if (period === "All time") {
     return { start: new Date(0), end: new Date(8640000000000000) };
   }
 
@@ -260,16 +261,16 @@ function getPeriodRange(period: Period) {
   start.setHours(0, 0, 0, 0);
   end.setHours(23, 59, 59, 999);
 
-  if (period === 'Today') return { start, end };
+  if (period === "Today") return { start, end };
 
-  if (period === 'This week') {
+  if (period === "This week") {
     const day = start.getDay();
     const difference = day === 0 ? 6 : day - 1;
     start.setDate(start.getDate() - difference);
     return { start, end };
   }
 
-  if (period === 'This month') {
+  if (period === "This month") {
     start.setDate(1);
     return { start, end };
   }
@@ -283,21 +284,21 @@ function getPeriodRange(period: Period) {
 }
 
 function isCompletedSale(sale: Sale) {
-  return sale.status.toLowerCase() === 'completed';
+  return sale.status.toLowerCase() === "completed";
 }
 
 function isCompletedGroup(group: SaleGroup) {
-  return !group.reversed && group.status.toLowerCase() === 'completed';
+  return !group.reversed && group.status.toLowerCase() === "completed";
 }
 
 function formatSaleDate(dateValue: string) {
   const date = parseDate(dateValue);
   if (!date) return dateValue;
 
-  return new Intl.DateTimeFormat('en-NG', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
+  return new Intl.DateTimeFormat("en-NG", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
   }).format(date);
 }
 
@@ -309,56 +310,59 @@ function formatSaleTime(sale: Sale) {
   const saleDay = getDateKey(date);
 
   if (saleDay === todayKey) {
-    return new Intl.DateTimeFormat('en-NG', {
-      hour: 'numeric',
-      minute: '2-digit',
+    return new Intl.DateTimeFormat("en-NG", {
+      hour: "numeric",
+      minute: "2-digit",
     }).format(date);
   }
 
-  return new Intl.DateTimeFormat('en-NG', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
+  return new Intl.DateTimeFormat("en-NG", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   }).format(date);
 }
 
 function getStatusClasses(status: SaleStatus) {
   switch (status.toLowerCase()) {
-    case 'completed':
-    case 'paid':
-      return 'border-emerald-200 bg-emerald-50 text-emerald-800';
-    case 'part-paid':
-    case 'credit':
-      return 'border-amber-200 bg-amber-50 text-amber-800';
-    case 'unpaid':
-      return 'border-gray-200 bg-gray-50 text-gray-700';
-    case 'overdue':
-      return 'border-red-200 bg-red-50 text-red-800';
-    case 'pending':
-      return 'border-amber-200 bg-amber-50 text-amber-800';
-    case 'cancelled':
-    case 'canceled':
-    case 'reversed':
-      return 'border-red-200 bg-red-50 text-red-800';
+    case "completed":
+    case "paid":
+      return "border-emerald-200 bg-emerald-50 text-emerald-800";
+    case "part-paid":
+    case "credit":
+      return "border-amber-200 bg-amber-50 text-amber-800";
+    case "unpaid":
+      return "border-gray-200 bg-gray-50 text-gray-700";
+    case "overdue":
+      return "border-red-200 bg-red-50 text-red-800";
+    case "pending":
+      return "border-amber-200 bg-amber-50 text-amber-800";
+    case "cancelled":
+    case "canceled":
+    case "reversed":
+      return "border-red-200 bg-red-50 text-red-800";
     default:
-      return 'border-gray-200 bg-gray-50 text-gray-700';
+      return "border-gray-200 bg-gray-50 text-gray-700";
   }
 }
 
 function getDisplaySaleStatus(group: SaleGroup) {
-  if (group.reversed) return 'Reversed';
+  if (group.reversed) return "Reversed";
   if (!group.isCreditSale || !group.creditDetails) return group.status;
   const credit = group.creditDetails;
-  if (credit.outstanding_amount <= 0) return 'Paid';
-  if (credit.due_date && credit.due_date < getDateKey(new Date())) return 'Overdue';
-  return credit.paid_amount > 0 ? 'Part-paid' : 'Unpaid';
+  if (credit.outstanding_amount <= 0) return "Paid";
+  if (credit.due_date && credit.due_date < getDateKey(new Date()))
+    return "Overdue";
+  return credit.paid_amount > 0 ? "Part-paid" : "Unpaid";
 }
 function StatusBadge({ status }: { status: SaleStatus }) {
   const label = status.charAt(0).toUpperCase() + status.slice(1);
 
   return (
-    <span className={`inline-flex border px-2 py-1 text-[11px] font-medium ${getStatusClasses(status)}`}>
+    <span
+      className={`inline-flex border px-2 py-1 text-[11px] font-medium ${getStatusClasses(status)}`}
+    >
       {label}
     </span>
   );
@@ -408,8 +412,7 @@ function StatusSummary({
   total: number;
   className: string;
 }) {
-  const percentage =
-    total === 0 ? 0 : Math.round((count / total) * 100);
+  const percentage = total === 0 ? 0 : Math.round((count / total) * 100);
 
   return (
     <div>
@@ -426,7 +429,7 @@ function StatusSummary({
         />
       </div>
       <p className="text-xs font-medium text-gray-700">
-        {formatNumber(count)} {count === 1 ? 'sale' : 'sales'}
+        {formatNumber(count)} {count === 1 ? "sale" : "sales"}
       </p>
     </div>
   );
@@ -438,18 +441,18 @@ function makeCartKey() {
 
 function generatePaymentNonce(length = 12) {
   const characters =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   const randomValues = crypto.getRandomValues(new Uint8Array(length));
 
   return Array.from(
     randomValues,
-    (value) => characters[value % characters.length]
-  ).join('');
+    (value) => characters[value % characters.length],
+  ).join("");
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer) {
   const bytes = new Uint8Array(buffer);
-  let binary = '';
+  let binary = "";
 
   bytes.forEach((byte) => {
     binary += String.fromCharCode(byte);
@@ -463,34 +466,33 @@ async function encryptPaymentValue(value: string, nonce: string) {
 
   if (!encryptionKey) {
     throw new Error(
-      'Payment encryption is not configured. Please contact support.'
+      "Payment encryption is not configured. Please contact support.",
     );
   }
 
-  const keyBytes = Uint8Array.from(
-    atob(encryptionKey),
-    (character) => character.charCodeAt(0)
+  const keyBytes = Uint8Array.from(atob(encryptionKey), (character) =>
+    character.charCodeAt(0),
   );
 
   if (keyBytes.length !== 32) {
-    throw new Error('The payment encryption key must contain 32 bytes.');
+    throw new Error("The payment encryption key must contain 32 bytes.");
   }
 
   const key = await crypto.subtle.importKey(
-    'raw',
+    "raw",
     keyBytes,
-    { name: 'AES-GCM' },
+    { name: "AES-GCM" },
     false,
-    ['encrypt']
+    ["encrypt"],
   );
 
   const encrypted = await crypto.subtle.encrypt(
     {
-      name: 'AES-GCM',
+      name: "AES-GCM",
       iv: new TextEncoder().encode(nonce),
     },
     key,
-    new TextEncoder().encode(value)
+    new TextEncoder().encode(value),
   );
 
   return arrayBufferToBase64(encrypted);
@@ -501,7 +503,12 @@ function getActionType(payment: any): string {
   const challengeTypes: string[] = [];
 
   function scan(value: any, depth = 0) {
-    if (!value || typeof value !== 'object' || depth > 10 || visited.has(value)) {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      depth > 10 ||
+      visited.has(value)
+    ) {
       return;
     }
 
@@ -514,26 +521,29 @@ function getActionType(payment: any): string {
 
     for (const [key, nested] of Object.entries(value)) {
       if (
-        typeof nested === 'string' &&
+        typeof nested === "string" &&
         [
-          'type',
-          'action',
-          'authorization_type',
-          'authorizationType',
-          'next_action_type',
-          'nextActionType',
+          "type",
+          "action",
+          "authorization_type",
+          "authorizationType",
+          "next_action_type",
+          "nextActionType",
         ].includes(key)
       ) {
-        const normalized = nested.toLowerCase().replace(/[\s-]+/g, '_');
+        const normalized = nested.toLowerCase().replace(/[\s-]+/g, "_");
 
-        if (normalized.includes('requires_otp') || normalized === 'otp') {
-          challengeTypes.push('otp');
-        } else if (normalized.includes('requires_pin') || normalized === 'pin') {
-          challengeTypes.push('pin');
+        if (normalized.includes("requires_otp") || normalized === "otp") {
+          challengeTypes.push("otp");
+        } else if (
+          normalized.includes("requires_pin") ||
+          normalized === "pin"
+        ) {
+          challengeTypes.push("pin");
         }
       }
 
-      if (nested && typeof nested === 'object') {
+      if (nested && typeof nested === "object") {
         scan(nested, depth + 1);
       }
     }
@@ -541,8 +551,8 @@ function getActionType(payment: any): string {
 
   scan(payment);
 
-  if (challengeTypes.includes('otp')) return 'otp';
-  if (challengeTypes.includes('pin')) return 'pin';
+  if (challengeTypes.includes("otp")) return "otp";
+  if (challengeTypes.includes("pin")) return "pin";
 
   const candidates = [
     payment?.nextAction?.authorization?.type,
@@ -562,12 +572,12 @@ function getActionType(payment: any): string {
   ];
 
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.toLowerCase().replace(/[\s-]+/g, '_');
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.toLowerCase().replace(/[\s-]+/g, "_");
     }
   }
 
-  return '';
+  return "";
 }
 
 function getBankTransferDetails(payment: any) {
@@ -587,9 +597,7 @@ function getBankTransferDetails(payment: any) {
 
   const details = candidates.find(
     (candidate) =>
-      candidate &&
-      typeof candidate === 'object' &&
-      !Array.isArray(candidate)
+      candidate && typeof candidate === "object" && !Array.isArray(candidate),
   );
 
   if (!details) return null;
@@ -598,7 +606,7 @@ function getBankTransferDetails(payment: any) {
     details.additional_details ?? details.additionalDetails ?? null;
 
   return {
-    ...(nestedDetails && typeof nestedDetails === 'object'
+    ...(nestedDetails && typeof nestedDetails === "object"
       ? nestedDetails
       : {}),
     ...details,
@@ -609,12 +617,12 @@ function getVerifiedStatus(result: any) {
   const data = result?.data ?? result;
   const payment = result?.payment ?? data?.payment ?? data;
   const paymentStatus = String(
-    payment?.status ?? payment?.payment_status ?? ''
+    payment?.status ?? payment?.payment_status ?? "",
   ).toLowerCase();
 
   const verified = result?.verified === true || data?.verified === true;
 
-  return verified && paymentStatus === 'succeeded';
+  return verified && paymentStatus === "succeeded";
 }
 
 export default function SalesPage() {
@@ -622,9 +630,23 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [creditSales, setCreditSales] = useState<CreditSaleRecord[]>([]);
-  const [creditSaleCorrectionReasons, setCreditSaleCorrectionReasons] = useState<Map<string, string>>(new Map());
-  const [saleReversals, setSaleReversals] = useState<Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>>([]);
-  const [transactionCorrections, setTransactionCorrections] = useState<Array<{ original_transaction_id: string; corrected_amount: number; correction_version: number; reason: string }>>([]);
+  const [creditSaleCorrectionReasons, setCreditSaleCorrectionReasons] =
+    useState<Map<string, string>>(new Map());
+  const [saleReversals, setSaleReversals] = useState<
+    Array<{
+      source_sale_transaction_id: string | null;
+      credit_sale_id: string | null;
+      reason: string;
+    }>
+  >([]);
+  const [transactionCorrections, setTransactionCorrections] = useState<
+    Array<{
+      original_transaction_id: string;
+      corrected_amount: number;
+      correction_version: number;
+      reason: string;
+    }>
+  >([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
@@ -634,21 +656,21 @@ export default function SalesPage() {
   const offlineQueue = useOfflineQueue(currentUserId, businessId);
 
   const [businessProfile, setBusinessProfile] = useState({
-    name: 'Your business',
-    email: '',
-    phone: '',
-    address: '',
-    logoUrl: '',
+    name: "Your business",
+    email: "",
+    phone: "",
+    address: "",
+    logoUrl: "",
   });
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [period, setPeriod] = useState<Period>('Today');
-  const [selectedCurrency, setSelectedCurrency] = useState<Currency>('NGN');
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All statuses');
+  const [period, setPeriod] = useState<Period>("Today");
+  const [selectedCurrency, setSelectedCurrency] = useState<Currency>("NGN");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All statuses");
   const [openSaleMenu, setOpenSaleMenu] = useState<string | null>(null);
 
   const [showRecordSale, setShowRecordSale] = useState(false);
@@ -656,171 +678,190 @@ export default function SalesPage() {
   const [saleFormError, setSaleFormError] = useState<string | null>(null);
 
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [selectedProductId, setSelectedProductId] = useState('');
-  const [saleQuantity, setSaleQuantity] = useState('1');
-  const [saleUnitPrice, setSaleUnitPrice] = useState('');
-  const [customerName, setCustomerName] = useState('');
-  const [customerReference, setCustomerReference] = useState('');
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [saleQuantity, setSaleQuantity] = useState("1");
+  const [saleUnitPrice, setSaleUnitPrice] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerReference, setCustomerReference] = useState("");
   const [saleDate, setSaleDate] = useState(getDateKey(new Date()));
-  const [saleNotes, setSaleNotes] = useState('');
-  const [saleExchangeRate, setSaleExchangeRate] = useState('');
+  const [saleNotes, setSaleNotes] = useState("");
+  const [saleExchangeRate, setSaleExchangeRate] = useState("");
   const [isCreditSale, setIsCreditSale] = useState(false);
   const [creditTotalOnly, setCreditTotalOnly] = useState(false);
-  const [creditSaleTotalAmount, setCreditSaleTotalAmount] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [saleDueDate, setSaleDueDate] = useState('');
-  const [initialCashAmount, setInitialCashAmount] = useState('0');
-  const [initialTransferAmount, setInitialTransferAmount] = useState('0');
-  const [initialCashVaultId, setInitialCashVaultId] = useState('');
-  const [paymentTarget, setPaymentTarget] = useState<CreditSaleRecord | null>(null);
-  const [customerHistoryTarget, setCustomerHistoryTarget] = useState<Pick<CreditCustomerSummary, 'name' | 'phone'> | null>(null);
-  const [paymentCashAmount, setPaymentCashAmount] = useState('0');
-  const [paymentTransferAmount, setPaymentTransferAmount] = useState('0');
-  const [paymentCashVaultId, setPaymentCashVaultId] = useState('');
+  const [creditSaleTotalAmount, setCreditSaleTotalAmount] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [saleDueDate, setSaleDueDate] = useState("");
+  const [initialCashAmount, setInitialCashAmount] = useState("0");
+  const [initialTransferAmount, setInitialTransferAmount] = useState("0");
+  const [initialCashVaultId, setInitialCashVaultId] = useState("");
+  const [paymentTarget, setPaymentTarget] = useState<CreditSaleRecord | null>(
+    null,
+  );
+  const [customerHistoryTarget, setCustomerHistoryTarget] = useState<Pick<
+    CreditCustomerSummary,
+    "name" | "phone"
+  > | null>(null);
+  const [paymentCashAmount, setPaymentCashAmount] = useState("0");
+  const [paymentTransferAmount, setPaymentTransferAmount] = useState("0");
+  const [paymentCashVaultId, setPaymentCashVaultId] = useState("");
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState('');
-  const [paymentError, setPaymentError] = useState('');
-  const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState('');
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+  const [creditSaleIdempotencyKey, setCreditSaleIdempotencyKey] = useState("");
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
-  const [saleReversalTarget, setSaleReversalTarget] = useState<SaleGroup | null>(null);
-  const [saleCorrectAmount, setSaleCorrectAmount] = useState('');
-  const [saleReversalReason, setSaleReversalReason] = useState('');
-  const [saleReversalKey, setSaleReversalKey] = useState('');
+  const [saleReversalTarget, setSaleReversalTarget] =
+    useState<SaleGroup | null>(null);
+  const [saleCorrectAmount, setSaleCorrectAmount] = useState("");
+  const [saleReversalReason, setSaleReversalReason] = useState("");
+  const [saleReversalKey, setSaleReversalKey] = useState("");
   const [saleReversalBusy, setSaleReversalBusy] = useState(false);
-  const [saleReversalError, setSaleReversalError] = useState('');
+  const [saleReversalError, setSaleReversalError] = useState("");
   const [receiptSale, setReceiptSale] = useState<SaleGroup | null>(null);
   const [receiptUnlocked, setReceiptUnlocked] = useState(false);
   const [hasPaidPlan, setHasPaidPlan] = useState(false);
 
   const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null);
-  const [receiptImageUrl, setReceiptImageUrl] = useState('');
+  const [receiptImageUrl, setReceiptImageUrl] = useState("");
   const [receiptBusy, setReceiptBusy] = useState(false);
-  const [receiptMessage, setReceiptMessage] = useState('');
+  const [receiptMessage, setReceiptMessage] = useState("");
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState('');
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>('card');
+  const [checkoutError, setCheckoutError] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
   const [authorizationType, setAuthorizationType] =
     useState<AuthorizationType>(null);
-  const [pendingPaymentReference, setPendingPaymentReference] =
-    useState<string | null>(null);
-  const [pin, setPin] = useState('');
-  const [otp, setOtp] = useState('');
+  const [pendingPaymentReference, setPendingPaymentReference] = useState<
+    string | null
+  >(null);
+  const [pin, setPin] = useState("");
+  const [otp, setOtp] = useState("");
   const [card, setCard] = useState(INITIAL_CARD);
   const [bankTransferDetails, setBankTransferDetails] =
     useState<BankTransferDetails | null>(null);
 
-  const [checkoutCustomer, setCheckoutCustomer] =
-    useState<CheckoutCustomer>({
-      firstName: '',
-      lastName: '',
-      address: '',
-      city: '',
-      state: '',
-      phone: '',
-    });
+  const [checkoutCustomer, setCheckoutCustomer] = useState<CheckoutCustomer>({
+    firstName: "",
+    lastName: "",
+    address: "",
+    city: "",
+    state: "",
+    phone: "",
+  });
 
-  const loadSales = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
-
-    const restoreOffline = async (userId: string) => {
-      const scope = await getOfflineScope(userId);
-      if (!scope?.businessId) return false;
-      const snapshot = await getOfflineSnapshot<any>(userId, scope.businessId, 'sales-page');
-      if (!snapshot) return false;
-      setCurrentUserId(userId);
-      setBusinessId(scope.businessId);
-      setCanCreateSales(scope.canCreateSales);
-      if (scope.businessProfile) setBusinessProfile(scope.businessProfile as typeof businessProfile);
-      setSales(snapshot.sales ?? []);
-      setProducts(snapshot.products ?? []);
-      setCreditSales(snapshot.creditSales ?? []);
-      setSaleCashVaults(snapshot.saleCashVaults ?? []);
-      setSaleReversals(snapshot.saleReversals ?? []);
-      setTransactionCorrections(snapshot.transactionCorrections ?? []);
-      setCreditSaleCorrectionReasons(new Map(snapshot.creditSaleCorrectionReasons ?? []));
+  const loadSales = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
       setError(null);
-      setLoading(false);
-      return true;
-    };
 
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-      setCurrentUserId(user?.id ?? null);
-
-      if (!user) {
-        setError('You need to be signed in to view your sales.');
-        setLoading(false);
-        return;
-      }
-
-      if (typeof navigator !== 'undefined' && !navigator.onLine && await restoreOffline(user.id)) return;
-
-      // Resolve the active business and the signed-in user's Sales permissions.
-      // This endpoint supports both business owners and accepted team members.
-      const accessResponse = await fetch('/api/sales/access', {
-        method: 'GET',
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' },
-      });
-
-      const access = await accessResponse.json();
-
-      if (!accessResponse.ok || !access.businessId) {
-        if (await restoreOffline(user.id)) return;
-        setBusinessId(null);
-        setCanCreateSales(false);
-        setSales([]);
-        setProducts([]);
-        setError(
-          access.message ||
-            access.error ||
-            'We could not verify your access to this business.'
+      const restoreOffline = async (userId: string) => {
+        const scope = await getOfflineScope(userId);
+        if (!scope?.businessId) return false;
+        const snapshot = await getOfflineSnapshot<any>(
+          userId,
+          scope.businessId,
+          "sales-page",
         );
+        if (!snapshot) return false;
+        setCurrentUserId(userId);
+        setBusinessId(scope.businessId);
+        setCanCreateSales(scope.canCreateSales);
+        if (scope.businessProfile)
+          setBusinessProfile(scope.businessProfile as typeof businessProfile);
+        setSales(snapshot.sales ?? []);
+        setProducts(snapshot.products ?? []);
+        setCreditSales(snapshot.creditSales ?? []);
+        setSaleCashVaults(snapshot.saleCashVaults ?? []);
+        setSaleReversals(snapshot.saleReversals ?? []);
+        setTransactionCorrections(snapshot.transactionCorrections ?? []);
+        setCreditSaleCorrectionReasons(
+          new Map(snapshot.creditSaleCorrectionReasons ?? []),
+        );
+        setError(null);
         setLoading(false);
-        return;
-      }
+        return true;
+      };
 
-      const resolvedBusinessId = String(access.businessId);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user;
+        setCurrentUserId(user?.id ?? null);
 
-      setBusinessId(resolvedBusinessId);
-      setCanCreateSales(access.canCreateSales === true);
-      setHasPaidPlan(access.hasPaidPlan === true);
+        if (!user) {
+          setError("You need to be signed in to view your sales.");
+          setLoading(false);
+          return;
+        }
 
-      const profile = access.businessProfile ?? {};
+        if (
+          typeof navigator !== "undefined" &&
+          !navigator.onLine &&
+          (await restoreOffline(user.id))
+        )
+          return;
 
-      setBusinessProfile({
-        name: profile.name || 'Your business',
-        email: profile.email || '',
-        phone: profile.phone || '',
-        address: profile.address || '',
-        logoUrl: profile.logoUrl || '',
-      });
-      await saveOfflineScope({
-        userId: user.id,
-        businessId: resolvedBusinessId,
-        canCreateSales: access.canCreateSales === true,
-        businessProfile: {
-          name: profile.name || 'Your business',
-          email: profile.email || '',
-          phone: profile.phone || '',
-          address: profile.address || '',
-          logoUrl: profile.logoUrl || '',
-        },
-        savedAt: new Date().toISOString(),
-      });
+        // Resolve the active business and the signed-in user's Sales permissions.
+        // This endpoint supports both business owners and accepted team members.
+        const accessResponse = await fetch("/api/sales/access", {
+          method: "GET",
+          cache: "no-store",
+          headers: { "Cache-Control": "no-cache" },
+        });
 
-      // Sales are scoped to the business, not the individual team member.
-      const salesQuery = supabase
-        .from('sales')
-        .select(`
+        const access = await accessResponse.json();
+
+        if (!accessResponse.ok || !access.businessId) {
+          if (await restoreOffline(user.id)) return;
+          setBusinessId(null);
+          setCanCreateSales(false);
+          setSales([]);
+          setProducts([]);
+          setError(
+            access.message ||
+              access.error ||
+              "We could not verify your access to this business.",
+          );
+          setLoading(false);
+          return;
+        }
+
+        const resolvedBusinessId = String(access.businessId);
+
+        setBusinessId(resolvedBusinessId);
+        setCanCreateSales(access.canCreateSales === true);
+        setHasPaidPlan(access.hasPaidPlan === true);
+
+        const profile = access.businessProfile ?? {};
+
+        setBusinessProfile({
+          name: profile.name || "Your business",
+          email: profile.email || "",
+          phone: profile.phone || "",
+          address: profile.address || "",
+          logoUrl: profile.logoUrl || "",
+        });
+        await saveOfflineScope({
+          userId: user.id,
+          businessId: resolvedBusinessId,
+          canCreateSales: access.canCreateSales === true,
+          businessProfile: {
+            name: profile.name || "Your business",
+            email: profile.email || "",
+            phone: profile.phone || "",
+            address: profile.address || "",
+            logoUrl: profile.logoUrl || "",
+          },
+          savedAt: new Date().toISOString(),
+        });
+
+        // Sales are scoped to the business, not the individual team member.
+        const salesQuery = supabase
+          .from("sales")
+          .select(
+            `
           id,
           user_id,
           product_id,
@@ -841,329 +882,419 @@ export default function SalesPage() {
           created_at,
           updated_at,
           products ( id, name )
-        `)
-        .eq('business_id', resolvedBusinessId)
-        .order('created_at', { ascending: false });
+        `,
+          )
+          .eq("business_id", resolvedBusinessId)
+          .order("created_at", { ascending: false });
 
-      // Saved cost on each sale lets this page show gross profit without using
-      // today's product cost for older sales.
-      const productsQuery = access.canCreateSales === true
-        ? supabase.rpc('get_sales_products', {
-            p_business_id: resolvedBusinessId,
-          })
-        : Promise.resolve({ data: [], error: null });
+        // Saved cost on each sale lets this page show gross profit without using
+        // today's product cost for older sales.
+        const productsQuery =
+          access.canCreateSales === true
+            ? supabase.rpc("get_sales_products", {
+                p_business_id: resolvedBusinessId,
+              })
+            : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult, saleReversalsResult, transactionCorrectionsResult, creditAmountCorrectionsResult] =
-        await Promise.all([
+        const [
+          salesResult,
+          productsResult,
+          ownVaultsResult,
+          assignedVaultAccessResult,
+          creditSalesResult,
+          creditPaymentsResult,
+          creditReversalsResult,
+          saleReversalsResult,
+          transactionCorrectionsResult,
+          creditAmountCorrectionsResult,
+        ] = await Promise.all([
           salesQuery,
           productsQuery,
           supabase
-            .from('cash_vaults')
-            .select('id, name, currency, balance')
-            .eq('user_id', user.id),
+            .from("cash_vaults")
+            .select("id, name, currency, balance")
+            .eq("user_id", user.id),
           supabase
-            .from('cash_vault_access')
-            .select('cash_vault_id')
-            .eq('business_id', resolvedBusinessId)
-            .eq('member_user_id', user.id),
+            .from("cash_vault_access")
+            .select("cash_vault_id")
+            .eq("business_id", resolvedBusinessId)
+            .eq("member_user_id", user.id),
           supabase
-            .from('credit_sales')
-            .select('id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at')
-            .eq('business_id', resolvedBusinessId)
-            .order('created_at', { ascending: false }),
+            .from("credit_sales")
+            .select(
+              "id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at",
+            )
+            .eq("business_id", resolvedBusinessId)
+            .order("created_at", { ascending: false }),
           supabase
-            .from('credit_sale_payments')
-            .select('id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at')
-            .eq('business_id', resolvedBusinessId),
+            .from("credit_sale_payments")
+            .select(
+              "id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at",
+            )
+            .eq("business_id", resolvedBusinessId),
           supabase
-            .from('credit_sale_payment_reversals')
-            .select('id, payment_id, amount, cash_amount, transfer_amount, created_at')
-            .eq('business_id', resolvedBusinessId),
+            .from("credit_sale_payment_reversals")
+            .select(
+              "id, payment_id, amount, cash_amount, transfer_amount, created_at",
+            )
+            .eq("business_id", resolvedBusinessId),
           supabase
-            .from('sale_reversals')
-            .select('source_sale_transaction_id, credit_sale_id, reason')
-            .eq('business_id', resolvedBusinessId),
+            .from("sale_reversals")
+            .select("source_sale_transaction_id, credit_sale_id, reason")
+            .eq("business_id", resolvedBusinessId),
           supabase
-            .from('transaction_reversals')
-            .select('original_transaction_id, corrected_amount, correction_version, reason')
-            .eq('business_id', resolvedBusinessId),
+            .from("transaction_reversals")
+            .select(
+              "original_transaction_id, corrected_amount, correction_version, reason",
+            )
+            .eq("business_id", resolvedBusinessId),
           supabase
-            .from('credit_sale_amount_corrections')
-            .select('credit_sale_id, corrected_amount, reason')
-            .eq('business_id', resolvedBusinessId)
-            .order('correction_version', { ascending: true }),
+            .from("credit_sale_amount_corrections")
+            .select("credit_sale_id, corrected_amount, reason")
+            .eq("business_id", resolvedBusinessId)
+            .order("correction_version", { ascending: true }),
         ]);
 
-      if (ownVaultsResult.error) throw ownVaultsResult.error;
-      if (assignedVaultAccessResult.error) throw assignedVaultAccessResult.error;
-const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
-        .map((item: any) => item.cash_vault_id)
-        .filter((id: unknown): id is string => typeof id === 'string');
+        if (ownVaultsResult.error) throw ownVaultsResult.error;
+        if (assignedVaultAccessResult.error)
+          throw assignedVaultAccessResult.error;
+        const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
+          .map((item: any) => item.cash_vault_id)
+          .filter((id: unknown): id is string => typeof id === "string");
 
-      const assignedVaultsResult = assignedVaultIds.length > 0
-        ? await supabase
-            .from('cash_vaults')
-            .select('id, name, currency, balance')
-            .in('id', assignedVaultIds)
-        : { data: [], error: null };
+        const assignedVaultsResult =
+          assignedVaultIds.length > 0
+            ? await supabase
+                .from("cash_vaults")
+                .select("id, name, currency, balance")
+                .in("id", assignedVaultIds)
+            : { data: [], error: null };
 
-      if (assignedVaultsResult.error) throw assignedVaultsResult.error;
+        if (assignedVaultsResult.error) throw assignedVaultsResult.error;
 
-      const vaultsById = new Map<string, SaleCashVault>();
-      for (const vault of [
-        ...(ownVaultsResult.data ?? []),
-        ...(assignedVaultsResult.data ?? []),
-      ] as any[]) {
-        const currency = normalizeCurrency(vault.currency);
-        if (!currency) continue;
-        vaultsById.set(String(vault.id), {
-          id: String(vault.id),
-          name: String(vault.name),
-          currency,
-          balance: toNumber(vault.balance),
-        });
-      }
-
-      setSaleCashVaults(Array.from(vaultsById.values()));
-      if (salesResult.error) {
-        console.error('Sales load error:', salesResult.error);
-        setError('We could not load your business sales.');
-        setLoading(false);
-        return;
-      }
-
-      if (productsResult.error) {
-        console.error('Sales product load error:', productsResult.error);
-        setError('We could not load products available for recording sales.');
-        setLoading(false);
-        return;
-      }
-
-      const normalizedSales = (salesResult.data ?? []).reduce<Sale[]>(
-        (result, sale: any) => {
-          const productRelation = Array.isArray(sale.products)
-            ? sale.products[0]
-            : sale.products;
-
-          const currency = normalizeCurrency(sale.currency);
-          if (!currency) return result;
-
-          result.push({
-            id: String(sale.id),
-            user_id: String(sale.user_id),
-            product_id: sale.product_id ?? null,
-            transaction_id: sale.transaction_id ?? null,
-            credit_sale_id: sale.credit_sale_id ?? null,
-            product_name: productRelation?.name ?? sale.item_label ?? 'Unlinked product',
-            quantity: toNumber(sale.quantity),
-            unit_price: toNumber(sale.unit_price),
-            unit_cost: sale.unit_cost === null || sale.unit_cost === undefined
-              ? null
-              : toNumber(sale.unit_cost),
-            unit_cost_currency: normalizeCurrency(sale.unit_cost_currency),
-            total_amount: toNumber(sale.total_amount),
+        const vaultsById = new Map<string, SaleCashVault>();
+        for (const vault of [
+          ...(ownVaultsResult.data ?? []),
+          ...(assignedVaultsResult.data ?? []),
+        ] as any[]) {
+          const currency = normalizeCurrency(vault.currency);
+          if (!currency) continue;
+          vaultsById.set(String(vault.id), {
+            id: String(vault.id),
+            name: String(vault.name),
             currency,
-            status: sale.status ?? 'Completed',
-            sale_date: String(sale.sale_date ?? ''),
-            customer_name: sale.customer_name ?? null,
-            customer_reference: sale.customer_reference ?? null,
-            notes: sale.notes ?? null,
-            item_label: sale.item_label ?? null,
-            created_at: String(sale.created_at ?? ''),
-            updated_at: String(sale.updated_at ?? ''),
+            balance: toNumber(vault.balance),
           });
+        }
 
-          return result;
-        },
-        []
-      );
+        setSaleCashVaults(Array.from(vaultsById.values()));
+        if (salesResult.error) {
+          console.error("Sales load error:", salesResult.error);
+          setError("We could not load your business sales.");
+          setLoading(false);
+          return;
+        }
 
-      // Credit-sale rows are linked to sales by credit_sale_id. Load the linked records
-      // directly so the dashboard and invoices use the exact sales shown on this page.
-      let creditSalesData = creditSalesResult.data ?? [];
-      const linkedCreditSaleIds = Array.from(
-        new Set(normalizedSales.map((sale) => sale.credit_sale_id).filter((id): id is string => Boolean(id)))
-      );
-      if (linkedCreditSaleIds.length > 0) {
-        const linkedCreditResult = await supabase
-          .from('credit_sales')
-          .select('id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at')
-          .in('id', linkedCreditSaleIds);
-        if (linkedCreditResult.error) throw linkedCreditResult.error;
-        creditSalesData = linkedCreditResult.data ?? [];
-      } else if (creditSalesResult.error) throw creditSalesResult.error;
+        if (productsResult.error) {
+          console.error("Sales product load error:", productsResult.error);
+          setError("We could not load products available for recording sales.");
+          setLoading(false);
+          return;
+        }
 
-      let creditPaymentsData = creditPaymentsResult.data ?? [];
-      if (linkedCreditSaleIds.length > 0) {
-        const linkedPaymentsResult = await supabase
-          .from('credit_sale_payments')
-          .select('id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at')
-          .in('credit_sale_id', linkedCreditSaleIds);
-        if (linkedPaymentsResult.error) throw linkedPaymentsResult.error;
-        creditPaymentsData = linkedPaymentsResult.data ?? [];
-      } else if (creditPaymentsResult.error) throw creditPaymentsResult.error;
+        const normalizedSales = (salesResult.data ?? []).reduce<Sale[]>(
+          (result, sale: any) => {
+            const productRelation = Array.isArray(sale.products)
+              ? sale.products[0]
+              : sale.products;
 
-      let creditReversalsData = creditReversalsResult.data ?? [];
-      const linkedPaymentIds = creditPaymentsData.map((payment: any) => String(payment.id));
-      if (linkedPaymentIds.length > 0) {
-        const linkedReversalsResult = await supabase
-          .from('credit_sale_payment_reversals')
-          .select('id, payment_id, amount, cash_amount, transfer_amount, created_at')
-          .in('payment_id', linkedPaymentIds);
-        if (linkedReversalsResult.error) throw linkedReversalsResult.error;
-        creditReversalsData = linkedReversalsResult.data ?? [];
-      } else if (creditReversalsResult.error) throw creditReversalsResult.error;
+            const currency = normalizeCurrency(sale.currency);
+            if (!currency) return result;
 
-      const reversalByPayment = new Map<string, { amount: number; cash: number; transfer: number }>();
-      for (const reversal of creditReversalsData) {
-        const paymentId = String((reversal as any).payment_id);
-        const current = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
-        current.amount += toNumber((reversal as any).amount);
-        current.cash += toNumber((reversal as any).cash_amount);
-        current.transfer += toNumber((reversal as any).transfer_amount);
-        reversalByPayment.set(paymentId, current);
-      }
+            result.push({
+              id: String(sale.id),
+              user_id: String(sale.user_id),
+              product_id: sale.product_id ?? null,
+              transaction_id: sale.transaction_id ?? null,
+              credit_sale_id: sale.credit_sale_id ?? null,
+              product_name:
+                productRelation?.name ?? sale.item_label ?? "Unlinked product",
+              quantity: toNumber(sale.quantity),
+              unit_price: toNumber(sale.unit_price),
+              unit_cost:
+                sale.unit_cost === null || sale.unit_cost === undefined
+                  ? null
+                  : toNumber(sale.unit_cost),
+              unit_cost_currency: normalizeCurrency(sale.unit_cost_currency),
+              total_amount: toNumber(sale.total_amount),
+              currency,
+              status: sale.status ?? "Completed",
+              sale_date: String(sale.sale_date ?? ""),
+              customer_name: sale.customer_name ?? null,
+              customer_reference: sale.customer_reference ?? null,
+              notes: sale.notes ?? null,
+              item_label: sale.item_label ?? null,
+              created_at: String(sale.created_at ?? ""),
+              updated_at: String(sale.updated_at ?? ""),
+            });
 
-      const paymentsByCreditSale = new Map<string, { paid: number; cash: number; transfer: number; count: number }>();
-      for (const payment of creditPaymentsData) {
-        const paymentId = String((payment as any).id);
-        const creditSaleId = String((payment as any).credit_sale_id);
-        const reversed = reversalByPayment.get(paymentId) ?? { amount: 0, cash: 0, transfer: 0 };
-        const netAmount = Math.max(toNumber((payment as any).amount) - reversed.amount, 0);
-        const netCash = Math.max(toNumber((payment as any).cash_amount) - reversed.cash, 0);
-        const netTransfer = Math.max(toNumber((payment as any).transfer_amount) - reversed.transfer, 0);
-        const current = paymentsByCreditSale.get(creditSaleId) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
-        current.paid += netAmount;
-        current.cash += netCash;
-        current.transfer += netTransfer;
-        if (netAmount > 0) current.count += 1;
-        paymentsByCreditSale.set(creditSaleId, current);
-      }
+            return result;
+          },
+          [],
+        );
 
-      if (creditAmountCorrectionsResult.error) throw creditAmountCorrectionsResult.error;
-      const creditCorrectionBySaleId = new Map<string, number>(
-        (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
-          String(row.credit_sale_id), toNumber(row.corrected_amount),
-        ])
-      );
-      const creditCorrectionReasonBySaleId = new Map<string, string>(
-        (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
-          String(row.credit_sale_id), String(row.reason ?? ''),
-        ])
-      );
+        // Credit-sale rows are linked to sales by credit_sale_id. Load the linked records
+        // directly so the dashboard and invoices use the exact sales shown on this page.
+        let creditSalesData = creditSalesResult.data ?? [];
+        const linkedCreditSaleIds = Array.from(
+          new Set(
+            normalizedSales
+              .map((sale) => sale.credit_sale_id)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+        if (linkedCreditSaleIds.length > 0) {
+          const linkedCreditResult = await supabase
+            .from("credit_sales")
+            .select(
+              "id, business_id, user_id, customer_name, customer_phone, currency, total_amount, sale_date, due_date, notes, created_at",
+            )
+            .in("id", linkedCreditSaleIds);
+          if (linkedCreditResult.error) throw linkedCreditResult.error;
+          creditSalesData = linkedCreditResult.data ?? [];
+        } else if (creditSalesResult.error) throw creditSalesResult.error;
 
-      const normalizedCreditSales: CreditSaleRecord[] = (creditSalesData ?? [])
-        .reduce<CreditSaleRecord[]>((result, credit: any) => {
+        let creditPaymentsData = creditPaymentsResult.data ?? [];
+        if (linkedCreditSaleIds.length > 0) {
+          const linkedPaymentsResult = await supabase
+            .from("credit_sale_payments")
+            .select(
+              "id, credit_sale_id, amount, cash_amount, transfer_amount, payment_date, created_at",
+            )
+            .in("credit_sale_id", linkedCreditSaleIds);
+          if (linkedPaymentsResult.error) throw linkedPaymentsResult.error;
+          creditPaymentsData = linkedPaymentsResult.data ?? [];
+        } else if (creditPaymentsResult.error) throw creditPaymentsResult.error;
+
+        let creditReversalsData = creditReversalsResult.data ?? [];
+        const linkedPaymentIds = creditPaymentsData.map((payment: any) =>
+          String(payment.id),
+        );
+        if (linkedPaymentIds.length > 0) {
+          const linkedReversalsResult = await supabase
+            .from("credit_sale_payment_reversals")
+            .select(
+              "id, payment_id, amount, cash_amount, transfer_amount, created_at",
+            )
+            .in("payment_id", linkedPaymentIds);
+          if (linkedReversalsResult.error) throw linkedReversalsResult.error;
+          creditReversalsData = linkedReversalsResult.data ?? [];
+        } else if (creditReversalsResult.error)
+          throw creditReversalsResult.error;
+
+        const reversalByPayment = new Map<
+          string,
+          { amount: number; cash: number; transfer: number }
+        >();
+        for (const reversal of creditReversalsData) {
+          const paymentId = String((reversal as any).payment_id);
+          const current = reversalByPayment.get(paymentId) ?? {
+            amount: 0,
+            cash: 0,
+            transfer: 0,
+          };
+          current.amount += toNumber((reversal as any).amount);
+          current.cash += toNumber((reversal as any).cash_amount);
+          current.transfer += toNumber((reversal as any).transfer_amount);
+          reversalByPayment.set(paymentId, current);
+        }
+
+        const paymentsByCreditSale = new Map<
+          string,
+          { paid: number; cash: number; transfer: number; count: number }
+        >();
+        for (const payment of creditPaymentsData) {
+          const paymentId = String((payment as any).id);
+          const creditSaleId = String((payment as any).credit_sale_id);
+          const reversed = reversalByPayment.get(paymentId) ?? {
+            amount: 0,
+            cash: 0,
+            transfer: 0,
+          };
+          const netAmount = Math.max(
+            toNumber((payment as any).amount) - reversed.amount,
+            0,
+          );
+          const netCash = Math.max(
+            toNumber((payment as any).cash_amount) - reversed.cash,
+            0,
+          );
+          const netTransfer = Math.max(
+            toNumber((payment as any).transfer_amount) - reversed.transfer,
+            0,
+          );
+          const current = paymentsByCreditSale.get(creditSaleId) ?? {
+            paid: 0,
+            cash: 0,
+            transfer: 0,
+            count: 0,
+          };
+          current.paid += netAmount;
+          current.cash += netCash;
+          current.transfer += netTransfer;
+          if (netAmount > 0) current.count += 1;
+          paymentsByCreditSale.set(creditSaleId, current);
+        }
+
+        if (creditAmountCorrectionsResult.error)
+          throw creditAmountCorrectionsResult.error;
+        const creditCorrectionBySaleId = new Map<string, number>(
+          (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
+            String(row.credit_sale_id),
+            toNumber(row.corrected_amount),
+          ]),
+        );
+        const creditCorrectionReasonBySaleId = new Map<string, string>(
+          (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
+            String(row.credit_sale_id),
+            String(row.reason ?? ""),
+          ]),
+        );
+
+        const normalizedCreditSales: CreditSaleRecord[] = (
+          creditSalesData ?? []
+        ).reduce<CreditSaleRecord[]>((result, credit: any) => {
           const currency = normalizeCurrency(credit.currency);
           if (!currency) return result;
-          const total = creditCorrectionBySaleId.get(String(credit.id)) ?? toNumber(credit.total_amount);
-          const paymentSummary = paymentsByCreditSale.get(String(credit.id)) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
+          const total =
+            creditCorrectionBySaleId.get(String(credit.id)) ??
+            toNumber(credit.total_amount);
+          const paymentSummary = paymentsByCreditSale.get(
+            String(credit.id),
+          ) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
           const paid = Math.min(paymentSummary.paid, total);
           const outstanding = Math.max(total - paid, 0);
           result.push({
             id: String(credit.id),
-            customer_name: String(credit.customer_name ?? 'Customer'),
+            customer_name: String(credit.customer_name ?? "Customer"),
             customer_phone: credit.customer_phone ?? null,
             currency,
             total_amount: total,
-            sale_date: String(credit.sale_date ?? ''),
+            sale_date: String(credit.sale_date ?? ""),
             due_date: credit.due_date ? String(credit.due_date) : null,
             notes: credit.notes ?? null,
-            created_at: String(credit.created_at ?? ''),
+            created_at: String(credit.created_at ?? ""),
             paid_amount: paid,
             paid_cash_amount: paymentSummary.cash,
             paid_transfer_amount: paymentSummary.transfer,
             outstanding_amount: outstanding,
-            status: outstanding <= 0 ? 'Paid' : paid > 0 ? 'Paid a little' : 'Unpaid',
+            status:
+              outstanding <= 0 ? "Paid" : paid > 0 ? "Paid a little" : "Unpaid",
             payment_count: paymentSummary.count,
           });
           return result;
         }, []);
 
-      setCreditSales(normalizedCreditSales);
-      if (saleReversalsResult.error) throw saleReversalsResult.error;
-      setSaleReversals((saleReversalsResult.data ?? []) as Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>);
-      if (transactionCorrectionsResult.error) throw transactionCorrectionsResult.error;
-      setTransactionCorrections((transactionCorrectionsResult.data ?? []).map((row: any) => ({
-        original_transaction_id: String(row.original_transaction_id),
-        corrected_amount: toNumber(row.corrected_amount),
-        correction_version: Number(row.correction_version ?? 1),
-        reason: String(row.reason ?? ''),
-      })));
-      setCreditSaleCorrectionReasons(creditCorrectionReasonBySaleId);
+        setCreditSales(normalizedCreditSales);
+        if (saleReversalsResult.error) throw saleReversalsResult.error;
+        setSaleReversals(
+          (saleReversalsResult.data ?? []) as Array<{
+            source_sale_transaction_id: string | null;
+            credit_sale_id: string | null;
+            reason: string;
+          }>,
+        );
+        if (transactionCorrectionsResult.error)
+          throw transactionCorrectionsResult.error;
+        setTransactionCorrections(
+          (transactionCorrectionsResult.data ?? []).map((row: any) => ({
+            original_transaction_id: String(row.original_transaction_id),
+            corrected_amount: toNumber(row.corrected_amount),
+            correction_version: Number(row.correction_version ?? 1),
+            reason: String(row.reason ?? ""),
+          })),
+        );
+        setCreditSaleCorrectionReasons(creditCorrectionReasonBySaleId);
 
-     const normalizedProducts: Product[] = (
-  (productsResult.data ?? []) as any[]
-).reduce(
-  (result: Product[], product: any) => {
-    const currency = normalizeCurrency(product.currency);
-    if (!currency) return result;
+        const normalizedProducts: Product[] = (
+          (productsResult.data ?? []) as any[]
+        ).reduce((result: Product[], product: any) => {
+          const currency = normalizeCurrency(product.currency);
+          if (!currency) return result;
 
-    result.push({
-      id: String(product.id),
-      name: String(product.name),
-      sku: product.sku ?? null,
-      unit: product.unit ?? null,
-      selling_price: product.selling_price ?? null,
-      currency,
-      current_stock: product.current_stock ?? null,
-      reserved_stock: product.reserved_stock ?? null,
-      available_stock: product.available_stock ?? null,
-      is_service: product.is_service ?? null,
-    });
+          result.push({
+            id: String(product.id),
+            name: String(product.name),
+            sku: product.sku ?? null,
+            unit: product.unit ?? null,
+            selling_price: product.selling_price ?? null,
+            currency,
+            current_stock: product.current_stock ?? null,
+            reserved_stock: product.reserved_stock ?? null,
+            available_stock: product.available_stock ?? null,
+            is_service: product.is_service ?? null,
+          });
 
-    return result;
-  },
-  []
-);
+          return result;
+        }, []);
 
-      setSales(normalizedSales);
-      setProducts(normalizedProducts);
-      await saveOfflineSnapshot(user.id, resolvedBusinessId, 'sales-page', {
-        sales: normalizedSales,
-        products: normalizedProducts,
-        creditSales: normalizedCreditSales,
-        saleCashVaults: Array.from(vaultsById.values()),
-        saleReversals: saleReversalsResult.data ?? [],
-        transactionCorrections: (transactionCorrectionsResult.data ?? []).map((row: any) => ({
-          original_transaction_id: String(row.original_transaction_id),
-          corrected_amount: toNumber(row.corrected_amount),
-          correction_version: Number(row.correction_version ?? 1),
-          reason: String(row.reason ?? ''),
-        })),
-        creditSaleCorrectionReasons: Array.from(creditCorrectionReasonBySaleId.entries()),
-      });
-      setLoading(false);
-    } catch (loadError) {
-      console.error('Sales page load error:', loadError);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user && await restoreOffline(session.user.id)) return;
-      setError(actionableError(loadError, 'We could not load your business sales.'));
-      setLoading(false);
-    }
-  }, [supabase]);
+        setSales(normalizedSales);
+        setProducts(normalizedProducts);
+        await saveOfflineSnapshot(user.id, resolvedBusinessId, "sales-page", {
+          sales: normalizedSales,
+          products: normalizedProducts,
+          creditSales: normalizedCreditSales,
+          saleCashVaults: Array.from(vaultsById.values()),
+          saleReversals: saleReversalsResult.data ?? [],
+          transactionCorrections: (transactionCorrectionsResult.data ?? []).map(
+            (row: any) => ({
+              original_transaction_id: String(row.original_transaction_id),
+              corrected_amount: toNumber(row.corrected_amount),
+              correction_version: Number(row.correction_version ?? 1),
+              reason: String(row.reason ?? ""),
+            }),
+          ),
+          creditSaleCorrectionReasons: Array.from(
+            creditCorrectionReasonBySaleId.entries(),
+          ),
+        });
+        setLoading(false);
+      } catch (loadError) {
+        console.error("Sales page load error:", loadError);
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.user && (await restoreOffline(session.user.id))) return;
+        setError(
+          actionableError(loadError, "We could not load your business sales."),
+        );
+        setLoading(false);
+      }
+    },
+    [supabase],
+  );
 
   useEffect(() => {
     loadSales();
   }, [loadSales]);
 
   const pendingOfflineEntries = useMemo(
-    () => offlineQueue.entries.filter((entry) => entry.status !== 'synced'),
-    [offlineQueue.entries]
+    () => offlineQueue.entries.filter((entry) => entry.status !== "synced"),
+    [offlineQueue.entries],
   );
 
   const creditSalesForDisplay = useMemo(() => {
     const rows = new Map(creditSales.map((sale) => [sale.id, { ...sale }]));
     for (const entry of pendingOfflineEntries) {
       const payload = entry.payload as any;
-      if (entry.kind === 'credit_sale') {
+      if (entry.kind === "credit_sale") {
         const total = toNumber(payload.total_amount);
         const paidCash = toNumber(payload.cash_amount);
         const paidTransfer = toNumber(payload.transfer_amount);
         const paid = paidCash + paidTransfer;
         rows.set(entry.id, {
           id: entry.id,
-          customer_name: String(payload.customer_name || 'Customer'),
+          customer_name: String(payload.customer_name || "Customer"),
           customer_phone: payload.customer_phone || null,
           currency: payload.currency,
           total_amount: total,
@@ -1175,23 +1306,34 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           paid_cash_amount: paidCash,
           paid_transfer_amount: paidTransfer,
           outstanding_amount: Math.max(total - paid, 0),
-          status: paid <= 0 ? 'Unpaid' : paid >= total ? 'Paid' : 'Paid a little',
+          status:
+            paid <= 0 ? "Unpaid" : paid >= total ? "Paid" : "Paid a little",
           payment_count: paid > 0 ? 1 : 0,
         });
-      } else if (entry.kind === 'credit_payment') {
-        const targetId = String(payload.credit_sale_id || payload.credit_sale_entry_id || '');
+      } else if (entry.kind === "credit_payment") {
+        const targetId = String(
+          payload.credit_sale_id || payload.credit_sale_entry_id || "",
+        );
         const target = rows.get(targetId);
         if (target) {
           const cash = toNumber(payload.cash_amount);
           const transfer = toNumber(payload.transfer_amount);
-          const paid = Math.min(target.paid_amount + cash + transfer, target.total_amount);
+          const paid = Math.min(
+            target.paid_amount + cash + transfer,
+            target.total_amount,
+          );
           rows.set(targetId, {
             ...target,
             paid_amount: paid,
             paid_cash_amount: target.paid_cash_amount + cash,
             paid_transfer_amount: target.paid_transfer_amount + transfer,
             outstanding_amount: Math.max(target.total_amount - paid, 0),
-            status: paid >= target.total_amount ? 'Paid' : paid > 0 ? 'Paid a little' : 'Unpaid',
+            status:
+              paid >= target.total_amount
+                ? "Paid"
+                : paid > 0
+                  ? "Paid a little"
+                  : "Unpaid",
             payment_count: target.payment_count + 1,
           });
         }
@@ -1202,18 +1344,26 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const pendingSaleRows = useMemo(() => {
     const rows: Sale[] = [];
-    const names = new Map(products.map((product) => [product.id, product.name]));
+    const names = new Map(
+      products.map((product) => [product.id, product.name]),
+    );
     for (const entry of pendingOfflineEntries) {
-      if (entry.kind !== 'inventory_sale' && entry.kind !== 'credit_sale') continue;
+      if (entry.kind !== "inventory_sale" && entry.kind !== "credit_sale")
+        continue;
       const payload = entry.payload as any;
       const items = Array.isArray(payload.items) ? payload.items : [];
       const total = toNumber(payload.total_amount);
-      const mappedItems = items.length > 0 ? items : [{
-        product_id: null,
-        product_name: 'Credit sale total',
-        quantity: 1,
-        unit_price: total,
-      }];
+      const mappedItems =
+        items.length > 0
+          ? items
+          : [
+              {
+                product_id: null,
+                product_name: "Credit sale total",
+                quantity: 1,
+                unit_price: total,
+              },
+            ];
       mappedItems.forEach((item: any, index: number) => {
         const quantity = toNumber(item.quantity);
         const unitPrice = toNumber(item.unit_price);
@@ -1221,16 +1371,17 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           id: `${entry.id}:${index}`,
           user_id: entry.userId,
           product_id: item.product_id ?? null,
-          transaction_id: entry.kind === 'inventory_sale' ? entry.id : null,
-          credit_sale_id: entry.kind === 'credit_sale' ? entry.id : null,
-          product_name: item.product_name || names.get(String(item.product_id)) || 'Item',
+          transaction_id: entry.kind === "inventory_sale" ? entry.id : null,
+          credit_sale_id: entry.kind === "credit_sale" ? entry.id : null,
+          product_name:
+            item.product_name || names.get(String(item.product_id)) || "Item",
           quantity,
           unit_price: unitPrice,
           unit_cost: null,
           unit_cost_currency: null,
           total_amount: quantity * unitPrice,
           currency: payload.currency,
-          status: 'Waiting to sync',
+          status: "Waiting to sync",
           sale_date: entry.businessDate,
           customer_name: payload.customer_name || null,
           customer_reference: payload.customer_reference || null,
@@ -1246,22 +1397,38 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const selectedProduct = useMemo(
     () => products.find((product) => product.id === selectedProductId) ?? null,
-    [products, selectedProductId]
+    [products, selectedProductId],
   );
 
   const selectedProductStock = useMemo(() => {
     if (!selectedProduct || selectedProduct.is_service) return null;
     const pendingQuantity = pendingOfflineEntries.reduce((sum, entry) => {
-      if (entry.kind !== 'inventory_sale' && entry.kind !== 'credit_sale') return sum;
-      const items = Array.isArray(entry.payload.items) ? entry.payload.items as Array<Record<string, unknown>> : [];
-      return sum + items.reduce((itemSum, item) => itemSum + (String(item.product_id) === selectedProduct.id ? toNumber(item.quantity) : 0), 0);
+      if (entry.kind !== "inventory_sale" && entry.kind !== "credit_sale")
+        return sum;
+      const items = Array.isArray(entry.payload.items)
+        ? (entry.payload.items as Array<Record<string, unknown>>)
+        : [];
+      return (
+        sum +
+        items.reduce(
+          (itemSum, item) =>
+            itemSum +
+            (String(item.product_id) === selectedProduct.id
+              ? toNumber(item.quantity)
+              : 0),
+          0,
+        )
+      );
     }, 0);
-    return Math.max(toNumber(selectedProduct.available_stock) - pendingQuantity, 0);
+    return Math.max(
+      toNumber(selectedProduct.available_stock) - pendingQuantity,
+      0,
+    );
   }, [pendingOfflineEntries, selectedProduct]);
 
   const currentLineTotal = useMemo(
     () => toNumber(saleQuantity) * toNumber(saleUnitPrice),
-    [saleQuantity, saleUnitPrice]
+    [saleQuantity, saleUnitPrice],
   );
 
   const cartCurrency = cartItems[0]?.currency ?? selectedCurrency;
@@ -1269,47 +1436,50 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   const cartTotal = useMemo(
     () =>
       cartItems.reduce(
-        (sum, item) =>
-          sum + toNumber(item.quantity) * toNumber(item.unitPrice),
-        0
+        (sum, item) => sum + toNumber(item.quantity) * toNumber(item.unitPrice),
+        0,
       ),
-    [cartItems]
+    [cartItems],
   );
 
-  const saleCurrency = isCreditSale && creditTotalOnly ? selectedCurrency : cartCurrency;
-  const saleTotal = isCreditSale && creditTotalOnly ? toNumber(creditSaleTotalAmount) : cartTotal;
+  const saleCurrency =
+    isCreditSale && creditTotalOnly ? selectedCurrency : cartCurrency;
+  const saleTotal =
+    isCreditSale && creditTotalOnly
+      ? toNumber(creditSaleTotalAmount)
+      : cartTotal;
 
   const cartQuantity = useMemo(
     () => cartItems.reduce((sum, item) => sum + toNumber(item.quantity), 0),
-    [cartItems]
+    [cartItems],
   );
 
   function resetSaleForm() {
     setCartItems([]);
-    setSelectedProductId('');
-    setSaleQuantity('1');
-    setSaleUnitPrice('');
-    setCustomerName('');
-    setCustomerReference('');
+    setSelectedProductId("");
+    setSaleQuantity("1");
+    setSaleUnitPrice("");
+    setCustomerName("");
+    setCustomerReference("");
     setSaleDate(getDateKey(new Date()));
-    setSaleNotes('');
-    setSaleExchangeRate('');
+    setSaleNotes("");
+    setSaleExchangeRate("");
     setIsCreditSale(false);
     setCreditTotalOnly(false);
-    setCreditSaleTotalAmount('');
-    setCustomerPhone('');
-    setSaleDueDate('');
-    setInitialCashAmount('0');
-    setInitialTransferAmount('0');
-    setInitialCashVaultId('');
-    setCreditSaleIdempotencyKey('');
+    setCreditSaleTotalAmount("");
+    setCustomerPhone("");
+    setSaleDueDate("");
+    setInitialCashAmount("0");
+    setInitialTransferAmount("0");
+    setInitialCashVaultId("");
+    setCreditSaleIdempotencyKey("");
     setSaleFormError(null);
   }
 
   function openSaleForm() {
     if (!canCreateSales || !businessId) {
       setSaleFormError(
-        'You do not have permission to record sales for this business.'
+        "You do not have permission to record sales for this business.",
       );
       return;
     }
@@ -1332,7 +1502,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const product = products.find((item) => item.id === productId);
 
     if (!product) {
-      setSaleUnitPrice('');
+      setSaleUnitPrice("");
       setSaleFormError(null);
       return;
     }
@@ -1341,17 +1511,17 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     if (!currency) {
       setSaleFormError(
-        'This product does not have a supported NGN or XOF currency.'
+        "This product does not have a supported NGN or XOF currency.",
       );
-      setSaleUnitPrice('');
+      setSaleUnitPrice("");
       return;
     }
 
     if (cartItems.length > 0 && cartItems[0].currency !== currency) {
       setSaleFormError(
-        `This purchase already contains ${cartItems[0].currency} items. You cannot mix NGN and XOF in one sale.`
+        `This purchase already contains ${cartItems[0].currency} items. You cannot mix NGN and XOF in one sale.`,
       );
-      setSaleUnitPrice('');
+      setSaleUnitPrice("");
       return;
     }
 
@@ -1364,25 +1534,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     if (!canCreateSales) {
       setSaleFormError(
-        'You do not have permission to record sales for this business.'
+        "You do not have permission to record sales for this business.",
       );
       return;
     }
 
     if (!selectedProduct) {
-      setSaleFormError('Select a product from your inventory.');
+      setSaleFormError("Select a product from your inventory.");
       return;
     }
 
     const currency = normalizeCurrency(selectedProduct.currency);
     if (!currency) {
-      setSaleFormError('This product must use NGN or XOF before it can be sold.');
+      setSaleFormError(
+        "This product must use NGN or XOF before it can be sold.",
+      );
       return;
     }
 
     if (cartItems.length > 0 && cartItems[0].currency !== currency) {
       setSaleFormError(
-        'A single purchase cannot contain both NGN and XOF products.'
+        "A single purchase cannot contain both NGN and XOF products.",
       );
       return;
     }
@@ -1391,31 +1563,31 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const unitPrice = toNumber(saleUnitPrice);
 
     if (!Number.isFinite(quantity) || quantity <= 0) {
-      setSaleFormError('Enter a quantity greater than zero.');
+      setSaleFormError("Enter a quantity greater than zero.");
       return;
     }
 
     if (!selectedProduct.is_service && quantity !== Math.trunc(quantity)) {
-      setSaleFormError('Inventory quantity must be a whole number.');
+      setSaleFormError("Inventory quantity must be a whole number.");
       return;
     }
 
     if (!selectedProduct.is_service && quantity > (selectedProductStock ?? 0)) {
       setSaleFormError(
         `Not enough stock. Only ${formatNumber(selectedProductStock ?? 0)} ${
-          selectedProduct.unit || 'units'
-        } are available.`
+          selectedProduct.unit || "units"
+        } are available.`,
       );
       return;
     }
 
     if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-      setSaleFormError('Enter a valid unit price.');
+      setSaleFormError("Enter a valid unit price.");
       return;
     }
 
     const existing = cartItems.find(
-      (item) => item.productId === selectedProduct.id
+      (item) => item.productId === selectedProduct.id,
     );
 
     if (existing) {
@@ -1426,7 +1598,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         nextQuantity > (selectedProductStock ?? 0)
       ) {
         setSaleFormError(
-          `The total quantity for ${selectedProduct.name} exceeds available stock.`
+          `The total quantity for ${selectedProduct.name} exceeds available stock.`,
         );
         return;
       }
@@ -1439,8 +1611,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 quantity: String(nextQuantity),
                 unitPrice: String(unitPrice),
               }
-            : item
-        )
+            : item,
+        ),
       );
     } else {
       setCartItems((current) => [
@@ -1459,20 +1631,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       ]);
     }
 
-    setSelectedProductId('');
-    setSaleQuantity('1');
-    setSaleUnitPrice('');
+    setSelectedProductId("");
+    setSaleQuantity("1");
+    setSaleUnitPrice("");
   }
 
   function updateCartItem(
     key: string,
-    field: 'quantity' | 'unitPrice',
-    value: string
+    field: "quantity" | "unitPrice",
+    value: string,
   ) {
     setCartItems((current) =>
       current.map((item) =>
-        item.key === key ? { ...item, [field]: value } : item
-      )
+        item.key === key ? { ...item, [field]: value } : item,
+      ),
     );
   }
 
@@ -1487,25 +1659,30 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     if (!canCreateSales || !businessId) {
       setSaleFormError(
-        'You do not have permission to record sales for this business.'
+        "You do not have permission to record sales for this business.",
       );
       return;
     }
 
     const isTotalOnlyCreditSale = isCreditSale && creditTotalOnly;
     if (cartItems.length === 0 && !isTotalOnlyCreditSale) {
-      setSaleFormError('Add at least one product to this sale.');
+      setSaleFormError("Add at least one product to this sale.");
       return;
     }
 
-    const currency = isTotalOnlyCreditSale ? selectedCurrency : cartItems[0]?.currency;
+    const currency = isTotalOnlyCreditSale
+      ? selectedCurrency
+      : cartItems[0]?.currency;
     if (!currency || !SUPPORTED_CURRENCIES.includes(currency)) {
-      setSaleFormError('Only NGN and XOF are currently supported.');
+      setSaleFormError("Only NGN and XOF are currently supported.");
       return;
     }
 
-    if (isTotalOnlyCreditSale && (!Number.isFinite(saleTotal) || saleTotal <= 0)) {
-      setSaleFormError('Enter a sale total greater than zero.');
+    if (
+      isTotalOnlyCreditSale &&
+      (!Number.isFinite(saleTotal) || saleTotal <= 0)
+    ) {
+      setSaleFormError("Enter a sale total greater than zero.");
       return;
     }
 
@@ -1538,21 +1715,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       }
     }
 
-    const exchangeRate =
-      currency === 'NGN' ? 1 : Number(saleExchangeRate);
+    const exchangeRate = currency === "NGN" ? 1 : Number(saleExchangeRate);
 
     if (
-      currency === 'XOF' &&
+      currency === "XOF" &&
       (!Number.isFinite(exchangeRate) || exchangeRate <= 0)
     ) {
       setSaleFormError(
-        'Enter the actual agreed exchange rate in NGN per 1 XOF.'
+        "Enter the actual agreed exchange rate in NGN per 1 XOF.",
       );
       return;
     }
 
     if (!saleDate) {
-      setSaleFormError('Sale date is required.');
+      setSaleFormError("Sale date is required.");
       return;
     }
 
@@ -1565,31 +1741,47 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const user = session?.user;
 
       if (!user) {
-        throw new Error('You need to be signed in to record a sale.');
+        throw new Error("You need to be signed in to record a sale.");
       }
 
       const cashAmount = Number(initialCashAmount || 0);
       const transferAmount = Number(initialTransferAmount || 0);
-      if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(transferAmount) || transferAmount < 0) throw new Error('Enter valid cash and transfer amounts.');
-      if (isCreditSale && cashAmount + transferAmount > saleTotal) throw new Error('The payment received cannot be more than the sale total.');
-      if (!isCreditSale && Math.abs(cashAmount + transferAmount - saleTotal) > 0.01) throw new Error('Cash and transfer must add up to the full sale total.');
-      if (cashAmount > 0 && !initialCashVaultId) throw new Error('Choose the Cash Vault that received the cash.');
+      if (
+        !Number.isFinite(cashAmount) ||
+        cashAmount < 0 ||
+        !Number.isFinite(transferAmount) ||
+        transferAmount < 0
+      )
+        throw new Error("Enter valid cash and transfer amounts.");
+      if (isCreditSale && cashAmount + transferAmount > saleTotal)
+        throw new Error(
+          "The payment received cannot be more than the sale total.",
+        );
+      if (
+        !isCreditSale &&
+        Math.abs(cashAmount + transferAmount - saleTotal) > 0.01
+      )
+        throw new Error(
+          "Cash and transfer must add up to the full sale total.",
+        );
+      if (cashAmount > 0 && !initialCashVaultId)
+        throw new Error("Choose the Cash Vault that received the cash.");
 
       if (isCreditSale) {
         if (!customerName.trim()) {
-          throw new Error('Enter the customer name for a credit sale.');
+          throw new Error("Enter the customer name for a credit sale.");
         }
 
         // The current credit-sale RPC stores NGN/XOF amounts at a 1:1 base rate.
         // Until its exchange-rate argument is added, prevent incorrect XOF base values.
-        if (currency === 'XOF') {
+        if (currency === "XOF") {
           throw new Error(
-            'Credit sales in XOF are temporarily unavailable until the exchange-rate handling is added. Ordinary XOF sales are unaffected.'
+            "Credit sales in XOF are temporarily unavailable until the exchange-rate handling is added. Ordinary XOF sales are unaffected.",
           );
         }
 
         if (saleDueDate && saleDueDate < saleDate) {
-          throw new Error('The due date cannot be before the sale date.');
+          throw new Error("The due date cannot be before the sale date.");
         }
 
         const idempotencyKey = creditSaleIdempotencyKey || crypto.randomUUID();
@@ -1630,14 +1822,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               p_initial_transfer_amount: transferAmount,
               p_account_id: null,
             };
+
         const entry: OfflineEntry = {
           id: idempotencyKey,
           userId: user.id,
           businessId,
-          kind: 'credit_sale',
+          kind: "credit_sale",
           recordedAt: new Date().toISOString(),
           businessDate: saleDate,
-          status: 'waiting',
+          status: "waiting",
           payload: {
             total_only: isTotalOnlyCreditSale,
             total_amount: saleTotal,
@@ -1646,12 +1839,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             customer_phone: customerPhone.trim() || null,
             due_date: saleDueDate || null,
             notes: saleNotes.trim() || null,
-            items: isTotalOnlyCreditSale ? [] : cartItems.map((item) => ({
-              product_id: item.productId,
-              product_name: item.productName,
-              quantity: toNumber(item.quantity),
-              unit_price: toNumber(item.unitPrice),
-            })),
+            items: isTotalOnlyCreditSale
+              ? []
+              : cartItems.map((item) => ({
+                  product_id: item.productId,
+                  product_name: item.productName,
+                  quantity: toNumber(item.quantity),
+                  unit_price: toNumber(item.unitPrice),
+                })),
             cash_amount: cashAmount,
             transfer_amount: transferAmount,
             rpc_args: rpcArgs,
@@ -1659,17 +1854,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           syncedAt: null,
           error: null,
         };
+
         await enqueueOfflineEntry(entry);
       } else {
         const entryId = crypto.randomUUID();
+
         await enqueueOfflineEntry({
           id: entryId,
           userId: user.id,
           businessId,
-          kind: 'inventory_sale',
+          kind: "inventory_sale",
           recordedAt: new Date().toISOString(),
           businessDate: saleDate,
-          status: 'waiting',
+          status: "waiting",
           payload: {
             items: cartItems.map((item) => ({
               product_id: item.productId,
@@ -1685,7 +1882,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             cash_amount: cashAmount,
             transfer_amount: transferAmount,
             cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
-            recorded_offline: true,
+            recorded_offline: !navigator.onLine,
           },
           syncedAt: null,
           error: null,
@@ -1699,21 +1896,29 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       await offlineQueue.refresh();
       await loadSales(true);
     } catch (submissionError) {
-      console.error('Record sale error:', submissionError);
-      setSaleFormError(actionableError(submissionError, 'We could not save this sale on this phone.'));
+      console.error("Record sale error:", submissionError);
+      setSaleFormError(
+        actionableError(
+          submissionError,
+          "We could not save this sale on this phone.",
+        ),
+      );
     } finally {
       setRecordingSale(false);
     }
   }
 
   const supportedSales = useMemo(
-    () => [...sales, ...pendingSaleRows].filter((sale) => SUPPORTED_CURRENCIES.includes(sale.currency)),
-    [pendingSaleRows, sales]
+    () =>
+      [...sales, ...pendingSaleRows].filter((sale) =>
+        SUPPORTED_CURRENCIES.includes(sale.currency),
+      ),
+    [pendingSaleRows, sales],
   );
 
   const currencySales = useMemo(
     () => supportedSales.filter((sale) => sale.currency === selectedCurrency),
-    [supportedSales, selectedCurrency]
+    [supportedSales, selectedCurrency],
   );
 
   const allSaleGroups = useMemo(() => {
@@ -1721,22 +1926,33 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const reversalByTransaction = new Map(
       saleReversals
         .filter((reversal) => reversal.source_sale_transaction_id)
-        .map((reversal) => [String(reversal.source_sale_transaction_id), reversal])
+        .map((reversal) => [
+          String(reversal.source_sale_transaction_id),
+          reversal,
+        ]),
     );
     const reversalByCreditSale = new Map(
       saleReversals
         .filter((reversal) => reversal.credit_sale_id)
-        .map((reversal) => [String(reversal.credit_sale_id), reversal])
+        .map((reversal) => [String(reversal.credit_sale_id), reversal]),
     );
 
     for (const sale of currencySales) {
-      const key = sale.credit_sale_id ? `credit-${sale.credit_sale_id}` : sale.transaction_id ?? `legacy-${sale.id}`;
+      const key = sale.credit_sale_id
+        ? `credit-${sale.credit_sale_id}`
+        : (sale.transaction_id ?? `legacy-${sale.id}`);
       const existing = groups.get(key);
 
       if (existing) {
         existing.items.push(sale);
-        existing.isCreditSale = existing.isCreditSale || Boolean(sale.credit_sale_id);
-        existing.creditDetails = existing.creditDetails ?? creditSalesForDisplay.find((credit) => credit.id === sale.credit_sale_id) ?? null;
+        existing.isCreditSale =
+          existing.isCreditSale || Boolean(sale.credit_sale_id);
+        existing.creditDetails =
+          existing.creditDetails ??
+          creditSalesForDisplay.find(
+            (credit) => credit.id === sale.credit_sale_id,
+          ) ??
+          null;
         existing.totalAmount += sale.total_amount;
         existing.originalTotalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
@@ -1772,21 +1988,24 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           customerName: sale.customer_name,
           customerReference: sale.customer_reference,
           notes: sale.notes,
-          creditDetails: creditSalesForDisplay.find((credit) => credit.id === sale.credit_sale_id) ?? null,
+          creditDetails:
+            creditSalesForDisplay.find(
+              (credit) => credit.id === sale.credit_sale_id,
+            ) ?? null,
           reversed: Boolean(
             sale.credit_sale_id
               ? reversalByCreditSale.get(sale.credit_sale_id)
               : sale.transaction_id
                 ? reversalByTransaction.get(sale.transaction_id)
-                : undefined
+                : undefined,
           ),
-          reversalReason: (
-            sale.credit_sale_id
+          reversalReason:
+            (sale.credit_sale_id
               ? reversalByCreditSale.get(sale.credit_sale_id)
               : sale.transaction_id
                 ? reversalByTransaction.get(sale.transaction_id)
                 : undefined
-          )?.reason ?? null,
+            )?.reason ?? null,
           hasCorrection: false,
         });
       }
@@ -1795,7 +2014,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     for (const group of groups.values()) {
       if (group.isCreditSale && group.creditDetails) {
         const priorTotal = group.totalAmount;
-        const ratio = priorTotal > 0 ? group.creditDetails.total_amount / priorTotal : 0;
+        const ratio =
+          priorTotal > 0 ? group.creditDetails.total_amount / priorTotal : 0;
         group.totalAmount = group.creditDetails.total_amount;
         group.items = group.items.map((item) => ({
           ...item,
@@ -1812,12 +2032,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const correction = transactionCorrections
         .filter((item) => item.original_transaction_id === group.transactionId)
         .reduce<(typeof transactionCorrections)[number] | null>(
-          (latest, item) => !latest || item.correction_version > latest.correction_version ? item : latest,
-          null
+          (latest, item) =>
+            !latest || item.correction_version > latest.correction_version
+              ? item
+              : latest,
+          null,
         );
       if (!correction) continue;
       const priorTotal = group.totalAmount;
-      const ratio = priorTotal > 0 ? correction.corrected_amount / priorTotal : 0;
+      const ratio =
+        priorTotal > 0 ? correction.corrected_amount / priorTotal : 0;
       group.totalAmount = correction.corrected_amount;
       group.reversed = correction.corrected_amount === 0;
       group.reversalReason = correction.reason;
@@ -1831,9 +2055,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     return Array.from(groups.values()).sort(
       (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
-  }, [currencySales, creditSalesForDisplay, saleReversals, transactionCorrections, creditSaleCorrectionReasons]);
+  }, [
+    currencySales,
+    creditSalesForDisplay,
+    saleReversals,
+    transactionCorrections,
+    creditSaleCorrectionReasons,
+  ]);
 
   const periodGroups = useMemo(() => {
     const { start, end } = getPeriodRange(period);
@@ -1846,12 +2076,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const completedGroups = useMemo(
     () => periodGroups.filter(isCompletedGroup),
-    [periodGroups]
+    [periodGroups],
   );
 
   const revenue = useMemo(
     () => completedGroups.reduce((sum, group) => sum + group.totalAmount, 0),
-    [completedGroups]
+    [completedGroups],
   );
 
   const grossProfitSummary = useMemo(() => {
@@ -1860,7 +2090,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     for (const group of completedGroups) {
       for (const sale of group.items) {
-        if (sale.unit_cost === null || sale.unit_cost_currency !== selectedCurrency) {
+        if (
+          sale.unit_cost === null ||
+          sale.unit_cost_currency !== selectedCurrency
+        ) {
           missingCostLines += 1;
           continue;
         }
@@ -1879,13 +2112,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   const averageSale = revenue / Math.max(completedGroups.length, 1);
 
   const currencyCreditSales = useMemo(
-    () => creditSalesForDisplay.filter((sale) => sale.currency === selectedCurrency && !saleReversals.some((reversal) => reversal.credit_sale_id === sale.id)),
-    [creditSalesForDisplay, selectedCurrency, saleReversals]
+    () =>
+      creditSalesForDisplay.filter(
+        (sale) =>
+          sale.currency === selectedCurrency &&
+          !saleReversals.some(
+            (reversal) => reversal.credit_sale_id === sale.id,
+          ),
+      ),
+    [creditSalesForDisplay, selectedCurrency, saleReversals],
   );
 
   const outstandingCreditSales = useMemo(
     () => currencyCreditSales.filter((sale) => sale.outstanding_amount > 0),
-    [currencyCreditSales]
+    [currencyCreditSales],
   );
 
   const creditCustomers = useMemo(() => {
@@ -1893,7 +2133,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     for (const sale of currencyCreditSales) {
       const phone = sale.customer_phone?.trim() || null;
-      const phoneKey = phone?.replace(/\D/g, '') || '';
+      const phoneKey = phone?.replace(/\D/g, "") || "";
       const nameKey = sale.customer_name.trim().toLocaleLowerCase();
       const key = phoneKey ? `phone:${phoneKey}` : `name:${nameKey}`;
       const current = customers.get(key) ?? {
@@ -1914,24 +2154,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     }
 
     return Array.from(customers.values()).sort(
-      (a, b) => b.outstanding_amount - a.outstanding_amount
+      (a, b) => b.outstanding_amount - a.outstanding_amount,
     );
   }, [currencyCreditSales]);
 
   const customersWhoOwe = useMemo(
     () => creditCustomers.filter((customer) => customer.outstanding_amount > 0),
-    [creditCustomers]
+    [creditCustomers],
   );
 
   const customerHistoryGroups = useMemo(() => {
     const targetName = customerHistoryTarget?.name.trim().toLocaleLowerCase();
     if (!targetName) return [];
-    const targetPhone = customerHistoryTarget?.phone?.replace(/\D/g, '') || '';
+    const targetPhone = customerHistoryTarget?.phone?.replace(/\D/g, "") || "";
 
     return allSaleGroups
       .filter((group) => {
-        const groupPhone = (group.creditDetails?.customer_phone || group.customerReference || '')
-          .replace(/\D/g, '');
+        const groupPhone = (
+          group.creditDetails?.customer_phone ||
+          group.customerReference ||
+          ""
+        ).replace(/\D/g, "");
         if (targetPhone && groupPhone) return groupPhone === targetPhone;
         return group.customerName?.trim().toLocaleLowerCase() === targetName;
       })
@@ -1939,23 +2182,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   }, [allSaleGroups, customerHistoryTarget]);
 
   const totalCreditOutstanding = useMemo(
-    () => outstandingCreditSales.reduce((sum, sale) => sum + sale.outstanding_amount, 0),
-    [outstandingCreditSales]
+    () =>
+      outstandingCreditSales.reduce(
+        (sum, sale) => sum + sale.outstanding_amount,
+        0,
+      ),
+    [outstandingCreditSales],
   );
 
   const totalCreditValue = useMemo(
     () => currencyCreditSales.reduce((sum, sale) => sum + sale.total_amount, 0),
-    [currencyCreditSales]
+    [currencyCreditSales],
   );
 
   const totalCreditCollected = useMemo(
     () => currencyCreditSales.reduce((sum, sale) => sum + sale.paid_amount, 0),
-    [currencyCreditSales]
+    [currencyCreditSales],
   );
 
   const totalUnits = useMemo(
     () => completedGroups.reduce((sum, group) => sum + group.totalQuantity, 0),
-    [completedGroups]
+    [completedGroups],
   );
 
   const filteredGroups = useMemo(() => {
@@ -1964,18 +2211,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     return periodGroups.filter((group) => {
       const searchable = [
         group.reference,
-        group.transactionId ?? '',
-        group.customerName ?? '',
-        group.customerReference ?? '',
+        group.transactionId ?? "",
+        group.customerName ?? "",
+        group.customerReference ?? "",
         ...group.productNames,
       ]
-        .join(' ')
+        .join(" ")
         .toLowerCase();
 
       const matchesSearch = !query || searchable.includes(query);
       const matchesStatus =
-        statusFilter === 'All statuses' ||
-        getDisplaySaleStatus(group).toLowerCase() === statusFilter.toLowerCase();
+        statusFilter === "All statuses" ||
+        getDisplaySaleStatus(group).toLowerCase() ===
+          statusFilter.toLowerCase();
 
       return matchesSearch && matchesStatus;
     });
@@ -2024,8 +2272,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       return {
         key: getDateKey(date),
-        day: new Intl.DateTimeFormat('en-NG', {
-          weekday: 'short',
+        day: new Intl.DateTimeFormat("en-NG", {
+          weekday: "short",
         }).format(date),
         amount: 0,
       };
@@ -2047,7 +2295,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         label: item.day,
         moneyIn: item.amount,
       })),
-    [dailySales]
+    [dailySales],
   );
 
   const statusCounts = useMemo(() => {
@@ -2065,7 +2313,6 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const completedCount = periodGroups.filter(isCompletedGroup).length;
 
-
   function refreshSales() {
     setOpenSaleMenu(null);
     setRefreshing(true);
@@ -2074,13 +2321,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   function revokeReceiptImage() {
     if (receiptImageUrl) URL.revokeObjectURL(receiptImageUrl);
-    setReceiptImageUrl('');
+    setReceiptImageUrl("");
     setReceiptBlob(null);
   }
 
   async function createReceiptPng(
     group: SaleGroup,
-    withWatermark: boolean
+    withWatermark: boolean,
   ): Promise<Blob> {
     const width = 1200;
     const left = 84;
@@ -2092,41 +2339,43 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     const detailsTop = tableTop + 78 + itemHeight + 62;
     const height = Math.max(1900, detailsTop + 900);
 
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
 
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext("2d");
     if (!context) {
-      throw new Error('Your browser could not create the invoice.');
+      throw new Error("Your browser could not create the invoice.");
     }
 
     const ctx = context;
-    const primary = '#064e3b';
-    const muted = '#64748b';
-    const ink = '#0f172a';
-    const line = '#e2e8f0';
-    const businessName = businessProfile.name || 'Your business';
-    const businessInitials = businessName
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join('')
-      .toUpperCase() || 'B';
+    const primary = "#064e3b";
+    const muted = "#64748b";
+    const ink = "#0f172a";
+    const line = "#e2e8f0";
+    const businessName = businessProfile.name || "Your business";
+    const businessInitials =
+      businessName
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0])
+        .join("")
+        .toUpperCase() || "B";
 
     let logo: HTMLImageElement | null = null;
     if (businessProfile.logoUrl) {
       try {
         logo = await new Promise<HTMLImageElement>((resolve, reject) => {
           const image = new Image();
-          image.crossOrigin = 'anonymous';
+          image.crossOrigin = "anonymous";
           image.onload = () => resolve(image);
-          image.onerror = () => reject(new Error('Business logo could not be loaded.'));
+          image.onerror = () =>
+            reject(new Error("Business logo could not be loaded."));
           image.src = businessProfile.logoUrl;
         });
       } catch (logoError) {
-        console.warn('Receipt business logo unavailable:', logoError);
+        console.warn("Receipt business logo unavailable:", logoError);
         logo = null;
       }
     }
@@ -2143,27 +2392,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           x + (size - drawWidth) / 2,
           y + (size - drawHeight) / 2,
           drawWidth,
-          drawHeight
+          drawHeight,
         );
       } else {
         ctx.fillStyle = primary;
         ctx.beginPath();
         ctx.roundRect(x, y, size, size, 18);
         ctx.fill();
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = "#ffffff";
         ctx.font = `700 ${Math.round(size * 0.34)}px Arial, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
         ctx.fillText(businessInitials, x + size / 2, y + size / 2 + 1);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
       }
       ctx.restore();
     };
 
-    ctx.fillStyle = '#eef2f0';
+    ctx.fillStyle = "#eef2f0";
     ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(36, 36, width - 72, height - 72);
 
     drawLogo(width / 2 - 190, height / 2 - 190, 380, 0.055);
@@ -2173,26 +2422,42 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     drawLogo(left, 92, 76, 1);
     ctx.fillStyle = ink;
-    ctx.font = '700 34px Arial, sans-serif';
+    ctx.font = "700 34px Arial, sans-serif";
     ctx.fillText(businessName.slice(0, 42), left + 98, 126);
 
     ctx.fillStyle = muted;
-    ctx.font = '18px Arial, sans-serif';
+    ctx.font = "18px Arial, sans-serif";
     let businessLineY = 160;
-    for (const value of [businessProfile.address, businessProfile.phone, businessProfile.email]) {
+    for (const value of [
+      businessProfile.address,
+      businessProfile.phone,
+      businessProfile.email,
+    ]) {
       if (!value) continue;
       ctx.fillText(value.slice(0, 72), left + 98, businessLineY);
       businessLineY += 26;
     }
 
-    ctx.textAlign = 'right';
+    ctx.textAlign = "right";
     ctx.fillStyle = primary;
-    ctx.font = '700 48px Arial, sans-serif';
-    ctx.fillText(group.isCreditSale && group.creditDetails?.status !== 'Paid' ? 'CREDIT SALE' : 'INVOICE', right, 112);
+    ctx.font = "700 48px Arial, sans-serif";
+    ctx.fillText(
+      group.isCreditSale && group.creditDetails?.status !== "Paid"
+        ? "CREDIT SALE"
+        : "INVOICE",
+      right,
+      112,
+    );
     ctx.fillStyle = muted;
-    ctx.font = '600 17px Arial, sans-serif';
-    ctx.fillText(group.isCreditSale && group.creditDetails?.status !== 'Paid' ? 'PAYMENT RECORD' : 'SALES RECEIPT', right, 146);
-    ctx.textAlign = 'left';
+    ctx.font = "600 17px Arial, sans-serif";
+    ctx.fillText(
+      group.isCreditSale && group.creditDetails?.status !== "Paid"
+        ? "PAYMENT RECORD"
+        : "SALES RECEIPT",
+      right,
+      146,
+    );
+    ctx.textAlign = "left";
 
     const headerBottom = Math.max(250, businessLineY + 30);
     ctx.strokeStyle = line;
@@ -2204,82 +2469,110 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     const metaY = headerBottom + 54;
     const meta = [
-      ['INVOICE / REFERENCE', group.reference],
-      ['ISSUE DATE', formatSaleDate(group.saleDate)],
-      ['SALE STATUS', getDisplaySaleStatus(group).toUpperCase()],
+      ["INVOICE / REFERENCE", group.reference],
+      ["ISSUE DATE", formatSaleDate(group.saleDate)],
+      ["SALE STATUS", getDisplaySaleStatus(group).toUpperCase()],
     ];
     const metaColumn = contentWidth / 3;
     meta.forEach(([label, value], index) => {
       const x = left + index * metaColumn;
       ctx.fillStyle = muted;
-      ctx.font = '600 15px Arial, sans-serif';
+      ctx.font = "600 15px Arial, sans-serif";
       ctx.fillText(label, x, metaY);
       ctx.fillStyle = ink;
-      ctx.font = '700 21px Arial, sans-serif';
+      ctx.font = "700 21px Arial, sans-serif";
       ctx.fillText(value.slice(0, 30), x, metaY + 34);
     });
 
     const partiesY = metaY + 110;
-    ctx.fillStyle = '#f8faf9';
+    ctx.fillStyle = "#f8faf9";
     ctx.fillRect(left, partiesY - 26, contentWidth, 150);
     ctx.fillStyle = muted;
-    ctx.font = '600 15px Arial, sans-serif';
-    ctx.fillText('BILLED BY', left + 22, partiesY + 4);
-    ctx.fillText('BILLED TO', left + contentWidth / 2 + 22, partiesY + 4);
+    ctx.font = "600 15px Arial, sans-serif";
+    ctx.fillText("BILLED BY", left + 22, partiesY + 4);
+    ctx.fillText("BILLED TO", left + contentWidth / 2 + 22, partiesY + 4);
     ctx.fillStyle = ink;
-    ctx.font = '700 21px Arial, sans-serif';
+    ctx.font = "700 21px Arial, sans-serif";
     ctx.fillText(businessName.slice(0, 40), left + 22, partiesY + 40);
-    ctx.fillText((group.customerName || 'Walk-in customer').slice(0, 40), left + contentWidth / 2 + 22, partiesY + 40);
+    ctx.fillText(
+      (group.customerName || "Walk-in customer").slice(0, 40),
+      left + contentWidth / 2 + 22,
+      partiesY + 40,
+    );
     ctx.fillStyle = muted;
-    ctx.font = '17px Arial, sans-serif';
-    ctx.fillText((businessProfile.email || businessProfile.phone || 'Business seller').slice(0, 48), left + 22, partiesY + 72);
+    ctx.font = "17px Arial, sans-serif";
+    ctx.fillText(
+      (
+        businessProfile.email ||
+        businessProfile.phone ||
+        "Business seller"
+      ).slice(0, 48),
+      left + 22,
+      partiesY + 72,
+    );
     const buyerDetail = group.isCreditSale
       ? group.creditDetails?.customer_phone
         ? `Phone: ${group.creditDetails.customer_phone}`
-        : 'Customer phone not added'
+        : "Customer phone not added"
       : group.customerReference
         ? `Reference: ${group.customerReference}`
-        : 'Customer';
-    ctx.fillText(buyerDetail.slice(0, 48), left + contentWidth / 2 + 22, partiesY + 72);
+        : "Customer";
+    ctx.fillText(
+      buyerDetail.slice(0, 48),
+      left + contentWidth / 2 + 22,
+      partiesY + 72,
+    );
 
     const itemsTop = partiesY + 206;
     ctx.fillStyle = ink;
-    ctx.font = '700 26px Arial, sans-serif';
-    ctx.fillText('Items and services', left, itemsTop);
+    ctx.font = "700 26px Arial, sans-serif";
+    ctx.fillText("Items and services", left, itemsTop);
 
     const tableY = itemsTop + 34;
     ctx.fillStyle = primary;
     ctx.fillRect(left, tableY, contentWidth, 58);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '600 16px Arial, sans-serif';
-    ctx.fillText('DESCRIPTION', left + 20, tableY + 36);
-    ctx.textAlign = 'right';
-    ctx.fillText('QTY', left + contentWidth * 0.59, tableY + 36);
-    ctx.fillText('UNIT PRICE', left + contentWidth * 0.79, tableY + 36);
-    ctx.fillText('AMOUNT', right - 20, tableY + 36);
-    ctx.textAlign = 'left';
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "600 16px Arial, sans-serif";
+    ctx.fillText("DESCRIPTION", left + 20, tableY + 36);
+    ctx.textAlign = "right";
+    ctx.fillText("QTY", left + contentWidth * 0.59, tableY + 36);
+    ctx.fillText("UNIT PRICE", left + contentWidth * 0.79, tableY + 36);
+    ctx.fillText("AMOUNT", right - 20, tableY + 36);
+    ctx.textAlign = "left";
 
     let y = tableY + 58;
     group.items.forEach((item, index) => {
       if (index % 2 === 1) {
-        ctx.fillStyle = '#fbfcfb';
+        ctx.fillStyle = "#fbfcfb";
         ctx.fillRect(left, y, contentWidth, rowHeight);
       }
       ctx.fillStyle = ink;
-      ctx.font = '600 20px Arial, sans-serif';
+      ctx.font = "600 20px Arial, sans-serif";
       ctx.fillText(item.product_name.slice(0, 38), left + 20, y + 42);
       ctx.fillStyle = muted;
-      ctx.font = '15px Arial, sans-serif';
+      ctx.font = "15px Arial, sans-serif";
       ctx.fillText(`Line ${index + 1}`, left + 20, y + 68);
 
       ctx.fillStyle = ink;
-      ctx.font = '18px Arial, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(formatNumber(item.quantity), left + contentWidth * 0.59, y + 48);
-      ctx.fillText(formatCurrency(item.unit_price, item.currency), left + contentWidth * 0.79, y + 48);
-      ctx.font = '700 18px Arial, sans-serif';
-      ctx.fillText(formatCurrency(item.total_amount, item.currency), right - 20, y + 48);
-      ctx.textAlign = 'left';
+      ctx.font = "18px Arial, sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(
+        formatNumber(item.quantity),
+        left + contentWidth * 0.59,
+        y + 48,
+      );
+      ctx.fillText(
+        formatCurrency(item.unit_price, item.currency),
+        left + contentWidth * 0.79,
+        y + 48,
+      );
+      ctx.font = "700 18px Arial, sans-serif";
+      ctx.fillText(
+        formatCurrency(item.total_amount, item.currency),
+        right - 20,
+        y + 48,
+      );
+      ctx.textAlign = "left";
 
       ctx.strokeStyle = line;
       ctx.beginPath();
@@ -2291,73 +2584,123 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     y += 42;
     const totalBoxX = right - 420;
-    ctx.fillStyle = '#f8faf9';
+    ctx.fillStyle = "#f8faf9";
     ctx.fillRect(totalBoxX, y, 420, 142);
     ctx.fillStyle = muted;
-    ctx.font = '600 16px Arial, sans-serif';
-    ctx.fillText('TOTAL QUANTITY', totalBoxX + 24, y + 40);
-    ctx.textAlign = 'right';
+    ctx.font = "600 16px Arial, sans-serif";
+    ctx.fillText("TOTAL QUANTITY", totalBoxX + 24, y + 40);
+    ctx.textAlign = "right";
     ctx.fillStyle = ink;
-    ctx.font = '600 19px Arial, sans-serif';
+    ctx.font = "600 19px Arial, sans-serif";
     ctx.fillText(formatNumber(group.totalQuantity), right - 24, y + 40);
-    ctx.textAlign = 'left';
+    ctx.textAlign = "left";
     ctx.strokeStyle = line;
     ctx.beginPath();
     ctx.moveTo(totalBoxX + 24, y + 62);
     ctx.lineTo(right - 24, y + 62);
     ctx.stroke();
     ctx.fillStyle = primary;
-    ctx.font = '700 18px Arial, sans-serif';
-    ctx.fillText(group.isCreditSale ? 'SALE TOTAL' : 'TOTAL PAID', totalBoxX + 24, y + 108);
-    ctx.textAlign = 'right';
-    ctx.font = '700 29px Arial, sans-serif';
-    ctx.fillText(formatCurrency(group.totalAmount, group.currency), right - 24, y + 110);
-    ctx.textAlign = 'left';
+    ctx.font = "700 18px Arial, sans-serif";
+    ctx.fillText(
+      group.isCreditSale ? "SALE TOTAL" : "TOTAL PAID",
+      totalBoxX + 24,
+      y + 108,
+    );
+    ctx.textAlign = "right";
+    ctx.font = "700 29px Arial, sans-serif";
+    ctx.fillText(
+      formatCurrency(group.totalAmount, group.currency),
+      right - 24,
+      y + 110,
+    );
+    ctx.textAlign = "left";
 
     if (group.isCreditSale && group.creditDetails) {
       const credit = group.creditDetails;
       const creditY = y + 190;
-      ctx.fillStyle = '#fffbeb';
+      ctx.fillStyle = "#fffbeb";
       ctx.fillRect(left, creditY, contentWidth, 190);
-      ctx.fillStyle = '#92400e';
-      ctx.font = '700 20px Arial, sans-serif';
-      ctx.fillText(credit.status === 'Paid' ? 'Payment complete' : 'How payments are going', left + 24, creditY + 38);
+      ctx.fillStyle = "#92400e";
+      ctx.font = "700 20px Arial, sans-serif";
+      ctx.fillText(
+        credit.status === "Paid"
+          ? "Payment complete"
+          : "How payments are going",
+        left + 24,
+        creditY + 38,
+      );
       ctx.fillStyle = muted;
-      ctx.font = '600 16px Arial, sans-serif';
-      ctx.fillText('Sale amount', left + 24, creditY + 78);
-      ctx.fillText('Paid so far', left + 330, creditY + 78);
-      ctx.fillText('Still to pay', left + 650, creditY + 78);
+      ctx.font = "600 16px Arial, sans-serif";
+      ctx.fillText("Sale amount", left + 24, creditY + 78);
+      ctx.fillText("Paid so far", left + 330, creditY + 78);
+      ctx.fillText("Still to pay", left + 650, creditY + 78);
       ctx.fillStyle = ink;
-      ctx.font = '700 22px Arial, sans-serif';
-      ctx.fillText(formatCurrency(credit.total_amount, credit.currency), left + 24, creditY + 112);
-      ctx.fillStyle = '#047857';
-      ctx.fillText(formatCurrency(credit.paid_amount, credit.currency), left + 330, creditY + 112);
-      ctx.fillStyle = '#b45309';
-      ctx.fillText(formatCurrency(credit.outstanding_amount, credit.currency), left + 650, creditY + 112);
+      ctx.font = "700 22px Arial, sans-serif";
+      ctx.fillText(
+        formatCurrency(credit.total_amount, credit.currency),
+        left + 24,
+        creditY + 112,
+      );
+      ctx.fillStyle = "#047857";
+      ctx.fillText(
+        formatCurrency(credit.paid_amount, credit.currency),
+        left + 330,
+        creditY + 112,
+      );
+      ctx.fillStyle = "#b45309";
+      ctx.fillText(
+        formatCurrency(credit.outstanding_amount, credit.currency),
+        left + 650,
+        creditY + 112,
+      );
       ctx.fillStyle = muted;
-      ctx.font = '16px Arial, sans-serif';
-      ctx.fillText(`Cash received: ${formatCurrency(credit.paid_cash_amount, credit.currency)}`, left + 24, creditY + 154);
-      ctx.fillText(`Transfer received: ${formatCurrency(credit.paid_transfer_amount, credit.currency)}`, left + 430, creditY + 154);
-      ctx.fillText(`${credit.payment_count} payments received`, left + 24, creditY + 178);
+      ctx.font = "16px Arial, sans-serif";
+      ctx.fillText(
+        `Cash received: ${formatCurrency(credit.paid_cash_amount, credit.currency)}`,
+        left + 24,
+        creditY + 154,
+      );
+      ctx.fillText(
+        `Transfer received: ${formatCurrency(credit.paid_transfer_amount, credit.currency)}`,
+        left + 430,
+        creditY + 154,
+      );
+      ctx.fillText(
+        `${credit.payment_count} payments received`,
+        left + 24,
+        creditY + 178,
+      );
       y = creditY + 190;
     }
 
     const detailsY = y + 204;
     ctx.fillStyle = muted;
-    ctx.font = '600 15px Arial, sans-serif';
-    ctx.fillText('ADDITIONAL DETAILS', left, detailsY);
+    ctx.font = "600 15px Arial, sans-serif";
+    ctx.fillText("ADDITIONAL DETAILS", left, detailsY);
     ctx.fillStyle = ink;
-    ctx.font = '17px Arial, sans-serif';
+    ctx.font = "17px Arial, sans-serif";
     ctx.fillText(`Currency: ${group.currency}`, left, detailsY + 34);
-    ctx.fillText(`Sale date: ${formatSaleDate(group.saleDate)}`, left, detailsY + 64);
+    ctx.fillText(
+      `Sale date: ${formatSaleDate(group.saleDate)}`,
+      left,
+      detailsY + 64,
+    );
     if (group.isCreditSale && group.creditDetails?.customer_phone) {
-      ctx.fillText(`Customer phone: ${group.creditDetails.customer_phone.slice(0, 48)}`, left, detailsY + 94);
+      ctx.fillText(
+        `Customer phone: ${group.creditDetails.customer_phone.slice(0, 48)}`,
+        left,
+        detailsY + 94,
+      );
     } else if (group.customerReference && !group.isCreditSale) {
-      ctx.fillText(`Customer reference: ${group.customerReference.slice(0, 64)}`, left, detailsY + 94);
+      ctx.fillText(
+        `Customer reference: ${group.customerReference.slice(0, 64)}`,
+        left,
+        detailsY + 94,
+      );
     }
     if (group.notes) {
       ctx.fillStyle = muted;
-      ctx.font = '15px Arial, sans-serif';
+      ctx.font = "15px Arial, sans-serif";
       ctx.fillText(`Note: ${group.notes.slice(0, 100)}`, left, detailsY + 132);
     }
 
@@ -2368,26 +2711,26 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     ctx.lineTo(right, footerY - 28);
     ctx.stroke();
     ctx.fillStyle = muted;
-    ctx.font = '17px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Thank you for your patronage.', width / 2, footerY + 8);
+    ctx.font = "17px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Thank you for your patronage.", width / 2, footerY + 8);
     ctx.fillStyle = primary;
-    ctx.font = '700 18px Arial, sans-serif';
-    ctx.fillText('Recorded with Monietar', width / 2, footerY + 42);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '14px Arial, sans-serif';
-    ctx.fillText('monietar.com.ng', width / 2, footerY + 70);
-    ctx.textAlign = 'left';
+    ctx.font = "700 18px Arial, sans-serif";
+    ctx.fillText("Recorded with Monietar", width / 2, footerY + 42);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "14px Arial, sans-serif";
+    ctx.fillText("monietar.com.ng", width / 2, footerY + 70);
+    ctx.textAlign = "left";
 
     if (withWatermark) {
       ctx.save();
       ctx.translate(width / 2, height / 2);
       ctx.rotate(-Math.PI / 5);
       ctx.globalAlpha = 0.12;
-      ctx.fillStyle = '#64748b';
-      ctx.font = '900 100px Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('MONIETAR', 0, 0);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "900 100px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("MONIETAR", 0, 0);
       ctx.restore();
     }
 
@@ -2396,8 +2739,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         (blob) =>
           blob
             ? resolve(blob)
-            : reject(new Error('Could not render the invoice image.')),
-        'image/png'
+            : reject(new Error("Could not render the invoice image.")),
+        "image/png",
       );
     });
   }
@@ -2405,10 +2748,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   async function setReceiptImage(group: SaleGroup, unlocked: boolean) {
     revokeReceiptImage();
 
-    const blob = await createReceiptPng(
-      group,
-      !unlocked && !hasPaidPlan
-    );
+    const blob = await createReceiptPng(group, !unlocked && !hasPaidPlan);
 
     const url = URL.createObjectURL(blob);
     setReceiptBlob(blob);
@@ -2417,9 +2757,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   async function openReceipt(group: SaleGroup) {
     setReceiptSale(group);
-    setReceiptMessage('');
+    setReceiptMessage("");
     setReceiptUnlocked(hasPaidPlan);
-    setReceiptImageUrl('');
+    setReceiptImageUrl("");
     setReceiptBlob(null);
 
     let unlocked = hasPaidPlan;
@@ -2431,16 +2771,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       if (user) {
         const { data, error: entitlementError } = await supabase
-          .from('user_entitlements')
-          .select('id,metadata')
-          .eq('user_id', user.id)
-          .eq('entitlement_key', 'receipt_watermark_removal');
+          .from("user_entitlements")
+          .select("id,metadata")
+          .eq("user_id", user.id)
+          .eq("entitlement_key", "receipt_watermark_removal");
 
         if (entitlementError) {
-          console.error(
-            'Receipt entitlement lookup failed:',
-            entitlementError
-          );
+          console.error("Receipt entitlement lookup failed:", entitlementError);
         } else {
           unlocked = (data ?? []).some((entitlement: any) => {
             const metadata = entitlement.metadata ?? {};
@@ -2461,13 +2798,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setReceiptBlob(blob);
       setReceiptImageUrl(url);
     } catch (receiptError) {
-      setReceiptMessage(actionableError(receiptError, 'Unable to prepare this receipt.'));
+      setReceiptMessage(
+        actionableError(receiptError, "Unable to prepare this receipt."),
+      );
     }
   }
 
   function downloadReceiptBlob(blob: Blob, group: SaleGroup) {
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
+    const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `monietar-sales-receipt-${group.reference}.png`;
     document.body.appendChild(anchor);
@@ -2480,17 +2819,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     if (!receiptSale) return;
 
     setReceiptBusy(true);
-    setReceiptMessage('');
+    setReceiptMessage("");
 
     try {
       const blob = await createReceiptPng(
         receiptSale,
-        !receiptUnlocked && !hasPaidPlan
+        !receiptUnlocked && !hasPaidPlan,
       );
       downloadReceiptBlob(blob, receiptSale);
-      setReceiptMessage('Receipt image downloaded.');
+      setReceiptMessage("Receipt image downloaded.");
     } catch (downloadError) {
-      setReceiptMessage(actionableError(downloadError, 'Unable to download this receipt.'));
+      setReceiptMessage(
+        actionableError(downloadError, "Unable to download this receipt."),
+      );
     } finally {
       setReceiptBusy(false);
     }
@@ -2500,37 +2841,39 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     if (!receiptSale) return;
 
     setReceiptBusy(true);
-    setReceiptMessage('');
+    setReceiptMessage("");
 
     try {
       const blob = await createReceiptPng(
         receiptSale,
-        !receiptUnlocked && !hasPaidPlan
+        !receiptUnlocked && !hasPaidPlan,
       );
       const file = new File(
         [blob],
         `monietar-sales-receipt-${receiptSale.reference}.png`,
-        { type: 'image/png' }
+        { type: "image/png" },
       );
 
       if (navigator.share && navigator.canShare?.({ files: [file] })) {
         await navigator.share({
           files: [file],
-          title: 'Monietar sales receipt',
-          text: 'Purchase recorded with Monietar.',
+          title: "Monietar sales receipt",
+          text: "Purchase recorded with Monietar.",
         });
-        setReceiptMessage('Receipt shared.');
+        setReceiptMessage("Receipt shared.");
       } else {
         downloadReceiptBlob(blob, receiptSale);
         setReceiptMessage(
-          'Receipt image downloaded. You can now share it on WhatsApp or another app.'
+          "Receipt image downloaded. You can now share it on WhatsApp or another app.",
         );
       }
     } catch (shareError) {
-      if (shareError instanceof Error && shareError.name === 'AbortError') {
+      if (shareError instanceof Error && shareError.name === "AbortError") {
         return;
       }
-      setReceiptMessage(actionableError(shareError, 'Unable to share this receipt.'));
+      setReceiptMessage(
+        actionableError(shareError, "Unable to share this receipt."),
+      );
     } finally {
       setReceiptBusy(false);
     }
@@ -2539,12 +2882,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   async function handlePrintReceipt() {
     if (!receiptSale) return;
 
-    const printWindow = window.open('', '_blank', 'width=700,height=900');
+    const printWindow = window.open("", "_blank", "width=700,height=900");
 
     if (!printWindow) {
-      setReceiptMessage(
-        'Allow pop-ups to print or save this receipt as PDF.'
-      );
+      setReceiptMessage("Allow pop-ups to print or save this receipt as PDF.");
       return;
     }
 
@@ -2553,14 +2894,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     try {
       const blob = await createReceiptPng(
         receiptSale,
-        !receiptUnlocked && !hasPaidPlan
+        !receiptUnlocked && !hasPaidPlan,
       );
 
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () =>
-          reject(new Error('Could not prepare the receipt for printing.'));
+          reject(new Error("Could not prepare the receipt for printing."));
         reader.readAsDataURL(blob);
       });
 
@@ -2584,7 +2925,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       printWindow.document.close();
     } catch (printError) {
       printWindow.close();
-      setReceiptMessage(actionableError(printError, 'Unable to print this receipt.'));
+      setReceiptMessage(
+        actionableError(printError, "Unable to print this receipt."),
+      );
     } finally {
       setReceiptBusy(false);
     }
@@ -2592,27 +2935,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   function resetCheckout() {
     setCheckoutOpen(false);
-    setCheckoutError('');
+    setCheckoutError("");
     setCheckoutBusy(false);
     setAuthorizationType(null);
     setPendingPaymentReference(null);
-    setPin('');
-    setOtp('');
+    setPin("");
+    setOtp("");
     setCard(INITIAL_CARD);
     setBankTransferDetails(null);
   }
 
   async function verifyReceiptPayment(reference: string) {
-    const response = await fetch('/api/payments/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    const response = await fetch("/api/payments/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reference }),
     });
 
     const result = await response.json();
 
     if (!response.ok || !result.success) {
-      throw new Error(result.message || 'Unable to verify this payment.');
+      throw new Error(result.message || "Unable to verify this payment.");
     }
 
     if (!getVerifiedStatus(result)) {
@@ -2631,16 +2974,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     if (
       fulfilment &&
-      String(fulfilment.status ?? '').toLowerCase() !== 'completed'
+      String(fulfilment.status ?? "").toLowerCase() !== "completed"
     ) {
       throw new Error(
-        'Payment is confirmed, but the receipt entitlement is still being activated. Check again shortly.'
+        "Payment is confirmed, but the receipt entitlement is still being activated. Check again shortly.",
       );
     }
 
     if (!receiptSale?.transactionId) {
       throw new Error(
-        'This receipt does not have a linked purchase transaction and cannot be unlocked.'
+        "This receipt does not have a linked purchase transaction and cannot be unlocked.",
       );
     }
 
@@ -2649,14 +2992,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     } = await supabase.auth.getUser();
 
     if (!user) {
-      throw new Error('Your session has expired. Please sign in again.');
+      throw new Error("Your session has expired. Please sign in again.");
     }
 
     const { data: entitlements, error: entitlementError } = await supabase
-      .from('user_entitlements')
-      .select('id,metadata')
-      .eq('user_id', user.id)
-      .eq('entitlement_key', 'receipt_watermark_removal');
+      .from("user_entitlements")
+      .select("id,metadata")
+      .eq("user_id", user.id)
+      .eq("entitlement_key", "receipt_watermark_removal");
 
     if (entitlementError) throw entitlementError;
 
@@ -2670,7 +3013,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     if (!unlocked) {
       throw new Error(
-        'Payment was confirmed, but the receipt unlock is not yet available. Please check again shortly.'
+        "Payment was confirmed, but the receipt unlock is not yet available. Please check again shortly.",
       );
     }
 
@@ -2681,36 +3024,33 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     setReceiptBlob(blob);
     setReceiptImageUrl(url);
 
-    setReceiptMessage('Payment confirmed. This receipt is now watermark-free.');
+    setReceiptMessage("Payment confirmed. This receipt is now watermark-free.");
     resetCheckout();
 
     return true;
   }
 
-  async function handleCardPaymentResponse(
-    payment: any,
-    reference: string
-  ) {
+  async function handleCardPaymentResponse(payment: any, reference: string) {
     const actionType = getActionType(payment);
 
-    if (actionType.includes('requires_pin') || actionType === 'pin') {
-      setAuthorizationType('pin');
+    if (actionType.includes("requires_pin") || actionType === "pin") {
+      setAuthorizationType("pin");
       setCheckoutOpen(true);
       return;
     }
 
-    if (actionType.includes('requires_otp') || actionType === 'otp') {
-      setAuthorizationType('otp');
+    if (actionType.includes("requires_otp") || actionType === "otp") {
+      setAuthorizationType("otp");
       setCheckoutOpen(true);
       return;
     }
 
     if (
-      actionType.includes('requires_additional_fields') ||
-      actionType === 'authorize'
+      actionType.includes("requires_additional_fields") ||
+      actionType === "authorize"
     ) {
       throw new Error(
-        'The payment provider requires another authorization step that could not be identified. The payment remains pending.'
+        "The payment provider requires another authorization step that could not be identified. The payment remains pending.",
       );
     }
 
@@ -2733,14 +3073,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   async function startReceiptCheckout() {
     if (!receiptSale?.transactionId) {
       setCheckoutError(
-        'This receipt cannot be unlocked because it has no linked purchase transaction.'
+        "This receipt cannot be unlocked because it has no linked purchase transaction.",
       );
       return;
     }
 
-    if (paymentMethod === 'bank_transfer' && receiptSale.currency !== 'NGN') {
+    if (paymentMethod === "bank_transfer" && receiptSale.currency !== "NGN") {
       setCheckoutError(
-        'Bank transfer is currently available for NGN receipts only. Select card to pay in XOF.'
+        "Bank transfer is currently available for NGN receipts only. Select card to pay in XOF.",
       );
       return;
     }
@@ -2755,39 +3095,39 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     ];
 
     if (required.some((value) => !value.trim())) {
-      setCheckoutError('Complete the required billing details.');
+      setCheckoutError("Complete the required billing details.");
       return;
     }
 
     setCheckoutBusy(true);
-    setCheckoutError('');
+    setCheckoutError("");
     setBankTransferDetails(null);
 
     try {
-      let paymentMethodPayload: any = { type: 'bank_transfer' };
+      let paymentMethodPayload: any = { type: "bank_transfer" };
 
-      if (paymentMethod === 'card') {
-        const cardNumber = card.number.replace(/\D/g, '');
-        const expiryMonth = card.expiryMonth.trim().padStart(2, '0');
+      if (paymentMethod === "card") {
+        const cardNumber = card.number.replace(/\D/g, "");
+        const expiryMonth = card.expiryMonth.trim().padStart(2, "0");
         const rawYear = card.expiryYear.trim();
         const expiryYear =
-          rawYear.length === 4 ? rawYear.slice(-2) : rawYear.padStart(2, '0');
-        const cvv = card.cvv.replace(/\D/g, '');
+          rawYear.length === 4 ? rawYear.slice(-2) : rawYear.padStart(2, "0");
+        const cvv = card.cvv.replace(/\D/g, "");
 
         if (cardNumber.length < 12 || cardNumber.length > 19) {
-          throw new Error('Enter a valid card number.');
+          throw new Error("Enter a valid card number.");
         }
 
         if (!/^(0[1-9]|1[0-2])$/.test(expiryMonth)) {
-          throw new Error('Enter a valid card expiry month.');
+          throw new Error("Enter a valid card expiry month.");
         }
 
         if (!/^\d{2}$/.test(expiryYear)) {
-          throw new Error('Enter a valid card expiry year.');
+          throw new Error("Enter a valid card expiry year.");
         }
 
         if (!/^\d{3,4}$/.test(cvv)) {
-          throw new Error('Enter a valid card CVV.');
+          throw new Error("Enter a valid card CVV.");
         }
 
         const nonce = generatePaymentNonce();
@@ -2805,7 +3145,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         ]);
 
         paymentMethodPayload = {
-          type: 'card',
+          type: "card",
           card: {
             nonce,
             encrypted_card_number: encryptedCardNumber,
@@ -2816,12 +3156,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         };
       }
 
-      const response = await fetch('/api/payments/initialize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const response = await fetch("/api/payments/initialize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          productType: 'receipt_export',
-          productCode: 'receipt_watermark_removal',
+          productType: "receipt_export",
+          productCode: "receipt_watermark_removal",
           currency: receiptSale.currency,
           quantity: 1,
           receiptTransactionId: receiptSale.transactionId,
@@ -2834,12 +3174,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               line1: checkoutCustomer.address.trim(),
               city: checkoutCustomer.city.trim(),
               state: checkoutCustomer.state.trim(),
-              postal_code: '000000',
-              country: 'NG',
+              postal_code: "000000",
+              country: "NG",
             },
             phone: {
-              country_code: '+234',
-              number: checkoutCustomer.phone.replace(/\D/g, ''),
+              country_code: "+234",
+              number: checkoutCustomer.phone.replace(/\D/g, ""),
             },
           },
           paymentMethod: paymentMethodPayload,
@@ -2849,28 +3189,26 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.message || 'Unable to initialize payment.');
+        throw new Error(result.message || "Unable to initialize payment.");
       }
 
       const payment = result.payment;
 
       if (!payment) {
-        throw new Error(
-          'The payment service returned an incomplete response.'
-        );
+        throw new Error("The payment service returned an incomplete response.");
       }
 
       const reference = payment.reference ?? result.reference ?? null;
 
       if (!reference) {
         throw new Error(
-          'The payment service did not return a payment reference.'
+          "The payment service did not return a payment reference.",
         );
       }
 
       setPendingPaymentReference(String(reference));
 
-      if (paymentMethod === 'bank_transfer') {
+      if (paymentMethod === "bank_transfer") {
         const details = getBankTransferDetails(payment);
 
         const accountNumber =
@@ -2887,7 +3225,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
         if (!accountNumber || !bankName) {
           throw new Error(
-            'The payment service did not return complete bank account details. Do not transfer money yet.'
+            "The payment service did not return complete bank account details. Do not transfer money yet.",
           );
         }
 
@@ -2895,7 +3233,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           amount: details?.amount ?? payment.amount ?? 100,
           bankName: String(bankName),
           accountName: String(
-            details?.account_name ?? details?.accountName ?? ''
+            details?.account_name ?? details?.accountName ?? "",
           ),
           accountNumber: String(accountNumber),
           expiry:
@@ -2904,7 +3242,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             details?.expires_at ??
             null,
           instructions:
-            details?.note ?? details?.instructions ?? details?.instruction ?? null,
+            details?.note ??
+            details?.instructions ??
+            details?.instruction ??
+            null,
         });
 
         setAuthorizationType(null);
@@ -2913,7 +3254,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       await handleCardPaymentResponse(payment, String(reference));
     } catch (paymentError) {
-      setCheckoutError(actionableError(paymentError, 'Unable to start payment.'));
+      setCheckoutError(
+        actionableError(paymentError, "Unable to start payment."),
+      );
     } finally {
       setCheckoutBusy(false);
     }
@@ -2921,28 +3264,28 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   async function submitCardAuthorization() {
     if (!pendingPaymentReference || !authorizationType) {
-      setCheckoutError('The payment authorization session is missing.');
+      setCheckoutError("The payment authorization session is missing.");
       return;
     }
 
     setCheckoutBusy(true);
-    setCheckoutError('');
+    setCheckoutError("");
 
     try {
       let authorization: any;
 
-      if (authorizationType === 'pin') {
-        const normalizedPin = pin.replace(/\D/g, '');
+      if (authorizationType === "pin") {
+        const normalizedPin = pin.replace(/\D/g, "");
 
         if (!/^\d{4,6}$/.test(normalizedPin)) {
-          throw new Error('Enter a valid card PIN.');
+          throw new Error("Enter a valid card PIN.");
         }
 
         const nonce = generatePaymentNonce();
         const encryptedPin = await encryptPaymentValue(normalizedPin, nonce);
 
         authorization = {
-          type: 'pin',
+          type: "pin",
           pin: {
             nonce,
             encrypted_pin: encryptedPin,
@@ -2952,18 +3295,18 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         const normalizedOtp = otp.trim();
 
         if (!/^\d{4,8}$/.test(normalizedOtp)) {
-          throw new Error('Enter a valid OTP.');
+          throw new Error("Enter a valid OTP.");
         }
 
         authorization = {
-          type: 'otp',
+          type: "otp",
           otp: { code: normalizedOtp },
         };
       }
 
-      const response = await fetch('/api/payments/authorize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const response = await fetch("/api/payments/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           reference: pendingPaymentReference,
           authorization,
@@ -2974,32 +3317,32 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       if (!response.ok || !result.success) {
         throw new Error(
-          result.message || 'Card authorization could not be completed.'
+          result.message || "Card authorization could not be completed.",
         );
       }
 
-      setPin('');
-      setOtp('');
+      setPin("");
+      setOtp("");
 
       const payment =
         result.payment ?? result.data?.payment ?? result.data ?? result;
 
       const authorizationResponse = {
         ...result,
-        ...(result.data && typeof result.data === 'object'
-          ? result.data
-          : {}),
-        ...(payment && typeof payment === 'object' ? payment : {}),
+        ...(result.data && typeof result.data === "object" ? result.data : {}),
+        ...(payment && typeof payment === "object" ? payment : {}),
         payment,
         data: result.data,
       };
 
       await handleCardPaymentResponse(
         authorizationResponse,
-        pendingPaymentReference
+        pendingPaymentReference,
       );
     } catch (authorizationError) {
-      setCheckoutError(actionableError(authorizationError, 'Card authorization failed.'));
+      setCheckoutError(
+        actionableError(authorizationError, "Card authorization failed."),
+      );
     } finally {
       setCheckoutBusy(false);
     }
@@ -3009,18 +3352,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     if (!pendingPaymentReference) return;
 
     setCheckoutBusy(true);
-    setCheckoutError('');
+    setCheckoutError("");
 
     try {
       const verified = await verifyReceiptPayment(pendingPaymentReference);
 
       if (!verified) {
         setCheckoutError(
-          'Your payment is not yet confirmed. Check again shortly after completing the transfer.'
+          "Your payment is not yet confirmed. Check again shortly after completing the transfer.",
         );
       }
     } catch (verificationError) {
-      setCheckoutError(actionableError(verificationError, 'Unable to verify this payment.'));
+      setCheckoutError(
+        actionableError(verificationError, "Unable to verify this payment."),
+      );
     } finally {
       setCheckoutBusy(false);
     }
@@ -3029,24 +3374,44 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   async function submitCreditPayment() {
     if (!paymentTarget) return;
     setPaymentBusy(true);
-    setPaymentError('');
+    setPaymentError("");
     try {
       const cash = Number(paymentCashAmount || 0);
       const transfer = Number(paymentTransferAmount || 0);
-      if (!Number.isFinite(cash) || !Number.isFinite(transfer) || cash < 0 || transfer < 0 || cash + transfer <= 0) throw new Error('Enter a valid payment amount.');
-      if (Math.round((cash + transfer) * 100) > Math.round(paymentTarget.outstanding_amount * 100)) throw new Error('This payment is more than the amount still owed.');
-      if (cash > 0 && !paymentCashVaultId) throw new Error('Select the Cash Vault receiving the cash.');
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.user || !businessId) throw new Error('Sign in and choose your business before recording a payment.');
-      const creditSaleIsWaiting = pendingOfflineEntries.some((entry) => entry.kind === 'credit_sale' && entry.id === paymentTarget.id);
+      if (
+        !Number.isFinite(cash) ||
+        !Number.isFinite(transfer) ||
+        cash < 0 ||
+        transfer < 0 ||
+        cash + transfer <= 0
+      )
+        throw new Error("Enter a valid payment amount.");
+      if (
+        Math.round((cash + transfer) * 100) >
+        Math.round(paymentTarget.outstanding_amount * 100)
+      )
+        throw new Error("This payment is more than the amount still owed.");
+      if (cash > 0 && !paymentCashVaultId)
+        throw new Error("Select the Cash Vault receiving the cash.");
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.user || !businessId)
+        throw new Error(
+          "Sign in and choose your business before recording a payment.",
+        );
+      const creditSaleIsWaiting = pendingOfflineEntries.some(
+        (entry) =>
+          entry.kind === "credit_sale" && entry.id === paymentTarget.id,
+      );
       const entry: OfflineEntry = {
         id: paymentIdempotencyKey || crypto.randomUUID(),
         userId: session.user.id,
         businessId,
-        kind: 'credit_payment',
+        kind: "credit_payment",
         recordedAt: new Date().toISOString(),
         businessDate: getDateKey(new Date()),
-        status: 'waiting',
+        status: "waiting",
         payload: {
           credit_sale_id: creditSaleIsWaiting ? null : paymentTarget.id,
           credit_sale_entry_id: creditSaleIsWaiting ? paymentTarget.id : null,
@@ -3068,11 +3433,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       await enqueueOfflineEntry(entry);
       setPaymentTarget(null);
       await offlineQueue.refresh();
-      if (navigator.onLine) await syncOfflineEntries(session.user.id, businessId);
+      if (navigator.onLine)
+        await syncOfflineEntries(session.user.id, businessId);
       await offlineQueue.refresh();
       await loadSales(true);
     } catch (e) {
-      setPaymentError(actionableError(e, 'We could not save this payment on this phone.'));
+      setPaymentError(
+        actionableError(e, "We could not save this payment on this phone."),
+      );
     } finally {
       setPaymentBusy(false);
     }
@@ -3080,36 +3448,46 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   async function submitSaleReversal() {
     const correctAmount = Number(saleCorrectAmount);
-    if (!saleReversalTarget || !Number.isFinite(correctAmount) || correctAmount < 0 || !saleReversalReason.trim()) {
-      setSaleReversalError('Enter zero or the correct amount, and say why you are changing it.');
+    if (
+      !saleReversalTarget ||
+      !Number.isFinite(correctAmount) ||
+      correctAmount < 0 ||
+      !saleReversalReason.trim()
+    ) {
+      setSaleReversalError(
+        "Enter zero or the correct amount, and say why you are changing it.",
+      );
       return;
     }
     setSaleReversalBusy(true);
-    setSaleReversalError('');
+    setSaleReversalError("");
     try {
       const { data, error: rpcError } = saleReversalTarget.isCreditSale
-        ? await supabase.rpc('correct_credit_sale_amount', {
+        ? await supabase.rpc("correct_credit_sale_amount", {
             p_credit_sale_id: saleReversalTarget.creditSaleId,
             p_correct_amount: correctAmount,
             p_reason: saleReversalReason.trim(),
             p_idempotency_key: saleReversalKey,
           })
-        : await supabase.rpc('correct_transaction_entry', {
+        : await supabase.rpc("correct_transaction_entry", {
             p_transaction_id: saleReversalTarget.transactionId,
             p_correct_amount: correctAmount,
             p_reason: saleReversalReason.trim(),
             p_idempotency_key: saleReversalKey,
           });
       if (rpcError) throw rpcError;
-      if (!data?.success) throw new Error(data?.message || 'The sale was not corrected.');
+      if (!data?.success)
+        throw new Error(data?.message || "The sale was not corrected.");
       setSaleReversalTarget(null);
-      setSaleCorrectAmount('');
-      setSaleReversalReason('');
-      setSaleReversalKey('');
+      setSaleCorrectAmount("");
+      setSaleReversalReason("");
+      setSaleReversalKey("");
       setSelectedSale(null);
       await loadSales(true);
     } catch (error) {
-      setSaleReversalError(actionableError(error, 'The sale was not corrected.'));
+      setSaleReversalError(
+        actionableError(error, "The sale was not corrected."),
+      );
     } finally {
       setSaleReversalBusy(false);
     }
@@ -3118,8 +3496,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   function openSaleCorrection(group: SaleGroup, amount: number) {
     setSaleReversalTarget(group);
     setSaleCorrectAmount(String(amount));
-    setSaleReversalReason('');
-    setSaleReversalError('');
+    setSaleReversalReason("");
+    setSaleReversalError("");
     setSaleReversalKey(crypto.randomUUID());
   }
   return (
@@ -3137,11 +3515,11 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               Record sales and see what is moving across your business.
             </p>
             <p className="mt-2 text-xs text-gray-500">
-              Reporting in{' '}
+              Reporting in{" "}
               <span className="font-semibold text-gray-700">
                 {selectedCurrency}
-              </span>.
-              NGN and XOF sales are kept separate.
+              </span>
+              . NGN and XOF sales are kept separate.
             </p>
           </div>
 
@@ -3154,12 +3532,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             >
               <RefreshCw
                 size={16}
-                className={loading || refreshing ? 'animate-spin' : ''}
+                className={loading || refreshing ? "animate-spin" : ""}
               />
               Refresh
             </button>
 
-            <div className="flex h-11 border border-gray-200 bg-white" role="group">
+            <div
+              className="flex h-11 border border-gray-200 bg-white"
+              role="group"
+            >
               {SUPPORTED_CURRENCIES.map((currency) => (
                 <button
                   key={currency}
@@ -3168,8 +3549,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   aria-pressed={selectedCurrency === currency}
                   className={`min-w-[58px] px-3 text-xs font-semibold transition ${
                     selectedCurrency === currency
-                      ? 'bg-emerald-900 text-white'
-                      : 'text-gray-600 hover:bg-gray-50'
+                      ? "bg-emerald-900 text-white"
+                      : "text-gray-600 hover:bg-gray-50"
                   }`}
                 >
                   {currency}
@@ -3216,7 +3597,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           entries={offlineQueue.entries}
           isOnline={offlineQueue.isOnline}
           syncing={offlineQueue.syncing}
-          onRetry={() => { void offlineQueue.syncNow(); }}
+          onRetry={() => {
+            void offlineQueue.syncNow();
+          }}
         />
 
         {error && (
@@ -3239,25 +3622,34 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         <div className="mb-8 grid grid-cols-1 border border-gray-200 bg-white sm:grid-cols-2 xl:grid-cols-3">
           <Metric
             label="Sales revenue"
-            value={loading ? '...' : formatCurrency(revenue, selectedCurrency)}
+            value={loading ? "..." : formatCurrency(revenue, selectedCurrency)}
             icon={<CircleDollarSign size={18} />}
             description={`${period.toLowerCase()} completed ${selectedCurrency} sales`}
           />
           <Metric
             label="Profit / loss"
-            value={loading
-              ? '...'
-              : grossProfitSummary.missingCostLines > 0
-                ? 'Not enough cost info'
-                : formatCurrency(grossProfitSummary.grossProfit, selectedCurrency)}
+            value={
+              loading
+                ? "..."
+                : grossProfitSummary.missingCostLines > 0
+                  ? "Not enough cost info"
+                  : formatCurrency(
+                      grossProfitSummary.grossProfit,
+                      selectedCurrency,
+                    )
+            }
             icon={<TrendingUp size={18} />}
-            description={grossProfitSummary.missingCostLines > 0
-              ? `${formatCurrency(revenue, selectedCurrency)} sales; ${grossProfitSummary.missingCostLines} sale item(s) need a saved cost price.`
-              : `${formatCurrency(revenue, selectedCurrency)} sales minus ${formatCurrency(grossProfitSummary.productCosts, selectedCurrency)} product costs. Before other business spending.`}
+            description={
+              grossProfitSummary.missingCostLines > 0
+                ? `${formatCurrency(revenue, selectedCurrency)} sales; ${grossProfitSummary.missingCostLines} sale item(s) need a saved cost price.`
+                : `${formatCurrency(revenue, selectedCurrency)} sales minus ${formatCurrency(grossProfitSummary.productCosts, selectedCurrency)} product costs. Before other business spending.`
+            }
           />
           <Metric
             label="Average sale"
-            value={loading ? '...' : formatCurrency(averageSale, selectedCurrency)}
+            value={
+              loading ? "..." : formatCurrency(averageSale, selectedCurrency)
+            }
             icon={<TrendingUp size={18} />}
             description="Average completed purchase"
           />
@@ -3268,88 +3660,247 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             <section className="border border-gray-200 bg-white">
               <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900">Who owes me</p>
-                  <p className="mt-1 text-xs text-gray-500">See what each customer still needs to pay.</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    Who owes me
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    See what each customer still needs to pay.
+                  </p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-xs text-gray-500">Total still owed</p>
-                  <p className="text-lg font-semibold tracking-tight text-amber-700">{formatCurrency(totalCreditOutstanding, selectedCurrency)}</p>
+                  <p className="text-lg font-semibold tracking-tight text-amber-700">
+                    {formatCurrency(totalCreditOutstanding, selectedCurrency)}
+                  </p>
                 </div>
               </div>
               <div className="grid grid-cols-1 divide-y divide-gray-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Total credit sales</p><p className="mt-1 text-lg font-semibold text-gray-950">{formatCurrency(totalCreditValue, selectedCurrency)}</p></div>
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Paid so far</p><p className="mt-1 text-lg font-semibold text-emerald-800">{formatCurrency(totalCreditCollected, selectedCurrency)}</p></div>
-                <div className="px-5 py-4"><p className="text-xs text-gray-500">Customers who still owe</p><p className="mt-1 text-lg font-semibold text-gray-950">{customersWhoOwe.length}</p></div>
+                <div className="px-5 py-4">
+                  <p className="text-xs text-gray-500">Total credit sales</p>
+                  <p className="mt-1 text-lg font-semibold text-gray-950">
+                    {formatCurrency(totalCreditValue, selectedCurrency)}
+                  </p>
+                </div>
+                <div className="px-5 py-4">
+                  <p className="text-xs text-gray-500">Paid so far</p>
+                  <p className="mt-1 text-lg font-semibold text-emerald-800">
+                    {formatCurrency(totalCreditCollected, selectedCurrency)}
+                  </p>
+                </div>
+                <div className="px-5 py-4">
+                  <p className="text-xs text-gray-500">
+                    Customers who still owe
+                  </p>
+                  <p className="mt-1 text-lg font-semibold text-gray-950">
+                    {customersWhoOwe.length}
+                  </p>
+                </div>
               </div>
               {customersWhoOwe.length === 0 ? (
                 <div className="px-5 py-8 text-center">
                   <CreditCard size={22} className="mx-auto text-gray-300" />
-                  <p className="mt-3 text-sm font-medium text-gray-800">Nobody owes you in {selectedCurrency} right now</p>
-                  <p className="mt-1 text-xs text-gray-500">Each customer's sale, payments so far, and amount left to pay appear here.</p>
+                  <p className="mt-3 text-sm font-medium text-gray-800">
+                    Nobody owes you in {selectedCurrency} right now
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    Each customer's sale, payments so far, and amount left to
+                    pay appear here.
+                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[620px]">
-                    <thead><tr className="border-b border-gray-200 bg-[#fafafa] text-left">
-                      <th className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Customer</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Credit sales</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Paid</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Still to pay</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Sales</th>
-                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Action</th>
-                    </tr></thead>
-                    <tbody>{customersWhoOwe.slice(0, 8).map((customer) => {
-                      return <tr key={customer.key} className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]">
-                        <td className="px-5 py-4"><p className="text-sm font-medium text-gray-900">{customer.name}</p><p className="mt-1 text-xs text-gray-400">{customer.phone || 'Customer'}</p></td>
-                        <td className="px-4 py-4 text-sm text-gray-700">{formatCurrency(customer.total_amount, selectedCurrency)}</td>
-                        <td className="px-4 py-4 text-sm font-medium text-emerald-800">{formatCurrency(customer.paid_amount, selectedCurrency)}</td>
-                        <td className="px-4 py-4 text-sm font-semibold text-gray-900">{formatCurrency(customer.outstanding_amount, selectedCurrency)}</td>
-                        <td className="px-4 py-4 text-sm text-gray-500">{customer.sale_count}</td>
-                        <td className="px-4 py-4"><button type="button" onClick={() => setCustomerHistoryTarget(customer)} className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">View history</button></td>
-                      </tr>;
-                    })}</tbody>
+                    <thead>
+                      <tr className="border-b border-gray-200 bg-[#fafafa] text-left">
+                        <th className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Customer
+                        </th>
+                        <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Credit sales
+                        </th>
+                        <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Paid
+                        </th>
+                        <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Still to pay
+                        </th>
+                        <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Sales
+                        </th>
+                        <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Action
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {customersWhoOwe.slice(0, 8).map((customer) => {
+                        return (
+                          <tr
+                            key={customer.key}
+                            className="border-b border-gray-100 last:border-0 hover:bg-[#fafafa]"
+                          >
+                            <td className="px-5 py-4">
+                              <p className="text-sm font-medium text-gray-900">
+                                {customer.name}
+                              </p>
+                              <p className="mt-1 text-xs text-gray-400">
+                                {customer.phone || "Customer"}
+                              </p>
+                            </td>
+                            <td className="px-4 py-4 text-sm text-gray-700">
+                              {formatCurrency(
+                                customer.total_amount,
+                                selectedCurrency,
+                              )}
+                            </td>
+                            <td className="px-4 py-4 text-sm font-medium text-emerald-800">
+                              {formatCurrency(
+                                customer.paid_amount,
+                                selectedCurrency,
+                              )}
+                            </td>
+                            <td className="px-4 py-4 text-sm font-semibold text-gray-900">
+                              {formatCurrency(
+                                customer.outstanding_amount,
+                                selectedCurrency,
+                              )}
+                            </td>
+                            <td className="px-4 py-4 text-sm text-gray-500">
+                              {customer.sale_count}
+                            </td>
+                            <td className="px-4 py-4">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCustomerHistoryTarget(customer)
+                                }
+                                className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                              >
+                                View history
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
                   </table>
-                  {customersWhoOwe.length > 8 && <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500">Showing 8 of {customersWhoOwe.length} customers who still owe.</p>}
+                  {customersWhoOwe.length > 8 && (
+                    <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500">
+                      Showing 8 of {customersWhoOwe.length} customers who still
+                      owe.
+                    </p>
+                  )}
                 </div>
               )}
             </section>
 
             {customerHistoryTarget && (
-              <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="customer-history-title">
+              <div
+                className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="customer-history-title"
+              >
                 <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto border border-gray-200 bg-white shadow-xl">
                   <div className="sticky top-0 flex items-center justify-between border-b border-gray-200 bg-white px-5 py-4">
                     <div>
-                      <h2 id="customer-history-title" className="text-lg font-semibold text-gray-950">Customer history</h2>
-                      <p className="mt-1 text-sm text-gray-600">{customerHistoryTarget.name}</p>
+                      <h2
+                        id="customer-history-title"
+                        className="text-lg font-semibold text-gray-950"
+                      >
+                        Customer history
+                      </h2>
+                      <p className="mt-1 text-sm text-gray-600">
+                        {customerHistoryTarget.name}
+                      </p>
                     </div>
-                    <button type="button" onClick={() => setCustomerHistoryTarget(null)} aria-label="Close customer history" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+                    <button
+                      type="button"
+                      onClick={() => setCustomerHistoryTarget(null)}
+                      aria-label="Close customer history"
+                      className="p-1 text-gray-500 hover:bg-gray-100"
+                    >
+                      <X size={18} />
+                    </button>
                   </div>
                   {customerHistoryGroups.length === 0 ? (
-                    <p className="px-5 py-8 text-center text-sm text-gray-500">No sales found for this customer in {selectedCurrency}.</p>
+                    <p className="px-5 py-8 text-center text-sm text-gray-500">
+                      No sales found for this customer in {selectedCurrency}.
+                    </p>
                   ) : (
                     <div className="divide-y divide-gray-100">
                       {customerHistoryGroups.map((group) => {
                         const credit = group.creditDetails;
                         const displayStatus = getDisplaySaleStatus(group);
-                        const overdue = displayStatus === 'Overdue';
+                        const overdue = displayStatus === "Overdue";
 
                         return (
-                          <div key={group.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                          <div
+                            key={group.id}
+                            className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                          >
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-gray-900">{group.productNames.join(', ')}</p>
-                              <p className="mt-1 text-xs text-gray-500">{formatSaleDate(group.saleDate)} · {group.isCreditSale ? 'Credit sale' : 'Paid sale'}</p>
-                              <p className="mt-1 text-xs text-gray-600">
-                                Sale {formatCurrency(group.totalAmount, group.currency)}
-                                {credit ? ` · Paid ${formatCurrency(credit.paid_amount, credit.currency)} · Still to pay ${formatCurrency(credit.outstanding_amount, credit.currency)}` : ''}
+                              <p className="truncate text-sm font-medium text-gray-900">
+                                {group.productNames.join(", ")}
                               </p>
-                              {credit?.due_date && <p className={`mt-1 text-xs ${overdue ? 'font-medium text-red-700' : 'text-gray-500'}`}>Pay by {formatSaleDate(credit.due_date)}{overdue ? ' · Overdue' : ''}</p>}
+                              <p className="mt-1 text-xs text-gray-500">
+                                {formatSaleDate(group.saleDate)} ·{" "}
+                                {group.isCreditSale
+                                  ? "Credit sale"
+                                  : "Paid sale"}
+                              </p>
+                              <p className="mt-1 text-xs text-gray-600">
+                                Sale{" "}
+                                {formatCurrency(
+                                  group.totalAmount,
+                                  group.currency,
+                                )}
+                                {credit
+                                  ? ` · Paid ${formatCurrency(credit.paid_amount, credit.currency)} · Still to pay ${formatCurrency(credit.outstanding_amount, credit.currency)}`
+                                  : ""}
+                              </p>
+                              {credit?.due_date && (
+                                <p
+                                  className={`mt-1 text-xs ${overdue ? "font-medium text-red-700" : "text-gray-500"}`}
+                                >
+                                  Pay by {formatSaleDate(credit.due_date)}
+                                  {overdue ? " · Overdue" : ""}
+                                </p>
+                              )}
                             </div>
                             <div className="flex flex-wrap gap-2">
-                              <span className={`inline-flex items-center border px-2 py-1 text-[11px] font-medium ${getStatusClasses(displayStatus)}`}>{displayStatus}</span>
-                              {credit && credit.outstanding_amount > 0 && canCreateSales && (
-                                <button type="button" onClick={() => { setPaymentTarget(credit); setPaymentIdempotencyKey(crypto.randomUUID()); setPaymentCashVaultId(''); setPaymentCashAmount('0'); setPaymentTransferAmount('0'); setPaymentError(''); }} className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50">Record payment</button>
-                              )}
-                              <button type="button" onClick={() => setSelectedSale(group)} className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">View sale</button>
+                              <span
+                                className={`inline-flex items-center border px-2 py-1 text-[11px] font-medium ${getStatusClasses(displayStatus)}`}
+                              >
+                                {displayStatus}
+                              </span>
+                              {credit &&
+                                credit.outstanding_amount > 0 &&
+                                canCreateSales && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPaymentTarget(credit);
+                                      setPaymentIdempotencyKey(
+                                        crypto.randomUUID(),
+                                      );
+                                      setPaymentCashVaultId("");
+                                      setPaymentCashAmount("0");
+                                      setPaymentTransferAmount("0");
+                                      setPaymentError("");
+                                    }}
+                                    className="border border-emerald-900 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
+                                  >
+                                    Record payment
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSale(group)}
+                                className="border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                              >
+                                View sale
+                              </button>
                             </div>
                           </div>
                         );
@@ -3361,21 +3912,122 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             )}
 
             {paymentTarget && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="credit-payment-title">
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="credit-payment-title"
+              >
                 <div className="w-full max-w-lg border border-gray-200 bg-white p-5 shadow-xl">
                   <div className="mb-4 flex items-start justify-between">
-                    <div><h2 id="credit-payment-title" className="text-lg font-semibold text-gray-950">Record payment</h2><p className="mt-1 text-sm text-gray-600">{paymentTarget.customer_name} owes {formatCurrency(paymentTarget.outstanding_amount, paymentTarget.currency)}.</p></div>
-                    <button type="button" onClick={() => setPaymentTarget(null)} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+                    <div>
+                      <h2
+                        id="credit-payment-title"
+                        className="text-lg font-semibold text-gray-950"
+                      >
+                        Record payment
+                      </h2>
+                      <p className="mt-1 text-sm text-gray-600">
+                        {paymentTarget.customer_name} owes{" "}
+                        {formatCurrency(
+                          paymentTarget.outstanding_amount,
+                          paymentTarget.currency,
+                        )}
+                        .
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentTarget(null)}
+                      aria-label="Close"
+                      className="p-1 text-gray-500 hover:bg-gray-100"
+                    >
+                      <X size={18} />
+                    </button>
                   </div>
-                  {paymentError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
+                  {paymentError && (
+                    <p
+                      role="alert"
+                      className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+                    >
+                      {paymentError}
+                    </p>
+                  )}
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="text-xs font-medium text-gray-700">Cash received<input type="number" min="0" max={paymentTarget.outstanding_amount} step="0.01" value={paymentCashAmount} onChange={e => setPaymentCashAmount(e.target.value)} className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm" /></label>
-                    <label className="text-xs font-medium text-gray-700">Transfer received<input type="number" min="0" max={paymentTarget.outstanding_amount} step="0.01" value={paymentTransferAmount} onChange={e => setPaymentTransferAmount(e.target.value)} className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm" /></label>
+                    <label className="text-xs font-medium text-gray-700">
+                      Cash received
+                      <input
+                        type="number"
+                        min="0"
+                        max={paymentTarget.outstanding_amount}
+                        step="0.01"
+                        value={paymentCashAmount}
+                        onChange={(e) => setPaymentCashAmount(e.target.value)}
+                        className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-gray-700">
+                      Transfer received
+                      <input
+                        type="number"
+                        min="0"
+                        max={paymentTarget.outstanding_amount}
+                        step="0.01"
+                        value={paymentTransferAmount}
+                        onChange={(e) =>
+                          setPaymentTransferAmount(e.target.value)
+                        }
+                        className="mt-1 w-full border border-gray-200 px-3 py-2 text-sm"
+                      />
+                    </label>
                   </div>
-                  {toNumber(paymentCashAmount) > 0 && <label className="mt-3 block text-xs font-medium text-gray-700">Cash received into<select value={paymentCashVaultId} onChange={e => setPaymentCashVaultId(e.target.value)} className="mt-1 w-full border border-gray-200 bg-white px-3 py-2 text-sm"><option value="">Select Cash Vault</option>{saleCashVaults.filter(v => v.currency === paymentTarget.currency).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
+                  {toNumber(paymentCashAmount) > 0 && (
+                    <label className="mt-3 block text-xs font-medium text-gray-700">
+                      Cash received into
+                      <select
+                        value={paymentCashVaultId}
+                        onChange={(e) => setPaymentCashVaultId(e.target.value)}
+                        className="mt-1 w-full border border-gray-200 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select Cash Vault</option>
+                        {saleCashVaults
+                          .filter((v) => v.currency === paymentTarget.currency)
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
 
-                  <p className="mt-3 text-xs text-gray-500">Payment total: {formatCurrency(toNumber(paymentCashAmount) + toNumber(paymentTransferAmount), paymentTarget.currency)}. The database rejects payments above the balance owed.</p>
-                  <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPaymentTarget(null)} disabled={paymentBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button><button type="button" onClick={submitCreditPayment} disabled={paymentBusy} className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{paymentBusy ? 'Saving...' : 'Save payment'}</button></div>
+                  <p className="mt-3 text-xs text-gray-500">
+                    Payment total:{" "}
+                    {formatCurrency(
+                      toNumber(paymentCashAmount) +
+                        toNumber(paymentTransferAmount),
+                      paymentTarget.currency,
+                    )}
+                    . The database rejects payments above the balance owed.
+                  </p>
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentTarget(null)}
+                      disabled={paymentBusy}
+                      className="border border-gray-200 px-4 py-2 text-sm text-gray-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={submitCreditPayment}
+                      disabled={paymentBusy}
+                      className="bg-emerald-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                    >
+                      {paymentBusy ? "Saving..." : "Save payment"}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -3387,7 +4039,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     Sales movement
                   </p>
                   <p className="mt-1 text-xs text-gray-500">
-                    Daily completed {selectedCurrency} sales for the current week
+                    Daily completed {selectedCurrency} sales for the current
+                    week
                   </p>
                 </div>
                 <div className="text-right">
@@ -3441,18 +4094,18 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         dataKey="label"
                         axisLine={false}
                         tickLine={false}
-                        tick={{ fill: '#6B7280', fontSize: 10 }}
+                        tick={{ fill: "#6B7280", fontSize: 10 }}
                         tickMargin={9}
                         minTickGap={18}
                       />
 
                       <YAxis
                         width={54}
-                        domain={[0, 'auto']}
+                        domain={[0, "auto"]}
                         axisLine={false}
                         tickLine={false}
                         tickCount={4}
-                        tick={{ fill: '#9CA3AF', fontSize: 9 }}
+                        tick={{ fill: "#9CA3AF", fontSize: 9 }}
                         tickFormatter={(value: number) =>
                           value >= 1000000
                             ? `${(value / 1000000).toFixed(1)}m`
@@ -3464,8 +4117,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                       <Tooltip
                         cursor={{
-                          stroke: '#CBD5E1',
-                          strokeDasharray: '4 4',
+                          stroke: "#CBD5E1",
+                          strokeDasharray: "4 4",
                         }}
                         content={({ active, payload, label }) =>
                           active && payload?.length ? (
@@ -3474,10 +4127,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                 {label}
                               </p>
                               <p className="text-xs font-medium text-emerald-700">
-                                Sales revenue:{' '}
+                                Sales revenue:{" "}
                                 {formatCurrency(
                                   Number(payload[0]?.value || 0),
-                                  selectedCurrency
+                                  selectedCurrency,
                                 )}
                               </p>
                             </div>
@@ -3494,7 +4147,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         fill="url(#sales-revenue-fill)"
                         activeDot={{ r: 4 }}
                       />
-</AreaChart>
+                    </AreaChart>
                   </ResponsiveContainer>
                 </div>
               )}
@@ -3509,7 +4162,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       Recent sales
                     </p>
                     <p className="mt-1 text-xs text-gray-500">
-                      Purchases recorded in {selectedCurrency} for{' '}
+                      Purchases recorded in {selectedCurrency} for{" "}
                       {period.toLowerCase()}
                     </p>
                   </div>
@@ -3593,12 +4246,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             <p className="mt-4 text-sm font-medium text-gray-900">
                               {periodGroups.length === 0
                                 ? `No ${selectedCurrency} sales recorded`
-                                : 'No sales found'}
+                                : "No sales found"}
                             </p>
                             <p className="mt-1 max-w-sm text-xs leading-5 text-gray-400">
                               {periodGroups.length === 0
                                 ? `There are no ${selectedCurrency} sales recorded for ${period.toLowerCase()}.`
-                                : 'Try changing your search or status filter.'}
+                                : "Try changing your search or status filter."}
                             </p>
                           </div>
                         </td>
@@ -3619,9 +4272,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                     : `${group.productNames[0]} + ${group.productNames.length - 1} more`}
                                 </p>
                                 <div className="mt-1 flex flex-wrap items-center gap-2">
-                                  <p className="text-xs text-gray-500">{group.reference}</p>
-                                  <span className={`inline-flex border px-1.5 py-0.5 text-[10px] font-medium ${group.isCreditSale ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
-                                    {group.isCreditSale ? 'Credit sale' : 'Paid sale'}
+                                  <p className="text-xs text-gray-500">
+                                    {group.reference}
+                                  </p>
+                                  <span
+                                    className={`inline-flex border px-1.5 py-0.5 text-[10px] font-medium ${group.isCreditSale ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}
+                                  >
+                                    {group.isCreditSale
+                                      ? "Credit sale"
+                                      : "Paid sale"}
                                   </span>
                                 </div>
                               </div>
@@ -3630,7 +4289,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                           <td className="px-4 py-4">
                             <p className="text-sm text-gray-700">
-                              {group.customerName || 'Walk-in customer'}
+                              {group.customerName || "Walk-in customer"}
                             </p>
                             {group.customerReference && (
                               <p className="mt-1 text-xs text-gray-400">
@@ -3640,8 +4299,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           </td>
 
                           <td className="px-4 py-4 text-sm text-gray-700">
-                            {group.items.length}{' '}
-                            {group.items.length === 1 ? 'line' : 'lines'}
+                            {group.items.length}{" "}
+                            {group.items.length === 1 ? "line" : "lines"}
                             <p className="mt-1 text-xs text-gray-400">
                               {formatNumber(group.totalQuantity)} units
                             </p>
@@ -3649,7 +4308,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                           <td className="px-4 py-4">
                             <p className="text-sm font-semibold text-gray-900">
-                              {formatCurrency(group.totalAmount, group.currency)}
+                              {formatCurrency(
+                                group.totalAmount,
+                                group.currency,
+                              )}
                             </p>
                           </td>
 
@@ -3671,7 +4333,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               type="button"
                               onClick={() =>
                                 setOpenSaleMenu((current) =>
-                                  current === group.id ? null : group.id
+                                  current === group.id ? null : group.id,
                                 )
                               }
                               className="p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
@@ -3698,7 +4360,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                     onClick={() => {
                                       setCustomerHistoryTarget({
                                         name: group.customerName as string,
-                                        phone: group.creditDetails?.customer_phone ?? null,
+                                        phone:
+                                          group.creditDetails?.customer_phone ??
+                                          null,
                                       });
                                       setOpenSaleMenu(null);
                                     }}
@@ -3739,7 +4403,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     <p className="mt-4 text-sm font-medium text-gray-900">
                       {periodGroups.length === 0
                         ? `No ${selectedCurrency} sales recorded`
-                        : 'No sales found'}
+                        : "No sales found"}
                     </p>
                     <p className="mt-1 text-xs leading-5 text-gray-400">
                       Try changing your search or status filter.
@@ -3774,7 +4438,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         <div>
                           <p className="text-xs text-gray-500">Customer</p>
                           <p className="mt-1 truncate text-sm text-gray-800">
-                            {group.customerName || 'Walk-in customer'}
+                            {group.customerName || "Walk-in customer"}
                           </p>
                         </div>
                         <div>
@@ -3809,10 +4473,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         {group.customerName && (
                           <button
                             type="button"
-                            onClick={() => setCustomerHistoryTarget({
-                              name: group.customerName as string,
-                              phone: group.creditDetails?.customer_phone ?? null,
-                            })}
+                            onClick={() =>
+                              setCustomerHistoryTarget({
+                                name: group.customerName as string,
+                                phone:
+                                  group.creditDetails?.customer_phone ?? null,
+                              })
+                            }
                             className="flex-1 border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700"
                           >
                             Customer history
@@ -3833,7 +4500,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
               <div className="border-t border-gray-200 px-5 py-4">
                 <p className="text-xs text-gray-500">
-                  Showing {filteredGroups.length} of {periodGroups.length}{' '}
+                  Showing {filteredGroups.length} of {periodGroups.length}{" "}
                   {selectedCurrency} sales
                 </p>
               </div>
@@ -3853,9 +4520,25 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
               <div className="space-y-4">
                 {Object.entries(statusCounts).map(([label, count]) => (
-                  <StatusSummary key={label} label={label} count={count} total={periodGroups.length} className={label === 'Paid' || label === 'Completed' ? 'text-emerald-700' : label === 'Overdue' ? 'text-red-700' : 'text-amber-700'} />
+                  <StatusSummary
+                    key={label}
+                    label={label}
+                    count={count}
+                    total={periodGroups.length}
+                    className={
+                      label === "Paid" || label === "Completed"
+                        ? "text-emerald-700"
+                        : label === "Overdue"
+                          ? "text-red-700"
+                          : "text-amber-700"
+                    }
+                  />
                 ))}
-                {periodGroups.length === 0 && <p className="text-xs text-gray-500">No sales for this time.</p>}
+                {periodGroups.length === 0 && (
+                  <p className="text-xs text-gray-500">
+                    No sales for this time.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -3916,20 +4599,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 </p>
               ) : completedCount === 0 ? (
                 <p className="text-sm leading-6 text-emerald-50">
-                  You have recorded {periodGroups.length} {selectedCurrency}{' '}
+                  You have recorded {periodGroups.length} {selectedCurrency}{" "}
                   purchases for this period, but none are marked as completed
                   yet.
                 </p>
               ) : (
                 <p className="text-sm leading-6 text-emerald-50">
-                  You recorded{' '}
+                  You recorded{" "}
                   <span className="font-medium text-white">
                     {formatNumber(completedCount)} completed purchases
-                  </span>{' '}
-                  with{' '}
+                  </span>{" "}
+                  with{" "}
                   <span className="font-medium text-white">
                     {formatNumber(totalUnits)} units
-                  </span>{' '}
+                  </span>{" "}
                   moved during this period.
                 </p>
               )}
@@ -3959,7 +4642,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <button
                   type="button"
                   onClick={() => {
-                    window.location.href = '/dashboard/transactions';
+                    window.location.href = "/dashboard/transactions";
                   }}
                   className="flex w-full items-center justify-between px-5 py-4 text-left text-sm text-gray-700 transition hover:bg-[#fafafa]"
                 >
@@ -3969,7 +4652,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <button
                   type="button"
                   onClick={() => {
-                    window.location.href = '/dashboard/inventory';
+                    window.location.href = "/dashboard/inventory";
                   }}
                   className="flex w-full items-center justify-between px-5 py-4 text-left text-sm text-gray-700 transition hover:bg-[#fafafa]"
                 >
@@ -4005,8 +4688,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           <div className="flex flex-col gap-2 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
             <p>Sales are linked directly to your business.</p>
             <p className="text-gray-400">
-              Sales revenue is calculated from completed {selectedCurrency} sales
-              only.
+              Sales revenue is calculated from completed {selectedCurrency}{" "}
+              sales only.
             </p>
           </div>
         </div>
@@ -4048,9 +4731,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div className="grid grid-cols-2 gap-2 border border-gray-200 p-1">
                   <button
                     type="button"
-                    onClick={() => { setIsCreditSale(false); setCreditTotalOnly(false); }}
+                    onClick={() => {
+                      setIsCreditSale(false);
+                      setCreditTotalOnly(false);
+                    }}
                     disabled={recordingSale}
-                    className={`px-3 py-2 text-sm font-medium transition ${!isCreditSale ? 'bg-emerald-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                    className={`px-3 py-2 text-sm font-medium transition ${!isCreditSale ? "bg-emerald-900 text-white" : "text-gray-600 hover:bg-gray-50"}`}
                   >
                     Paid sale
                   </button>
@@ -4058,7 +4744,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     type="button"
                     onClick={() => setIsCreditSale(true)}
                     disabled={recordingSale}
-                    className={`px-3 py-2 text-sm font-medium transition ${isCreditSale ? 'bg-emerald-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                    className={`px-3 py-2 text-sm font-medium transition ${isCreditSale ? "bg-emerald-900 text-white" : "text-gray-600 hover:bg-gray-50"}`}
                   >
                     Credit sale
                   </button>
@@ -4066,19 +4752,59 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                 {isCreditSale && (
                   <div>
-                    <p className="mb-2 text-xs font-medium text-gray-700">How do you want to record this sale?</p>
+                    <p className="mb-2 text-xs font-medium text-gray-700">
+                      How do you want to record this sale?
+                    </p>
                     <div className="grid grid-cols-2 gap-2">
-                      <button type="button" onClick={() => setCreditTotalOnly(false)} disabled={recordingSale} className={`border px-3 py-2 text-xs font-medium ${!creditTotalOnly ? 'border-emerald-900 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}>Add items</button>
-                      <button type="button" onClick={() => { setCreditTotalOnly(true); setCartItems([]); setSelectedProductId(''); }} disabled={recordingSale} className={`border px-3 py-2 text-xs font-medium ${creditTotalOnly ? 'border-emerald-900 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}>Enter total only</button>
+                      <button
+                        type="button"
+                        onClick={() => setCreditTotalOnly(false)}
+                        disabled={recordingSale}
+                        className={`border px-3 py-2 text-xs font-medium ${!creditTotalOnly ? "border-emerald-900 bg-emerald-50 text-emerald-900" : "border-gray-200 text-gray-600"}`}
+                      >
+                        Add items
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditTotalOnly(true);
+                          setCartItems([]);
+                          setSelectedProductId("");
+                        }}
+                        disabled={recordingSale}
+                        className={`border px-3 py-2 text-xs font-medium ${creditTotalOnly ? "border-emerald-900 bg-emerald-50 text-emerald-900" : "border-gray-200 text-gray-600"}`}
+                      >
+                        Enter total only
+                      </button>
                     </div>
                   </div>
                 )}
 
                 {isCreditSale && creditTotalOnly ? (
                   <div className="space-y-2 border border-gray-200 bg-gray-50 p-4">
-                    <label htmlFor="credit-sale-total" className="block text-xs font-medium text-gray-700">Sale total ({selectedCurrency})</label>
-                    <input id="credit-sale-total" type="number" min="0.01" step="0.01" value={creditSaleTotalAmount} onChange={(event) => setCreditSaleTotalAmount(event.target.value)} disabled={recordingSale} placeholder="0.00" className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-900" />
-                    <p className="text-xs leading-5 text-gray-500">Use this when you do not have the item details. Stock will not change because no products were listed.</p>
+                    <label
+                      htmlFor="credit-sale-total"
+                      className="block text-xs font-medium text-gray-700"
+                    >
+                      Sale total ({selectedCurrency})
+                    </label>
+                    <input
+                      id="credit-sale-total"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={creditSaleTotalAmount}
+                      onChange={(event) =>
+                        setCreditSaleTotalAmount(event.target.value)
+                      }
+                      disabled={recordingSale}
+                      placeholder="0.00"
+                      className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-900"
+                    />
+                    <p className="text-xs leading-5 text-gray-500">
+                      Use this when you do not have the item details. Stock will
+                      not change because no products were listed.
+                    </p>
                   </div>
                 ) : products.length === 0 ? (
                   <div className="border border-amber-200 bg-amber-50 px-4 py-4">
@@ -4133,8 +4859,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                   }
                                 >
                                   {product.name}
-                                  {product.sku ? `SKU ${product.sku}` : ''}
-                                  {' - '}
+                                  {product.sku ? `SKU ${product.sku}` : ""}
+                                  {" - "}
                                   {product.currency}
                                 </option>
                               ))}
@@ -4157,7 +4883,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             id="sale-quantity"
                             type="number"
                             min="0"
-                            step={selectedProduct?.is_service ? '0.01' : '1'}
+                            step={selectedProduct?.is_service ? "0.01" : "1"}
                             value={saleQuantity}
                             onChange={(event) =>
                               setSaleQuantity(event.target.value)
@@ -4194,16 +4920,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-3">
                           <div className="text-xs text-gray-500">
                             {selectedProduct.is_service
-                              ? 'Service'
-                              : `Available: ${formatNumber(selectedProductStock ?? 0)} ${selectedProduct.unit || 'units'}`}
-                                  {' - '}
+                              ? "Service"
+                              : `Available: ${formatNumber(selectedProductStock ?? 0)} ${selectedProduct.unit || "units"}`}
+                            {" - "}
                             Currency: {selectedProduct.currency}
                           </div>
                           <div className="text-xs font-medium text-gray-800">
-                            Line total:{' '}
+                            Line total:{" "}
                             {formatCurrency(
                               currentLineTotal,
-                              selectedProduct.currency ?? 'NGN'
+                              selectedProduct.currency ?? "NGN",
                             )}
                           </div>
                         </div>
@@ -4226,8 +4952,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           Products in this sale
                         </p>
                         <span className="text-xs text-gray-500">
-                          {cartItems.length}{' '}
-                          {cartItems.length === 1 ? 'product' : 'products'}
+                          {cartItems.length}{" "}
+                          {cartItems.length === 1 ? "product" : "products"}
                         </span>
                       </div>
 
@@ -4256,7 +4982,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                   <p className="mt-1 text-xs text-gray-500">
                                     {item.currency} -
                                     {item.unit ||
-                                      (item.isService ? 'service' : 'unit')}
+                                      (item.isService ? "service" : "unit")}
                                   </p>
                                 </div>
                                 <button
@@ -4278,13 +5004,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                   <input
                                     type="number"
                                     min="0"
-                                    step={item.isService ? '0.01' : '1'}
+                                    step={item.isService ? "0.01" : "1"}
                                     value={item.quantity}
                                     onChange={(event) =>
                                       updateCartItem(
                                         item.key,
-                                        'quantity',
-                                        event.target.value
+                                        "quantity",
+                                        event.target.value,
                                       )
                                     }
                                     disabled={recordingSale}
@@ -4303,8 +5029,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                     onChange={(event) =>
                                       updateCartItem(
                                         item.key,
-                                        'unitPrice',
-                                        event.target.value
+                                        "unitPrice",
+                                        event.target.value,
                                       )
                                     }
                                     disabled={recordingSale}
@@ -4321,7 +5047,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                                   {formatCurrency(
                                     toNumber(item.quantity) *
                                       toNumber(item.unitPrice),
-                                    item.currency
+                                    item.currency,
                                   )}
                                 </span>
                               </div>
@@ -4331,7 +5057,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       )}
                     </div>
 
-                    {cartItems.length > 0 && cartCurrency === 'XOF' && (
+                    {cartItems.length > 0 && cartCurrency === "XOF" && (
                       <div className="space-y-2 border border-amber-200 bg-amber-50/60 p-3">
                         <label
                           htmlFor="sale-exchange-rate"
@@ -4366,10 +5092,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         </p>
                         {cartTotal > 0 && Number(saleExchangeRate) > 0 && (
                           <p className="text-xs font-medium text-gray-800">
-                            Naira value:{' '}
+                            Naira value:{" "}
                             {formatCurrency(
                               cartTotal * Number(saleExchangeRate),
-                              'NGN'
+                              "NGN",
                             )}
                           </p>
                         )}
@@ -4430,7 +5156,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           id="customer-phone"
                           type="tel"
                           value={customerPhone}
-                          onChange={(event) => setCustomerPhone(event.target.value)}
+                          onChange={(event) =>
+                            setCustomerPhone(event.target.value)
+                          }
                           disabled={recordingSale}
                           placeholder="Phone number"
                           className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-emerald-900 disabled:bg-gray-50"
@@ -4455,35 +5183,48 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       />
                     </div>
 
-                    {(
+                    {
                       <div className="space-y-4 border border-amber-200 bg-amber-50/40 p-4">
                         <div>
-                          <p className="text-sm font-semibold text-gray-900">{isCreditSale ? 'Payment received now' : 'How did the customer pay?'}</p>
+                          <p className="text-sm font-semibold text-gray-900">
+                            {isCreditSale
+                              ? "Payment received now"
+                              : "How did the customer pay?"}
+                          </p>
                           <p className="mt-1 text-xs leading-5 text-gray-600">
-                            {isCreditSale ? 'Enter any cash or transfer received now. The rest stays under Who owes me.' : 'Enter cash, transfer, or both. Together they must equal the sale total.'}
+                            {isCreditSale
+                              ? "Enter any cash or transfer received now. The rest stays under Who owes me."
+                              : "Enter cash, transfer, or both. Together they must equal the sale total."}
                           </p>
                         </div>
                         {isCreditSale && (
                           <div>
-                          <label htmlFor="sale-due-date" className="mb-2 block text-xs font-medium text-gray-700">
-                            Due date (optional)
-                          </label>
-                          <input
-                            id="sale-due-date"
-                            type="date"
-                            min={saleDate}
-                            value={saleDueDate}
-                            onChange={(event) => setSaleDueDate(event.target.value)}
-                            disabled={recordingSale}
-                            className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
-                          />
-                        </div>
-
+                            <label
+                              htmlFor="sale-due-date"
+                              className="mb-2 block text-xs font-medium text-gray-700"
+                            >
+                              Due date (optional)
+                            </label>
+                            <input
+                              id="sale-due-date"
+                              type="date"
+                              min={saleDate}
+                              value={saleDueDate}
+                              onChange={(event) =>
+                                setSaleDueDate(event.target.value)
+                              }
+                              disabled={recordingSale}
+                              className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
+                            />
+                          </div>
                         )}
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
-                            <label htmlFor="initial-cash-amount" className="mb-2 block text-xs font-medium text-gray-700">
+                            <label
+                              htmlFor="initial-cash-amount"
+                              className="mb-2 block text-xs font-medium text-gray-700"
+                            >
                               Cash received now
                             </label>
                             <input
@@ -4493,13 +5234,18 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               max={saleTotal}
                               step="0.01"
                               value={initialCashAmount}
-                              onChange={(event) => setInitialCashAmount(event.target.value)}
+                              onChange={(event) =>
+                                setInitialCashAmount(event.target.value)
+                              }
                               disabled={recordingSale}
                               className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                             />
                           </div>
                           <div>
-                            <label htmlFor="initial-transfer-amount" className="mb-2 block text-xs font-medium text-gray-700">
+                            <label
+                              htmlFor="initial-transfer-amount"
+                              className="mb-2 block text-xs font-medium text-gray-700"
+                            >
                               Bank transfer received now
                             </label>
                             <input
@@ -4509,7 +5255,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               max={saleTotal}
                               step="0.01"
                               value={initialTransferAmount}
-                              onChange={(event) => setInitialTransferAmount(event.target.value)}
+                              onChange={(event) =>
+                                setInitialTransferAmount(event.target.value)
+                              }
                               disabled={recordingSale}
                               className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                             />
@@ -4518,22 +5266,33 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                         {toNumber(initialCashAmount) > 0 && (
                           <div>
-                            <label htmlFor="initial-cash-vault" className="mb-2 block text-xs font-medium text-gray-700">
+                            <label
+                              htmlFor="initial-cash-vault"
+                              className="mb-2 block text-xs font-medium text-gray-700"
+                            >
                               Cash received into
                             </label>
                             <select
                               id="initial-cash-vault"
                               value={initialCashVaultId}
-                              onChange={(event) => setInitialCashVaultId(event.target.value)}
+                              onChange={(event) =>
+                                setInitialCashVaultId(event.target.value)
+                              }
                               disabled={recordingSale}
                               className="w-full border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-900 disabled:bg-gray-50"
                             >
                               <option value="">Select Cash Vault</option>
                               {saleCashVaults
-                                .filter((vault) => vault.currency === saleCurrency)
+                                .filter(
+                                  (vault) => vault.currency === saleCurrency,
+                                )
                                 .map((vault) => (
                                   <option key={vault.id} value={vault.id}>
-                                    {vault.name} - {formatCurrency(vault.balance, vault.currency)}
+                                    {vault.name} -{" "}
+                                    {formatCurrency(
+                                      vault.balance,
+                                      vault.currency,
+                                    )}
                                   </option>
                                 ))}
                             </select>
@@ -4541,25 +5300,38 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         )}
 
                         <p className="text-xs leading-5 text-gray-500">
-                          You can enter cash and transfer together. A Cash Vault is only needed when you enter cash.
+                          You can enter cash and transfer together. A Cash Vault
+                          is only needed when you enter cash.
                         </p>
 
                         <div className="flex items-center justify-between border-t border-amber-200 pt-3 text-sm">
-                          <span className="text-gray-600">{isCreditSale ? 'Still to pay' : 'Sale total'}</span>
+                          <span className="text-gray-600">
+                            {isCreditSale ? "Still to pay" : "Sale total"}
+                          </span>
                           <span className="font-semibold text-gray-900">
                             {formatCurrency(
-                              isCreditSale ? Math.max(0, saleTotal - toNumber(initialCashAmount) - toNumber(initialTransferAmount)) : toNumber(initialCashAmount) + toNumber(initialTransferAmount),
-                              saleCurrency
+                              isCreditSale
+                                ? Math.max(
+                                    0,
+                                    saleTotal -
+                                      toNumber(initialCashAmount) -
+                                      toNumber(initialTransferAmount),
+                                  )
+                                : toNumber(initialCashAmount) +
+                                    toNumber(initialTransferAmount),
+                              saleCurrency,
                             )}
                           </span>
                         </div>
-                        {isCreditSale && saleCurrency === 'XOF' && (
+                        {isCreditSale && saleCurrency === "XOF" && (
                           <p className="text-xs leading-5 text-red-700">
-                            XOF credit sales are temporarily disabled until the credit-sale backend supports the agreed exchange rate. Ordinary XOF sales remain available.
+                            XOF credit sales are temporarily disabled until the
+                            credit-sale backend supports the agreed exchange
+                            rate. Ordinary XOF sales remain available.
                           </p>
                         )}
                       </div>
-                    )}
+                    }
 
                     <div>
                       <label
@@ -4588,14 +5360,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           {formatCurrency(saleTotal, saleCurrency)}
                         </span>
                       </div>
-                      {!creditTotalOnly && <div className="mt-1 flex items-center justify-between">
-                        <span className="text-xs text-gray-500">
-                          Total quantity
-                        </span>
-                        <span className="text-xs font-medium text-gray-700">
-                          {formatNumber(cartQuantity)}
-                        </span>
-                      </div>}
+                      {!creditTotalOnly && (
+                        <div className="mt-1 flex items-center justify-between">
+                          <span className="text-xs text-gray-500">
+                            Total quantity
+                          </span>
+                          <span className="text-xs font-medium text-gray-700">
+                            {formatNumber(cartQuantity)}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -4615,14 +5389,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                   disabled={
                     !canCreateSales ||
                     recordingSale ||
-                    cartItems.length === 0 && !(isCreditSale && creditTotalOnly)
+                    (cartItems.length === 0 &&
+                      !(isCreditSale && creditTotalOnly))
                   }
                   className="inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {recordingSale && (
                     <Loader2 size={16} className="animate-spin" />
                   )}
-                  {recordingSale ? 'Recording...' : isCreditSale ? 'Record credit sale' : 'Record purchase'}
+                  {recordingSale
+                    ? "Recording..."
+                    : isCreditSale
+                      ? "Record credit sale"
+                      : "Record purchase"}
                 </button>
               </div>
             </form>
@@ -4658,7 +5437,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div>
                   <p className="text-xs text-gray-500">Customer</p>
                   <p className="mt-1 text-sm font-medium text-gray-900">
-                    {selectedSale.customerName || 'Walk-in customer'}
+                    {selectedSale.customerName || "Walk-in customer"}
                   </p>
                 </div>
                 <div>
@@ -4697,7 +5476,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         </p>
                         <p className="mt-1 text-xs text-gray-500">
                           {formatNumber(item.quantity)} units
-                          <span className="mt-1 block">Each: {formatCurrency(item.unit_price, item.currency)}</span>
+                          <span className="mt-1 block">
+                            Each:{" "}
+                            {formatCurrency(item.unit_price, item.currency)}
+                          </span>
                         </p>
                       </div>
                       <p className="shrink-0 text-sm font-semibold text-gray-900">
@@ -4719,11 +5501,27 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
               {selectedSale.hasCorrection && (
                 <div className="border border-amber-200 bg-amber-50 p-3">
-                  <p className="text-xs font-semibold text-amber-950">Correction history</p>
-                  <p className="mt-1 text-xs leading-5 text-amber-900">
-                    Original: {formatCurrency(selectedSale.originalTotalAmount, selectedSale.currency)}. Corrected to {formatCurrency(selectedSale.totalAmount, selectedSale.currency)}.
+                  <p className="text-xs font-semibold text-amber-950">
+                    Correction history
                   </p>
-                  {selectedSale.reversalReason && <p className="mt-1 break-words text-xs leading-5 text-amber-900">Reason: {selectedSale.reversalReason}</p>}
+                  <p className="mt-1 text-xs leading-5 text-amber-900">
+                    Original:{" "}
+                    {formatCurrency(
+                      selectedSale.originalTotalAmount,
+                      selectedSale.currency,
+                    )}
+                    . Corrected to{" "}
+                    {formatCurrency(
+                      selectedSale.totalAmount,
+                      selectedSale.currency,
+                    )}
+                    .
+                  </p>
+                  {selectedSale.reversalReason && (
+                    <p className="mt-1 break-words text-xs leading-5 text-amber-900">
+                      Reason: {selectedSale.reversalReason}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -4732,7 +5530,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <span className="text-base font-semibold text-gray-950">
                   {formatCurrency(
                     selectedSale.totalAmount,
-                    selectedSale.currency
+                    selectedSale.currency,
                   )}
                 </span>
               </div>
@@ -4749,52 +5547,163 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <Receipt size={16} />
                 View receipt
               </button>
-              {!selectedSale.reversed && (selectedSale.isCreditSale || selectedSale.transactionId) && (
-                <div className="space-y-2">
-                  <button type="button" onClick={() => openSaleCorrection(selectedSale, selectedSale.totalAmount)} className="inline-flex w-full items-center justify-center gap-2 border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 hover:bg-amber-100">
-                    Correct sale amount
-                  </button>
-                  <button type="button" onClick={() => openSaleCorrection(selectedSale, 0)} className="inline-flex w-full items-center justify-center gap-2 border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800 hover:bg-red-100">
-                    Reverse this sale
-                  </button>
-                </div>
-              )}
+              {!selectedSale.reversed &&
+                (selectedSale.isCreditSale || selectedSale.transactionId) && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSaleCorrection(
+                          selectedSale,
+                          selectedSale.totalAmount,
+                        )
+                      }
+                      className="inline-flex w-full items-center justify-center gap-2 border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 hover:bg-amber-100"
+                    >
+                      Correct sale amount
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSaleCorrection(selectedSale, 0)}
+                      className="inline-flex w-full items-center justify-center gap-2 border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800 hover:bg-red-100"
+                    >
+                      Reverse this sale
+                    </button>
+                  </div>
+                )}
             </div>
           </div>
         </div>
       )}
 
       {saleReversalTarget && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="sale-reversal-title">
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sale-reversal-title"
+        >
           <div className="w-full max-w-md border border-gray-200 bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
-                <h2 id="sale-reversal-title" className="text-lg font-semibold text-gray-950">Correct this sale</h2>
-                <p className="mt-1 text-sm text-gray-600">The first entry stays in your history. Monietar will use the corrected amount in your figures.</p>
+                <h2
+                  id="sale-reversal-title"
+                  className="text-lg font-semibold text-gray-950"
+                >
+                  Correct this sale
+                </h2>
+                <p className="mt-1 text-sm text-gray-600">
+                  The first entry stays in your history. Monietar will use the
+                  corrected amount in your figures.
+                </p>
               </div>
-              <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
+              <button
+                type="button"
+                onClick={() => setSaleReversalTarget(null)}
+                disabled={saleReversalBusy}
+                aria-label="Close"
+                className="p-1 text-gray-500 hover:bg-gray-100"
+              >
+                <X size={18} />
+              </button>
             </div>
             <div className="mb-4 border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
-              <p className="font-medium">{saleReversalTarget.productNames.join(', ')}</p>
-              <p className="mt-1">{formatCurrency(saleReversalTarget.totalAmount, saleReversalTarget.currency)} · {formatSaleDate(saleReversalTarget.saleDate)}</p>
+              <p className="font-medium">
+                {saleReversalTarget.productNames.join(", ")}
+              </p>
+              <p className="mt-1">
+                {formatCurrency(
+                  saleReversalTarget.totalAmount,
+                  saleReversalTarget.currency,
+                )}{" "}
+                · {formatSaleDate(saleReversalTarget.saleDate)}
+              </p>
             </div>
-            {saleReversalError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{saleReversalError}</p>}
-            <label htmlFor="sale-correct-amount" className="mb-2 block text-xs font-medium text-gray-700">What is the correct amount?</label>
+            {saleReversalError && (
+              <p
+                role="alert"
+                className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+              >
+                {saleReversalError}
+              </p>
+            )}
+            <label
+              htmlFor="sale-correct-amount"
+              className="mb-2 block text-xs font-medium text-gray-700"
+            >
+              What is the correct amount?
+            </label>
             <div className="relative mb-4">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">{saleReversalTarget.currency === 'XOF' ? 'CFA' : '₦'}</span>
-              <input id="sale-correct-amount" type="number" min="0" step="0.01" inputMode="decimal" value={saleCorrectAmount} onChange={(event) => setSaleCorrectAmount(event.target.value)} disabled={saleReversalBusy} className="h-11 w-full border border-gray-200 pl-12 pr-3 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">
+                {saleReversalTarget.currency === "XOF" ? "CFA" : "₦"}
+              </span>
+              <input
+                id="sale-correct-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={saleCorrectAmount}
+                onChange={(event) => setSaleCorrectAmount(event.target.value)}
+                disabled={saleReversalBusy}
+                className="h-11 w-full border border-gray-200 pl-12 pr-3 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50"
+              />
             </div>
-            {saleReversalTarget.isCreditSale && Number(saleCorrectAmount || 0) === 0 && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && (
-              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">This will reverse the sale and its repayments. Each reversal will stay in the transaction history.</p>
-            )}
-            {saleReversalTarget.isCreditSale && Number(saleCorrectAmount || 0) > 0 && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && Number(saleCorrectAmount || 0) < (saleReversalTarget.creditDetails?.paid_amount ?? 0) && (
-              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">The corrected sale amount cannot be less than the payments still kept. Correct or reverse those payments first.</p>
-            )}
-            <label htmlFor="sale-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>
-            <textarea id="sale-reversal-reason" value={saleReversalReason} onChange={(event) => setSaleReversalReason(event.target.value)} disabled={saleReversalBusy} rows={3} maxLength={500} placeholder="For example: wrong amount entered" className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+            {saleReversalTarget.isCreditSale &&
+              Number(saleCorrectAmount || 0) === 0 &&
+              (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && (
+                <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                  This will reverse the sale and its repayments. Each reversal
+                  will stay in the transaction history.
+                </p>
+              )}
+            {saleReversalTarget.isCreditSale &&
+              Number(saleCorrectAmount || 0) > 0 &&
+              (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 &&
+              Number(saleCorrectAmount || 0) <
+                (saleReversalTarget.creditDetails?.paid_amount ?? 0) && (
+                <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                  The corrected sale amount cannot be less than the payments
+                  still kept. Correct or reverse those payments first.
+                </p>
+              )}
+            <label
+              htmlFor="sale-reversal-reason"
+              className="mb-2 block text-xs font-medium text-gray-700"
+            >
+              Why are you correcting it?
+            </label>
+            <textarea
+              id="sale-reversal-reason"
+              value={saleReversalReason}
+              onChange={(event) => setSaleReversalReason(event.target.value)}
+              disabled={saleReversalBusy}
+              rows={3}
+              maxLength={500}
+              placeholder="For example: wrong amount entered"
+              className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50"
+            />
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button>
-              <button type="button" onClick={submitSaleReversal} disabled={saleReversalBusy || saleCorrectAmount.trim() === '' || !saleReversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saleReversalBusy ? 'Saving correction...' : 'Save correction'}</button>
+              <button
+                type="button"
+                onClick={() => setSaleReversalTarget(null)}
+                disabled={saleReversalBusy}
+                className="border border-gray-200 px-4 py-2 text-sm text-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitSaleReversal}
+                disabled={
+                  saleReversalBusy ||
+                  saleCorrectAmount.trim() === "" ||
+                  !saleReversalReason.trim()
+                }
+                className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {saleReversalBusy ? "Saving correction..." : "Save correction"}
+              </button>
             </div>
           </div>
         </div>
@@ -4811,15 +5720,15 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 </p>
                 <p className="mt-1 text-xs text-gray-500">
                   {receiptUnlocked || hasPaidPlan
-                    ? 'Watermark-free receipt'
-                    : 'Free plan receipt preview'}
+                    ? "Watermark-free receipt"
+                    : "Free plan receipt preview"}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
                   setReceiptSale(null);
-                  setReceiptMessage('');
+                  setReceiptMessage("");
                   revokeReceiptImage();
                 }}
                 className="p-1.5 text-gray-400 hover:bg-gray-100"
@@ -4863,8 +5772,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         Remove the Monietar watermark
                       </p>
                       <p className="mt-1 text-xs leading-5 text-gray-600">
-                        Unlock this receipt individually and export a clean
-                        copy without the watermark.
+                        Unlock this receipt individually and export a clean copy
+                        without the watermark.
                       </p>
                       <p className="mt-2 text-sm font-semibold text-emerald-900">
                         {formatCurrency(100, receiptSale.currency)}
@@ -4872,13 +5781,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       <button
                         type="button"
                         onClick={() => {
-                          setCheckoutError('');
-                          setPaymentMethod('card');
+                          setCheckoutError("");
+                          setPaymentMethod("card");
                           setCheckoutOpen(true);
                         }}
                         disabled={
                           !receiptSale.transactionId ||
-                          receiptSale.status.toLowerCase() !== 'completed'
+                          receiptSale.status.toLowerCase() !== "completed"
                         }
                         className="mt-3 inline-flex items-center gap-2 border border-emerald-900 bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -4886,7 +5795,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         Unlock watermark-free receipt
                       </button>
                       {(!receiptSale.transactionId ||
-                        receiptSale.status.toLowerCase() !== 'completed') && (
+                        receiptSale.status.toLowerCase() !== "completed") && (
                         <p className="mt-2 text-[11px] text-amber-800">
                           Only completed purchases linked to a transaction can
                           be unlocked.
@@ -4935,8 +5844,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
               <p className="text-[11px] leading-5 text-gray-500">
                 {receiptUnlocked || hasPaidPlan
-                  ? 'This receipt is available without the Monietar watermark.'
-                  : 'Free invoices can be shared, downloaded and printed with the Monietar watermark.'}
+                  ? "This receipt is available without the Monietar watermark."
+                  : "Free invoices can be shared, downloaded and printed with the Monietar watermark."}
               </p>
             </div>
           </div>
@@ -4954,7 +5863,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 </p>
                 <p className="mt-1 text-xs text-gray-500">
                   One-time payment
-                        {formatCurrency(100, receiptSale.currency)}
+                  {formatCurrency(100, receiptSale.currency)}
                 </p>
               </div>
               <button
@@ -5001,11 +5910,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     <div>
                       <p className="text-[11px] text-gray-500">Account name</p>
                       <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {bankTransferDetails.accountName || 'Monietar'}
+                        {bankTransferDetails.accountName || "Monietar"}
                       </p>
                     </div>
                     <div>
-                      <p className="text-[11px] text-gray-500">Account number</p>
+                      <p className="text-[11px] text-gray-500">
+                        Account number
+                      </p>
                       <div className="mt-1 flex items-center justify-between gap-3">
                         <p className="text-lg font-bold tracking-wider text-gray-950">
                           {bankTransferDetails.accountNumber}
@@ -5014,7 +5925,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                           type="button"
                           onClick={() =>
                             void navigator.clipboard.writeText(
-                              bankTransferDetails.accountNumber
+                              bankTransferDetails.accountNumber,
                             )
                           }
                           className="border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
@@ -5030,7 +5941,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       <p className="mt-1 text-lg font-bold text-emerald-900">
                         {formatCurrency(
                           toNumber(bankTransferDetails.amount) || 100,
-                          'NGN'
+                          "NGN",
                         )}
                       </p>
                     </div>
@@ -5062,18 +5973,18 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <div className="space-y-4">
                   <div className="border border-amber-200 bg-amber-50 p-4">
                     <p className="text-sm font-semibold text-amber-900">
-                      {authorizationType === 'pin'
-                        ? 'Card PIN authorization required'
-                        : 'One-time password required'}
+                      {authorizationType === "pin"
+                        ? "Card PIN authorization required"
+                        : "One-time password required"}
                     </p>
                     <p className="mt-1 text-xs leading-5 text-amber-800">
-                      {authorizationType === 'pin'
-                        ? 'Enter your card PIN to continue the payment.'
-                        : 'Enter the OTP sent by your bank to complete the payment.'}
+                      {authorizationType === "pin"
+                        ? "Enter your card PIN to continue the payment."
+                        : "Enter the OTP sent by your bank to complete the payment."}
                     </p>
                   </div>
 
-                  {authorizationType === 'pin' ? (
+                  {authorizationType === "pin" ? (
                     <div>
                       <label className="mb-2 block text-xs font-medium text-gray-700">
                         Card PIN
@@ -5085,7 +5996,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         maxLength={6}
                         value={pin}
                         onChange={(event) =>
-                          setPin(event.target.value.replace(/\D/g, '').slice(0, 6))
+                          setPin(
+                            event.target.value.replace(/\D/g, "").slice(0, 6),
+                          )
                         }
                         className="w-full border border-gray-200 px-3 py-3 text-sm outline-none focus:border-emerald-900"
                         placeholder="Enter card PIN"
@@ -5103,7 +6016,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         maxLength={8}
                         value={otp}
                         onChange={(event) =>
-                          setOtp(event.target.value.replace(/\D/g, '').slice(0, 8))
+                          setOtp(
+                            event.target.value.replace(/\D/g, "").slice(0, 8),
+                          )
                         }
                         className="w-full border border-gray-200 px-3 py-3 text-sm outline-none focus:border-emerald-900"
                         placeholder="Enter OTP"
@@ -5134,7 +6049,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                       receipt only. Your original sales record will not change.
                     </p>
                     <p className="mt-3 text-lg font-bold text-emerald-900">
-                        {formatCurrency(100, receiptSale.currency)}
+                      {formatCurrency(100, receiptSale.currency)}
                     </p>
                   </div>
 
@@ -5209,7 +6124,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                         onChange={(event) =>
                           setCheckoutCustomer((current) => ({
                             ...current,
-                            phone: event.target.value.replace(/[^\d\s]/g, ''),
+                            phone: event.target.value.replace(/[^\d\s]/g, ""),
                           }))
                         }
                         placeholder="Phone number"
@@ -5230,19 +6145,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         type="button"
-                        onClick={() => setPaymentMethod('card')}
+                        onClick={() => setPaymentMethod("card")}
                         className={`flex items-center gap-3 border p-3 text-left ${
-                          paymentMethod === 'card'
-                            ? 'border-emerald-900 bg-emerald-50'
-                            : 'border-gray-200 hover:bg-gray-50'
+                          paymentMethod === "card"
+                            ? "border-emerald-900 bg-emerald-50"
+                            : "border-gray-200 hover:bg-gray-50"
                         }`}
                       >
                         <CreditCard
                           size={19}
                           className={
-                            paymentMethod === 'card'
-                              ? 'text-emerald-900'
-                              : 'text-gray-500'
+                            paymentMethod === "card"
+                              ? "text-emerald-900"
+                              : "text-gray-500"
                           }
                         />
                         <span>
@@ -5257,20 +6172,20 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
                       <button
                         type="button"
-                        onClick={() => setPaymentMethod('bank_transfer')}
-                        disabled={receiptSale.currency !== 'NGN'}
+                        onClick={() => setPaymentMethod("bank_transfer")}
+                        disabled={receiptSale.currency !== "NGN"}
                         className={`flex items-center gap-3 border p-3 text-left disabled:cursor-not-allowed disabled:opacity-40 ${
-                          paymentMethod === 'bank_transfer'
-                            ? 'border-emerald-900 bg-emerald-50'
-                            : 'border-gray-200 hover:bg-gray-50'
+                          paymentMethod === "bank_transfer"
+                            ? "border-emerald-900 bg-emerald-50"
+                            : "border-gray-200 hover:bg-gray-50"
                         }`}
                       >
                         <Landmark
                           size={19}
                           className={
-                            paymentMethod === 'bank_transfer'
-                              ? 'text-emerald-900'
-                              : 'text-gray-500'
+                            paymentMethod === "bank_transfer"
+                              ? "text-emerald-900"
+                              : "text-gray-500"
                           }
                         />
                         <span>
@@ -5285,7 +6200,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     </div>
                   </div>
 
-                  {paymentMethod === 'card' && (
+                  {paymentMethod === "card" && (
                     <div className="space-y-3 border-t border-gray-100 pt-4">
                       <div>
                         <label className="mb-1.5 block text-xs font-medium text-gray-600">
@@ -5300,7 +6215,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                             setCard((current) => ({
                               ...current,
                               number: event.target.value
-                                .replace(/[^\d\s]/g, '')
+                                .replace(/[^\d\s]/g, "")
                                 .slice(0, 23),
                             }))
                           }
@@ -5320,7 +6235,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               setCard((current) => ({
                                 ...current,
                                 expiryMonth: event.target.value
-                                  .replace(/\D/g, '')
+                                  .replace(/\D/g, "")
                                   .slice(0, 2),
                               }))
                             }
@@ -5340,7 +6255,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               setCard((current) => ({
                                 ...current,
                                 expiryYear: event.target.value
-                                  .replace(/\D/g, '')
+                                  .replace(/\D/g, "")
                                   .slice(0, 4),
                               }))
                             }
@@ -5361,7 +6276,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                               setCard((current) => ({
                                 ...current,
                                 cvv: event.target.value
-                                  .replace(/\D/g, '')
+                                  .replace(/\D/g, "")
                                   .slice(0, 4),
                               }))
                             }
@@ -5384,9 +6299,9 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                     {checkoutBusy && (
                       <Loader2 size={16} className="animate-spin" />
                     )}
-                    {paymentMethod === 'card'
-                      ? 'Pay with card'
-                      : 'Generate transfer account'}
+                    {paymentMethod === "card"
+                      ? "Pay with card"
+                      : "Generate transfer account"}
                   </button>
                 </>
               )}

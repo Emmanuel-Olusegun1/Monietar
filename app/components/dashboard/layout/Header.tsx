@@ -1,3 +1,4 @@
+
 'use client';
 
 import {
@@ -163,8 +164,6 @@ function parseWeeklyFinancialReport(
     periodEnd: getValue('Period End'),
   };
 
-  // If the message does not contain the essential report fields,
-  // fall back to the normal notification message display.
   if (
     !report.moneyIn ||
     !report.moneyOut ||
@@ -194,7 +193,6 @@ function WeeklyFinancialReportCard({
 }) {
   return (
     <span className="mt-3 block overflow-hidden rounded-xl border border-emerald-100 bg-white">
-      {/* Report heading */}
       <span className="flex items-center justify-between gap-3 border-b border-gray-100 bg-emerald-50/70 px-3 py-3">
         <span className="flex min-w-0 items-center gap-2">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-900 text-white">
@@ -219,7 +217,6 @@ function WeeklyFinancialReportCard({
         )}
       </span>
 
-      {/* Financial performance */}
       <span className="block p-3">
         <span className="mb-2 block text-[9px] font-semibold uppercase tracking-[0.12em] text-gray-400">
           Financial performance
@@ -260,7 +257,6 @@ function WeeklyFinancialReportCard({
         </span>
       </span>
 
-      {/* Transaction activity */}
       <span className="mx-3 block border-t border-gray-100 py-3">
         <span className="mb-2 block text-[9px] font-semibold uppercase tracking-[0.12em] text-gray-400">
           Transaction activity
@@ -290,7 +286,6 @@ function WeeklyFinancialReportCard({
         </span>
       </span>
 
-      {/* Reporting details */}
       {(report.periodStart || report.periodEnd) && (
         <span className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/70 px-3 py-2">
           <span className="text-[9px] text-gray-500">
@@ -322,6 +317,7 @@ export default function Header() {
   const [signingOut, setSigningOut] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const [signOutBlockMessage, setSignOutBlockMessage] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [currentPlan, setCurrentPlan] = useState<Plan>('RETAIL_STARTER');
@@ -589,32 +585,88 @@ export default function Header() {
     if (signingOut) return;
 
     setSigningOut(true);
+    setSignOutBlockMessage(null);
 
     try {
       const supabase = createClient();
 
-      await supabase.auth.signOut();
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+
+      if (session?.user) {
+        const entries = await listUserOfflineEntries(session.user.id);
+
+        const pending = entries.filter(
+          (entry) => entry.status !== 'synced'
+        ).length;
+
+        setUnsyncedCount(pending);
+
+        if (pending > 0) {
+          setSignOutBlockMessage(
+            `${pending} ${pending === 1 ? 'entry is' : 'entries are'} still waiting to sync. Connect to the internet and sync them before signing out.`
+          );
+          return;
+        }
+      }
+
+      const { error: signOutError } = await supabase.auth.signOut();
+
+      if (signOutError) throw signOutError;
+
       router.replace('/auth/signin');
     } catch (error) {
-      console.error('Failed to sign out:', error);
+      console.error('Could not safely sign out:', error);
+
+      setSignOutBlockMessage(
+        'We could not verify your offline entries. Please try again when your saved entries can be checked.'
+      );
+    } finally {
       setSigningOut(false);
-      setShowSignOutConfirm(false);
     }
   };
 
   const openSignOutConfirmation = async () => {
-    let pending = 0;
+    setSignOutBlockMessage(null);
+    setUnsyncedCount(0);
+
     try {
       const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
+
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+
       if (session?.user) {
-        pending = (await listUserOfflineEntries(session.user.id))
-          .filter((entry) => entry.status !== 'synced').length;
+        const entries = await listUserOfflineEntries(session.user.id);
+
+        const pending = entries.filter(
+          (entry) => entry.status !== 'synced'
+        ).length;
+
+        setUnsyncedCount(pending);
+
+        if (pending > 0) {
+          setSignOutBlockMessage(
+            `${pending} ${pending === 1 ? 'entry is' : 'entries are'} still waiting to sync. Connect to the internet and sync them before signing out.`
+          );
+        }
       }
     } catch (error) {
       console.error('Could not check entries waiting to sync:', error);
+
+      setSignOutBlockMessage(
+        'We could not verify your offline entries. Signing out is disabled until the queue can be checked.'
+      );
     }
-    setUnsyncedCount(pending);
+
     setShowSignOutConfirm(true);
   };
 
@@ -671,7 +723,6 @@ export default function Header() {
             <span className="hidden sm:inline">Add record</span>
           </button>
 
-          {/* Notification bell and centre */}
           <div ref={notificationRef} className="relative">
             <button
               type="button"
@@ -884,7 +935,6 @@ export default function Header() {
             )}
           </div>
 
-          {/* Profile menu */}
           <div ref={profileRef} className="relative">
             <button
               type="button"
@@ -1001,7 +1051,9 @@ export default function Header() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => { void openSignOutConfirmation(); }}
+                    onClick={() => {
+                      void openSignOutConfirmation();
+                    }}
                     disabled={signingOut}
                     className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -1019,16 +1071,28 @@ export default function Header() {
 
       <ConfirmModal
         open={showSignOutConfirm}
-        title="Sign out of Monietar?"
-        description={unsyncedCount > 0
-          ? `${unsyncedCount} ${unsyncedCount === 1 ? 'entry is' : 'entries are'} still waiting to sync. They will stay saved on this phone, but sign in again before syncing.`
-          : 'You will need to sign in again to access your dashboard.'}
-        confirmLabel="Sign out"
+        title={
+          signOutBlockMessage
+            ? 'Sign out is unavailable'
+            : 'Sign out of Monietar?'
+        }
+        description={
+          signOutBlockMessage ??
+          'You will need to sign in again to access your dashboard.'
+        }
+        confirmLabel={signOutBlockMessage ? 'Close' : 'Sign out'}
         loading={signingOut}
         onCancel={() => {
           if (!signingOut) setShowSignOutConfirm(false);
         }}
-        onConfirm={handleSignOut}
+        onConfirm={() => {
+          if (signOutBlockMessage) {
+            setShowSignOutConfirm(false);
+            return;
+          }
+
+          void handleSignOut();
+        }}
       />
     </header>
   );
