@@ -1,3 +1,4 @@
+
 import { actionableError } from '@/lib/actionable-error';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -9,6 +10,18 @@ import {
 } from './store';
 
 let activeSync: Promise<void> | null = null;
+
+function getRpcArgs(value: unknown): Record<string, unknown> {
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    Array.isArray(value)
+  ) {
+    throw new Error('The saved offline entry contains invalid RPC arguments. Please try recording it again.');
+  }
+
+  return value as Record<string, unknown>;
+}
 
 async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> {
   const supabase = createClient();
@@ -35,25 +48,40 @@ async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> 
         p_cash_vault_id: payload.cash_vault_id,
       };
       break;
+
     case 'credit_sale':
-      if (payload.total_only === true) {
-        name = 'record_credit_sale_total';
-        args = { ...payload.rpc_args, p_idempotency_key: entry.id };
-      } else {
-        name = 'record_credit_sale';
-        args = { ...payload.rpc_args, p_idempotency_key: entry.id };
-      }
+      name = payload.total_only === true
+        ? 'record_credit_sale_total'
+        : 'record_credit_sale';
+
+      args = {
+        ...getRpcArgs(payload.rpc_args),
+        p_idempotency_key: entry.id,
+      };
       break;
-    case 'credit_payment':
+
+    case 'credit_payment': {
       name = 'record_credit_sale_payment';
-      {
-        const creditSaleId = typeof payload.credit_sale_entry_id === 'string'
+
+      const creditSaleId =
+        typeof payload.credit_sale_entry_id === 'string'
           ? (await getOfflineEntry(payload.credit_sale_entry_id))?.result?.credit_sale_id
           : payload.credit_sale_id;
-        if (typeof creditSaleId !== 'string') throw new Error('The credit sale has not finished syncing yet. Try again when it is synced.');
-        args = { ...(payload.rpc_args as Record<string, unknown>), p_credit_sale_id: creditSaleId, p_idempotency_key: entry.id };
+
+      if (typeof creditSaleId !== 'string') {
+        throw new Error(
+          'The credit sale has not finished syncing yet. Try again when it is synced.'
+        );
       }
+
+      args = {
+        ...getRpcArgs(payload.rpc_args),
+        p_credit_sale_id: creditSaleId,
+        p_idempotency_key: entry.id,
+      };
       break;
+    }
+
     case 'manual_transaction':
       name = 'record_manual_transaction_once';
       args = {
@@ -76,32 +104,51 @@ async function sendEntry(entry: OfflineEntry): Promise<Record<string, unknown>> 
   }
 
   const { data, error } = await supabase.rpc(name, args as never);
+
   if (error) throw error;
-  if (!data?.success) throw new Error(data?.message || 'The server did not confirm this entry.');
+
+  if (!data?.success) {
+    throw new Error(
+      data?.message || 'The server did not confirm this entry.'
+    );
+  }
 
   if (entry.kind === 'credit_sale' || entry.kind === 'credit_payment') {
-    const { error: receiptError } = await supabase.rpc('record_offline_sync_receipt', {
-      p_business_id: entry.businessId,
-      p_entry_id: entry.id,
-      p_kind: entry.kind,
-      p_recorded_at: entry.recordedAt,
-      p_result: data,
-    });
+    const { error: receiptError } = await supabase.rpc(
+      'record_offline_sync_receipt',
+      {
+        p_business_id: entry.businessId,
+        p_entry_id: entry.id,
+        p_kind: entry.kind,
+        p_recorded_at: entry.recordedAt,
+        p_result: data,
+      }
+    );
+
     if (receiptError) throw receiptError;
   }
+
   return data as Record<string, unknown>;
 }
 
-export async function syncOfflineEntries(userId: string, businessId: string): Promise<void> {
+export async function syncOfflineEntries(
+  userId: string,
+  businessId: string
+): Promise<void> {
   if (typeof navigator === 'undefined' || !navigator.onLine) return;
   if (activeSync) return activeSync;
+
   activeSync = (async () => {
     await recoverInterruptedEntries(userId, businessId);
+
     while (navigator.onLine) {
       const entry = await claimNextOfflineEntry(userId, businessId);
+
       if (!entry) break;
+
       try {
         const result = await sendEntry(entry);
+
         await updateOfflineEntry(entry.id, {
           status: 'synced',
           syncedAt: new Date().toISOString(),
@@ -111,11 +158,18 @@ export async function syncOfflineEntries(userId: string, businessId: string): Pr
       } catch (error) {
         await updateOfflineEntry(entry.id, {
           status: 'failed',
-          error: actionableError(error, 'This entry is still waiting to sync.'),
+          error: actionableError(
+            error,
+            'This entry is still waiting to sync.'
+          ),
         });
+
         break;
       }
     }
-  })().finally(() => { activeSync = null; });
+  })().finally(() => {
+    activeSync = null;
+  });
+
   return activeSync;
 }
