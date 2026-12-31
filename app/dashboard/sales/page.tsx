@@ -144,6 +144,7 @@ interface SaleGroup {
   items: Sale[];
   productNames: string[];
   totalAmount: number;
+  originalTotalAmount: number;
   totalQuantity: number;
   currency: Currency;
   status: SaleStatus;
@@ -155,6 +156,7 @@ interface SaleGroup {
   creditDetails: CreditSaleRecord | null;
   reversed: boolean;
   reversalReason: string | null;
+  hasCorrection: boolean;
 }
 
 interface ProductPerformance {
@@ -612,7 +614,9 @@ export default function SalesPage() {
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [creditSales, setCreditSales] = useState<CreditSaleRecord[]>([]);
+  const [creditSaleCorrectionReasons, setCreditSaleCorrectionReasons] = useState<Map<string, string>>(new Map());
   const [saleReversals, setSaleReversals] = useState<Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>>([]);
+  const [transactionCorrections, setTransactionCorrections] = useState<Array<{ original_transaction_id: string; corrected_amount: number; reason: string }>>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
@@ -670,6 +674,7 @@ export default function SalesPage() {
 
   const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
   const [saleReversalTarget, setSaleReversalTarget] = useState<SaleGroup | null>(null);
+  const [saleCorrectAmount, setSaleCorrectAmount] = useState('');
   const [saleReversalReason, setSaleReversalReason] = useState('');
   const [saleReversalKey, setSaleReversalKey] = useState('');
   const [saleReversalBusy, setSaleReversalBusy] = useState(false);
@@ -804,7 +809,7 @@ export default function SalesPage() {
           })
         : Promise.resolve({ data: [], error: null });
 
-      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult, saleReversalsResult] =
+      const [salesResult, productsResult, ownVaultsResult, assignedVaultAccessResult, creditSalesResult, creditPaymentsResult, creditReversalsResult, saleReversalsResult, transactionCorrectionsResult, creditAmountCorrectionsResult] =
         await Promise.all([
           salesQuery,
           productsQuery,
@@ -833,6 +838,14 @@ export default function SalesPage() {
           supabase
             .from('sale_reversals')
             .select('source_sale_transaction_id, credit_sale_id, reason')
+            .eq('business_id', resolvedBusinessId),
+          supabase
+            .from('transaction_reversals')
+            .select('original_transaction_id, corrected_amount, reason')
+            .eq('business_id', resolvedBusinessId),
+          supabase
+            .from('credit_sale_amount_corrections')
+            .select('credit_sale_id, corrected_amount, reason')
             .eq('business_id', resolvedBusinessId),
         ]);
 
@@ -982,11 +995,23 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         paymentsByCreditSale.set(creditSaleId, current);
       }
 
+      if (creditAmountCorrectionsResult.error) throw creditAmountCorrectionsResult.error;
+      const creditCorrectionBySaleId = new Map<string, number>(
+        (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
+          String(row.credit_sale_id), toNumber(row.corrected_amount),
+        ])
+      );
+      const creditCorrectionReasonBySaleId = new Map<string, string>(
+        (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
+          String(row.credit_sale_id), String(row.reason ?? ''),
+        ])
+      );
+
       const normalizedCreditSales: CreditSaleRecord[] = (creditSalesData ?? [])
         .reduce<CreditSaleRecord[]>((result, credit: any) => {
           const currency = normalizeCurrency(credit.currency);
           if (!currency) return result;
-          const total = toNumber(credit.total_amount);
+          const total = creditCorrectionBySaleId.get(String(credit.id)) ?? toNumber(credit.total_amount);
           const paymentSummary = paymentsByCreditSale.get(String(credit.id)) ?? { paid: 0, cash: 0, transfer: 0, count: 0 };
           const paid = Math.min(paymentSummary.paid, total);
           const outstanding = Math.max(total - paid, 0);
@@ -1013,6 +1038,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setCreditSales(normalizedCreditSales);
       if (saleReversalsResult.error) throw saleReversalsResult.error;
       setSaleReversals((saleReversalsResult.data ?? []) as Array<{ source_sale_transaction_id: string | null; credit_sale_id: string | null; reason: string }>);
+      if (transactionCorrectionsResult.error) throw transactionCorrectionsResult.error;
+      setTransactionCorrections((transactionCorrectionsResult.data ?? []).map((row: any) => ({
+        original_transaction_id: String(row.original_transaction_id),
+        corrected_amount: toNumber(row.corrected_amount),
+        reason: String(row.reason ?? ''),
+      })));
+      setCreditSaleCorrectionReasons(creditCorrectionReasonBySaleId);
 
      const normalizedProducts: Product[] = (
   (productsResult.data ?? []) as any[]
@@ -1528,6 +1560,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         existing.isCreditSale = existing.isCreditSale || Boolean(sale.credit_sale_id);
         existing.creditDetails = existing.creditDetails ?? creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null;
         existing.totalAmount += sale.total_amount;
+        existing.originalTotalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
         const reversal = sale.credit_sale_id
           ? reversalByCreditSale.get(sale.credit_sale_id)
@@ -1552,6 +1585,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           items: [sale],
           productNames: [sale.product_name],
           totalAmount: sale.total_amount,
+          originalTotalAmount: sale.total_amount,
           totalQuantity: sale.quantity,
           currency: sale.currency,
           status: sale.status,
@@ -1575,15 +1609,50 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 ? reversalByTransaction.get(sale.transaction_id)
                 : undefined
           )?.reason ?? null,
+          hasCorrection: false,
         });
       }
+    }
+
+    for (const group of groups.values()) {
+      if (group.isCreditSale && group.creditDetails) {
+        const priorTotal = group.totalAmount;
+        const ratio = priorTotal > 0 ? group.creditDetails.total_amount / priorTotal : 0;
+        group.totalAmount = group.creditDetails.total_amount;
+        group.items = group.items.map((item) => ({
+          ...item,
+          total_amount: item.total_amount * ratio,
+          unit_price: item.unit_price * ratio,
+        }));
+        const reason = creditSaleCorrectionReasons.get(group.creditDetails.id);
+        if (reason) {
+          group.hasCorrection = true;
+          group.reversalReason = reason;
+        }
+      }
+      if (!group.transactionId || group.isCreditSale) continue;
+      const correction = transactionCorrections.find(
+        (item) => item.original_transaction_id === group.transactionId
+      );
+      if (!correction) continue;
+      const priorTotal = group.totalAmount;
+      const ratio = priorTotal > 0 ? correction.corrected_amount / priorTotal : 0;
+      group.totalAmount = correction.corrected_amount;
+      group.reversed = correction.corrected_amount === 0;
+      group.reversalReason = correction.reason;
+      group.hasCorrection = true;
+      group.items = group.items.map((item) => ({
+        ...item,
+        total_amount: item.total_amount * ratio,
+        unit_price: item.unit_price * ratio,
+      }));
     }
 
     return Array.from(groups.values()).sort(
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [currencySales, creditSales, saleReversals]);
+  }, [currencySales, creditSales, saleReversals, transactionCorrections, creditSaleCorrectionReasons]);
 
   const periodGroups = useMemo(() => {
     const { start, end } = getPeriodRange(period);
@@ -2836,27 +2905,31 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   }
 
   async function submitSaleReversal() {
-    if (!saleReversalTarget || !saleReversalReason.trim()) {
-      setSaleReversalError('Say why this sale needs correcting.');
+    const correctAmount = Number(saleCorrectAmount);
+    if (!saleReversalTarget || !Number.isFinite(correctAmount) || correctAmount < 0 || !saleReversalReason.trim()) {
+      setSaleReversalError('Enter zero or the correct amount, and say why you are changing it.');
       return;
     }
     setSaleReversalBusy(true);
     setSaleReversalError('');
     try {
       const { data, error: rpcError } = saleReversalTarget.isCreditSale
-        ? await supabase.rpc('reverse_credit_sale', {
+        ? await supabase.rpc('correct_credit_sale_amount', {
             p_credit_sale_id: saleReversalTarget.creditSaleId,
+            p_correct_amount: correctAmount,
             p_reason: saleReversalReason.trim(),
             p_idempotency_key: saleReversalKey,
           })
-        : await supabase.rpc('reverse_transaction', {
+        : await supabase.rpc('correct_transaction_entry', {
             p_transaction_id: saleReversalTarget.transactionId,
+            p_correct_amount: correctAmount,
             p_reason: saleReversalReason.trim(),
             p_idempotency_key: saleReversalKey,
           });
       if (rpcError) throw rpcError;
       if (!data?.success) throw new Error(data?.message || 'The sale was not corrected.');
       setSaleReversalTarget(null);
+      setSaleCorrectAmount('');
       setSaleReversalReason('');
       setSaleReversalKey('');
       setSelectedSale(null);
@@ -4455,6 +4528,16 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 </div>
               )}
 
+              {selectedSale.hasCorrection && (
+                <div className="border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-xs font-semibold text-amber-950">Correction history</p>
+                  <p className="mt-1 text-xs leading-5 text-amber-900">
+                    Original: {formatCurrency(selectedSale.originalTotalAmount, selectedSale.currency)}. Corrected to {formatCurrency(selectedSale.totalAmount, selectedSale.currency)}.
+                  </p>
+                  {selectedSale.reversalReason && <p className="mt-1 break-words text-xs leading-5 text-amber-900">Reason: {selectedSale.reversalReason}</p>}
+                </div>
+              )}
+
               <div className="flex items-center justify-between border border-gray-200 bg-gray-50 px-4 py-3">
                 <span className="text-xs text-gray-500">Purchase total</span>
                 <span className="text-base font-semibold text-gray-950">
@@ -4477,11 +4560,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
                 <Receipt size={16} />
                 View receipt
               </button>
-              {!selectedSale.reversed && (selectedSale.isCreditSale || selectedSale.transactionId) && (
+              {!selectedSale.reversed && !selectedSale.hasCorrection && (selectedSale.isCreditSale || selectedSale.transactionId) && (
                 <button
                   type="button"
                   onClick={() => {
                     setSaleReversalTarget(selectedSale);
+                    setSaleCorrectAmount(String(selectedSale.totalAmount));
                     setSaleReversalReason('');
                     setSaleReversalError('');
                     setSaleReversalKey(crypto.randomUUID());
@@ -4502,7 +4586,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 id="sale-reversal-title" className="text-lg font-semibold text-gray-950">Correct this sale</h2>
-                <p className="mt-1 text-sm text-gray-600">The sale will stay in your records. Monietar will add a correction and update the related figures.</p>
+                <p className="mt-1 text-sm text-gray-600">The first entry stays in your history. Monietar will use the corrected amount in your figures.</p>
               </div>
               <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
             </div>
@@ -4511,14 +4595,19 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               <p className="mt-1">{formatCurrency(saleReversalTarget.totalAmount, saleReversalTarget.currency)} · {formatSaleDate(saleReversalTarget.saleDate)}</p>
             </div>
             {saleReversalError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{saleReversalError}</p>}
-            {saleReversalTarget.isCreditSale && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && (
-              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Reverse each payment for this sale first. Then you can correct the sale.</p>
+            <label htmlFor="sale-correct-amount" className="mb-2 block text-xs font-medium text-gray-700">What is the correct amount?</label>
+            <div className="relative mb-4">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">{saleReversalTarget.currency === 'XOF' ? 'CFA' : '₦'}</span>
+              <input id="sale-correct-amount" type="number" min="0" step="0.01" inputMode="decimal" value={saleCorrectAmount} onChange={(event) => setSaleCorrectAmount(event.target.value)} disabled={saleReversalBusy} className="h-11 w-full border border-gray-200 pl-12 pr-3 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+            </div>
+            {saleReversalTarget.isCreditSale && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && Number(saleCorrectAmount || 0) < (saleReversalTarget.creditDetails?.paid_amount ?? 0) && (
+              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">The corrected sale amount cannot be less than the payments still kept. Correct or reverse those payments first.</p>
             )}
             <label htmlFor="sale-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>
             <textarea id="sale-reversal-reason" value={saleReversalReason} onChange={(event) => setSaleReversalReason(event.target.value)} disabled={saleReversalBusy} rows={3} maxLength={500} placeholder="For example: wrong amount entered" className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setSaleReversalTarget(null)} disabled={saleReversalBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button>
-              <button type="button" onClick={submitSaleReversal} disabled={saleReversalBusy || !saleReversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saleReversalBusy ? 'Saving correction...' : 'Save correction'}</button>
+              <button type="button" onClick={submitSaleReversal} disabled={saleReversalBusy || saleCorrectAmount.trim() === '' || !saleReversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saleReversalBusy ? 'Saving correction...' : 'Save correction'}</button>
             </div>
           </div>
         </div>

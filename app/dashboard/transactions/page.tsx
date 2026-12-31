@@ -108,6 +108,8 @@ type Transaction = {
   notes: string;
   currency: Currency;
   source: TransactionSource;
+  correctedAmount?: number;
+  correctionReason?: string;
 };
 
 type AccountOption = {
@@ -1020,6 +1022,7 @@ export default function TransactionsPage() {
 
   const [selectedReceipt, setSelectedReceipt] = useState<Transaction | null>(null);
   const [reversalTarget, setReversalTarget] = useState<Transaction | null>(null);
+  const [reversalCorrectAmount, setReversalCorrectAmount] = useState('');
   const [reversalReason, setReversalReason] = useState('');
   const [reversalIdempotencyKey, setReversalIdempotencyKey] = useState('');
   const [reversalBusy, setReversalBusy] = useState(false);
@@ -1028,16 +1031,18 @@ export default function TransactionsPage() {
   const [receiptMessage, setReceiptMessage] = useState('');
 
   async function submitTransactionReversal() {
-    if (!reversalTarget || !reversalReason.trim()) {
-      setReversalError('Enter a reason for this correction.');
+    const correctAmount = Number(reversalCorrectAmount);
+    if (!reversalTarget || !Number.isFinite(correctAmount) || correctAmount < 0 || !reversalReason.trim()) {
+      setReversalError('Enter zero or the correct amount, and say why you are changing it.');
       return;
     }
 
     setReversalBusy(true);
     setReversalError('');
     try {
-      const { data, error: rpcError } = await supabase.rpc('reverse_transaction', {
+      const { data, error: rpcError } = await supabase.rpc('correct_transaction_entry', {
         p_transaction_id: reversalTarget.id,
+        p_correct_amount: correctAmount,
         p_reason: reversalReason.trim(),
         p_idempotency_key: reversalIdempotencyKey,
       });
@@ -1045,6 +1050,7 @@ export default function TransactionsPage() {
       if (!data?.success) throw new Error(data?.message || 'This entry was not corrected.');
 
       setReversalTarget(null);
+      setReversalCorrectAmount('');
       setReversalReason('');
       setReversalIdempotencyKey('');
       setSelectedReceipt(null);
@@ -1419,9 +1425,25 @@ export default function TransactionsPage() {
                 transaction !== null
             );
 
-        setTransactions(
-          normalized
-        );
+        const correctionRows = normalized.length > 0
+          ? await supabase
+              .from('transaction_reversals')
+              .select('original_transaction_id, corrected_amount, reason')
+              .in('original_transaction_id', normalized.map((transaction) => transaction.id))
+          : { data: [], error: null };
+        if (correctionRows.error) {
+          console.warn('Could not load correction notes for transaction history:', correctionRows.error.message);
+        }
+        const corrections = new Map((correctionRows.data ?? []).map((row: any) => [
+          String(row.original_transaction_id),
+          { amount: Number(row.corrected_amount ?? 0), reason: String(row.reason ?? '') },
+        ]));
+        setTransactions(normalized.map((transaction) => {
+          const correction = corrections.get(transaction.id);
+          return correction
+            ? { ...transaction, correctedAmount: correction.amount, correctionReason: correction.reason }
+            : transaction;
+        }));
 
         setLoading(false);
       },
@@ -3821,6 +3843,11 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                                       transaction.description
                                     }
                                   </p>
+                                  {transaction.correctedAmount !== undefined && (
+                                    <span className="mt-1 inline-block max-w-full truncate border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-900" title={transaction.correctionReason}>
+                                      Corrected to {formatCurrency(transaction.correctedAmount, transaction.currency)}
+                                    </span>
+                                  )}
 
                                   <div className="mt-1 flex flex-wrap items-center gap-2">
                                     <span className="text-[10px] text-gray-400">
@@ -3970,14 +3997,14 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                         key={
                           transaction.id
                         }
-                        className="cursor-pointer px-5 py-4 transition-colors hover:bg-gray-50/70"
+                        className="cursor-pointer overflow-hidden px-4 py-4 transition-colors hover:bg-gray-50/70 sm:px-5"
                         role="button"
                         tabIndex={0}
                         onClick={() => { setSelectedReceipt(transaction); setReceiptMessage(''); }}
                         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedReceipt(transaction); setReceiptMessage(''); } }}
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex min-w-0 items-start justify-between gap-2 sm:gap-3">
+                          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                             <input
                               type="checkbox"
                               onClick={(event) => event.stopPropagation()}
@@ -4023,14 +4050,19 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                               )}
                             </div>
 
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-medium text-gray-900">
                                 {
                                   transaction.description
                                 }
                               </p>
+                              {transaction.correctedAmount !== undefined && (
+                                <span className="mt-1 inline-block max-w-full truncate border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-900" title={transaction.correctionReason}>
+                                  Corrected to {formatCurrency(transaction.correctedAmount, transaction.currency)}
+                                </span>
+                              )}
 
-                              <p className="mt-1 text-[10px] text-gray-400">
+                              <p className="mt-1 truncate text-[10px] text-gray-400" title={`${transaction.category} · ${transaction.accountLabel}`}>
                                 {
                                   transaction.category
                                 }{' '}
@@ -4042,9 +4074,9 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                             </div>
                           </div>
 
-                          <div className="shrink-0 text-right">
+                          <div className="min-w-0 max-w-[43%] shrink text-right">
                             <p
-                              className={`text-sm font-semibold ${
+                              className={`break-all text-xs font-semibold sm:text-sm ${
                                 transaction.type ===
                                 'income'
                                   ? 'text-emerald-900'
@@ -4072,14 +4104,14 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                           </div>
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between pl-[84px]">
+                        <div className="mt-3 flex min-w-0 flex-col gap-2 pl-[58px] sm:flex-row sm:items-center sm:justify-between sm:pl-[84px]">
                           <span className="truncate text-[10px] text-gray-400">
                             {
                               transaction.reference
                             }
                           </span>
 
-                          <span className="text-right text-[10px] text-gray-400">
+                          <span className="max-w-full break-words text-left text-[10px] text-gray-400 sm:max-w-[55%] sm:text-right">
                             <span className="block">{transaction.currency}</span>
                             <span className="block">{formatTransactionExchangeRate(transaction)}</span>
                             <span className="block">{formatTransactionDate(transaction.date)}</span>
@@ -4648,6 +4680,15 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                 Successfully recorded
               </span>
             </div>
+            {selectedReceipt.correctedAmount !== undefined && (
+              <div className="mt-4 border border-amber-200 bg-amber-50 p-3">
+                <p className="text-xs font-semibold text-amber-950">Correction history</p>
+                <p className="mt-1 text-xs leading-5 text-amber-900">
+                  Original: {formatCurrency(selectedReceipt.amount, selectedReceipt.currency)}. Corrected to {formatCurrency(selectedReceipt.correctedAmount, selectedReceipt.currency)}.
+                </p>
+                {selectedReceipt.correctionReason && <p className="mt-1 break-words text-xs leading-5 text-amber-900">Reason: {selectedReceipt.correctionReason}</p>}
+              </div>
+            )}
           </div>
 
           {/* Receipt disclaimer */}
@@ -4713,11 +4754,12 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
             Print / Save as PDF
           </button>
 
-          {!/^(REV-|CSREV-|REVSALE-)/i.test(selectedReceipt.reference) && (
+          {selectedReceipt.correctedAmount === undefined && !/^(REV-|CSREV-|REVSALE-|CORR-)/i.test(selectedReceipt.reference) && (
             <button
               type="button"
               onClick={() => {
                 setReversalTarget(selectedReceipt);
+                setReversalCorrectAmount(String(selectedReceipt.amount));
                 setReversalReason('');
                 setReversalError('');
                 setReversalIdempotencyKey(crypto.randomUUID());
@@ -4740,7 +4782,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           <h2 id="transaction-reversal-title" className="text-lg font-semibold text-gray-950">Correct this entry</h2>
-          <p className="mt-1 text-sm text-gray-600">Monietar will add a linked correction and keep this entry in your records.</p>
+          <p className="mt-1 text-sm text-gray-600">The first entry stays in your history. Monietar will use the corrected amount in your figures.</p>
         </div>
         <button type="button" onClick={() => setReversalTarget(null)} disabled={reversalBusy} aria-label="Close" className="p-1 text-gray-500 hover:bg-gray-100"><X size={18} /></button>
       </div>
@@ -4749,12 +4791,17 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
         <p className="mt-1">{formatCurrency(reversalTarget.amount, reversalTarget.currency)} · {formatTransactionDate(reversalTarget.date)}</p>
       </div>
       {reversalError && <p role="alert" className="mb-3 border border-red-200 bg-red-50 p-3 text-sm text-red-700">{reversalError}</p>}
+      <label htmlFor="transaction-correct-amount" className="mb-2 block text-xs font-medium text-gray-700">What is the correct amount?</label>
+      <div className="relative mb-4">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">{reversalTarget.currency === 'XOF' ? 'CFA' : '₦'}</span>
+        <input id="transaction-correct-amount" type="number" min="0" step="0.01" inputMode="decimal" value={reversalCorrectAmount} onChange={(event) => setReversalCorrectAmount(event.target.value)} disabled={reversalBusy} className="h-11 w-full border border-gray-200 pl-12 pr-3 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
+      </div>
       <label htmlFor="transaction-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>
       <textarea id="transaction-reversal-reason" value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} disabled={reversalBusy} rows={3} maxLength={500} placeholder="For example: wrong amount entered" className="w-full resize-none border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
-      <p className="mt-2 text-xs leading-5 text-gray-500">Cash, transfer, or stock linked to this entry will be corrected where needed.</p>
+      <p className="mt-2 text-xs leading-5 text-gray-500">Enter 0 to remove it from the figures. The original and correction both stay in the history.</p>
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" onClick={() => setReversalTarget(null)} disabled={reversalBusy} className="border border-gray-200 px-4 py-2 text-sm text-gray-700">Cancel</button>
-        <button type="button" onClick={submitTransactionReversal} disabled={reversalBusy || !reversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{reversalBusy ? 'Saving correction...' : 'Save correction'}</button>
+        <button type="button" onClick={submitTransactionReversal} disabled={reversalBusy || reversalCorrectAmount.trim() === '' || !reversalReason.trim()} className="bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{reversalBusy ? 'Saving correction...' : 'Save correction'}</button>
       </div>
     </div>
   </div>

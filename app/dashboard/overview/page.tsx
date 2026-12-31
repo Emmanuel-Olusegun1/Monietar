@@ -197,6 +197,7 @@ type Sale = {
   id: string;
   product_id: string | null;
   transaction_id: string | null;
+  credit_sale_id: string | null;
   quantity: number | string;
   unit_cost: number | string | null;
   unit_cost_currency: string | null;
@@ -211,6 +212,7 @@ type RecentSale = Pick<
   Sale,
   | 'id'
   | 'transaction_id'
+  | 'credit_sale_id'
   | 'quantity'
   | 'total_amount'
   | 'currency'
@@ -1320,6 +1322,8 @@ export default function OverviewPage() {
             }
           | null = null;
         const reversedSaleIds = new Set<string>();
+        const correctedSaleTotals = new Map<string, number>();
+        const correctedCreditSaleTotals = new Map<string, number>();
 
         if (activeBusiness) {
           const businessId = activeBusiness.id;
@@ -1331,6 +1335,22 @@ export default function OverviewPage() {
           if (saleReversalsResponse.error) throw saleReversalsResponse.error;
           for (const reversal of saleReversalsResponse.data ?? []) {
             for (const saleId of reversal.original_sale_ids ?? []) reversedSaleIds.add(String(saleId));
+          }
+          const transactionCorrectionsResponse = await supabase
+            .from('transaction_reversals')
+            .select('original_transaction_id, corrected_amount')
+            .eq('business_id', businessId);
+          if (transactionCorrectionsResponse.error) throw transactionCorrectionsResponse.error;
+          for (const correction of transactionCorrectionsResponse.data ?? []) {
+            correctedSaleTotals.set(String(correction.original_transaction_id), Number(correction.corrected_amount ?? 0));
+          }
+          const creditSaleCorrectionsResponse = await supabase
+            .from('credit_sale_amount_corrections')
+            .select('credit_sale_id, corrected_amount')
+            .eq('business_id', businessId);
+          if (creditSaleCorrectionsResponse.error) throw creditSaleCorrectionsResponse.error;
+          for (const correction of creditSaleCorrectionsResponse.data ?? []) {
+            correctedCreditSaleTotals.set(String(correction.credit_sale_id), Number(correction.corrected_amount ?? 0));
           }
 
           const cashVaultsResponse = await supabase
@@ -1357,7 +1377,7 @@ export default function OverviewPage() {
           let query = supabase
             .from('sales')
             .select(`
-              id, product_id, transaction_id, quantity,
+              id, product_id, transaction_id, credit_sale_id, quantity,
               unit_cost, unit_cost_currency, total_amount,
               currency, status, sale_date, created_at
             `)
@@ -1394,7 +1414,7 @@ export default function OverviewPage() {
           previousSalesResult = await supabase
             .from('sales')
             .select(`
-              id, product_id, transaction_id, quantity,
+              id, product_id, transaction_id, credit_sale_id, quantity,
               unit_cost, unit_cost_currency, total_amount,
               currency, status, sale_date, created_at
             `)
@@ -1413,7 +1433,7 @@ export default function OverviewPage() {
         allTimeSalesResult = await supabase
           .from('sales')
           .select(`
-            id, product_id, transaction_id, quantity,
+            id, product_id, transaction_id, credit_sale_id, quantity,
             unit_cost, unit_cost_currency, total_amount,
             currency, status, sale_date, created_at
           `)
@@ -1439,7 +1459,7 @@ export default function OverviewPage() {
           supabase
             .from('sales')
             .select(`
-              id, transaction_id, quantity, total_amount,
+              id, transaction_id, credit_sale_id, quantity, total_amount,
               currency, status, sale_date, created_at
             `)
             .eq('user_id', user.id)
@@ -1498,21 +1518,52 @@ export default function OverviewPage() {
           (recentResult.data ?? []) as Transaction[]
         );
 
-        setRecentSales(
-          ((recentSalesResult.data ?? []) as RecentSale[]).filter((sale) => !reversedSaleIds.has(String(sale.id)))
-        );
+        const applySaleCorrections = <T extends Pick<Sale, 'id' | 'transaction_id' | 'credit_sale_id' | 'total_amount'>>(rows: T[]) => {
+          const kept = rows.filter((sale) => !reversedSaleIds.has(String(sale.id)));
+          const totals = new Map<string, number>();
+          const correctionKey = (sale: Pick<Sale, 'transaction_id' | 'credit_sale_id'>) => {
+            if (sale.credit_sale_id && correctedCreditSaleTotals.has(sale.credit_sale_id)) return `credit:${sale.credit_sale_id}`;
+            if (!sale.credit_sale_id && sale.transaction_id && correctedSaleTotals.has(sale.transaction_id)) return `transaction:${sale.transaction_id}`;
+            return null;
+          };
+          for (const sale of kept) {
+            const key = correctionKey(sale);
+            if (key) totals.set(key, (totals.get(key) ?? 0) + Number(sale.total_amount));
+          }
+          return kept
+            .filter((sale) => {
+              const key = correctionKey(sale);
+              if (!key) return true;
+              const target = key.startsWith('credit:')
+                ? correctedCreditSaleTotals.get(key.slice(7))
+                : correctedSaleTotals.get(key.slice(12));
+              return (target ?? 1) > 0;
+            })
+            .map((sale) => {
+              const key = correctionKey(sale);
+              if (!key) return sale;
+              const oldTotal = totals.get(key) ?? 0;
+              const targetTotal = key.startsWith('credit:')
+                ? correctedCreditSaleTotals.get(key.slice(7)) ?? 0
+                : correctedSaleTotals.get(key.slice(12)) ?? 0;
+              const ratio = oldTotal > 0 ? targetTotal / oldTotal : 0;
+              return { ...sale, total_amount: Number(sale.total_amount) * ratio };
+            });
+        };
+
+        setRecentSales(applySaleCorrections((recentSalesResult.data ?? []) as RecentSale[]));
 
         setCashVaults(cashVaultsResult?.data ?? []);
         setProducts(productsResult?.data ?? []);
-        setSales((salesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
+        setSales(applySaleCorrections(salesResult?.data ?? []));
 
-        setPreviousSales((previousSalesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
+        setPreviousSales(applySaleCorrections(previousSalesResult?.data ?? []));
 
         setAllTimeTransactions(
           (allTimeTransactionsResult.data ?? []) as Transaction[]
         );
 
-        setAllTimeSales((allTimeSalesResult?.data ?? []).filter((sale) => !reversedSaleIds.has(String(sale.id))));
+        setAllTimeSales(applySaleCorrections(allTimeSalesResult?.data ?? []));
       } catch (loadError) {
         console.error(
           'Failed to load dashboard overview:',

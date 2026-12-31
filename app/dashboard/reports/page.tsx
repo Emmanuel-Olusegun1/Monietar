@@ -168,6 +168,7 @@ export default function ReportsPage() {
   const [periodOpen, setPeriodOpen] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [reversedSaleTransactionIds, setReversedSaleTransactionIds] = useState<Set<string>>(new Set());
+  const [correctedTransactionAmounts, setCorrectedTransactionAmounts] = useState<Map<string, number>>(new Map());
   const [vaults, setVaults] = useState<Vault[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -213,6 +214,18 @@ export default function ReportsPage() {
     setReversedSaleTransactionIds(new Set((saleReversalResult.data ?? [])
       .map((row: { source_sale_transaction_id: string | null }) => row.source_sale_transaction_id)
       .filter((id: string | null): id is string => Boolean(id))));
+    const correctionResult = await supabase
+      .from('transaction_reversals')
+      .select('original_transaction_id, corrected_amount');
+    if (correctionResult.error) {
+      console.error('Reports entry correction error:', correctionResult.error);
+      setError('We could not load corrected entries. Please try again.');
+      setLoading(false);
+      return;
+    }
+    setCorrectedTransactionAmounts(new Map((correctionResult.data ?? []).map((row: { original_transaction_id: string; corrected_amount: number | string }) => [
+      String(row.original_transaction_id), toNumber(row.corrected_amount),
+    ])));
     setTransactions(((transactionResult.data || []) as Transaction[]).filter(t => currencyOf(t.currency) !== null));
     setLoading(false);
   }, [supabase]);
@@ -247,10 +260,13 @@ export default function ReportsPage() {
   }, [currentTransactions]);
 
   const salesSummary = useMemo(() => {
-    const sales = currentTransactions.filter(t => isIncome(t) && (t.category || '').trim().toLowerCase() === 'sales' && !reversedSaleTransactionIds.has(t.id));
-    const total = sales.reduce((sum, t) => sum + amountOf(t), 0);
-    return { total, count: sales.length, average: sales.length ? total / sales.length : 0 };
-  }, [currentTransactions, reversedSaleTransactionIds]);
+    const sales = currentTransactions.filter(t => isIncome(t) && (t.category || '').trim().toLowerCase() === 'sales' && !reversedSaleTransactionIds.has(t.id) && !correctedTransactionAmounts.has(t.id) && !t.reference?.startsWith('CORR-'));
+    const correctedSales = currentTransactions.filter(t => isIncome(t) && (t.category || '').trim().toLowerCase() === 'sales' && correctedTransactionAmounts.has(t.id));
+    const total = sales.reduce((sum, t) => sum + amountOf(t), 0)
+      + correctedSales.reduce((sum, t) => sum + (correctedTransactionAmounts.get(t.id) ?? 0), 0);
+    const count = sales.length + correctedSales.filter(t => (correctedTransactionAmounts.get(t.id) ?? 0) > 0).length;
+    return { total, count, average: count ? total / count : 0 };
+  }, [currentTransactions, reversedSaleTransactionIds, correctedTransactionAmounts]);
 
   const monthlyTrend = useMemo(() => {
     const [y, m] = today.split('-').map(Number);
