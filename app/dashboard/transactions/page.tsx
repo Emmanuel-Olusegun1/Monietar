@@ -109,6 +109,7 @@ type Transaction = {
   currency: Currency;
   source: TransactionSource;
   correctedAmount?: number;
+  correctionVersion?: number;
   correctionReason?: string;
 };
 
@@ -1428,20 +1429,21 @@ export default function TransactionsPage() {
         const correctionRows = normalized.length > 0
           ? await supabase
               .from('transaction_reversals')
-              .select('original_transaction_id, corrected_amount, reason')
+              .select('original_transaction_id, corrected_amount, correction_version, reason')
               .in('original_transaction_id', normalized.map((transaction) => transaction.id))
+              .order('correction_version', { ascending: true })
           : { data: [], error: null };
         if (correctionRows.error) {
           console.warn('Could not load correction notes for transaction history:', correctionRows.error.message);
         }
         const corrections = new Map((correctionRows.data ?? []).map((row: any) => [
           String(row.original_transaction_id),
-          { amount: Number(row.corrected_amount ?? 0), reason: String(row.reason ?? '') },
+          { amount: Number(row.corrected_amount ?? 0), version: Number(row.correction_version ?? 1), reason: String(row.reason ?? '') },
         ]));
         setTransactions(normalized.map((transaction) => {
           const correction = corrections.get(transaction.id);
           return correction
-            ? { ...transaction, correctedAmount: correction.amount, correctionReason: correction.reason }
+            ? { ...transaction, correctedAmount: correction.amount, correctionVersion: correction.version, correctionReason: correction.reason }
             : transaction;
         }));
 
@@ -4754,12 +4756,12 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
             Print / Save as PDF
           </button>
 
-          {selectedReceipt.correctedAmount === undefined && !/^(REV-|CSREV-|REVSALE-|CORR-)/i.test(selectedReceipt.reference) && (
+          {(!selectedReceipt.reference.startsWith('CSP-') || selectedReceipt.correctedAmount === undefined) && !/^(REV-|CSREV-|REVSALE-|CORR-|ADJ-)/i.test(selectedReceipt.reference) && (
             <button
               type="button"
               onClick={() => {
                 setReversalTarget(selectedReceipt);
-                setReversalCorrectAmount(String(selectedReceipt.amount));
+                setReversalCorrectAmount(String(selectedReceipt.correctedAmount ?? selectedReceipt.amount));
                 setReversalReason('');
                 setReversalError('');
                 setReversalIdempotencyKey(crypto.randomUUID());

@@ -1338,16 +1338,18 @@ export default function OverviewPage() {
           }
           const transactionCorrectionsResponse = await supabase
             .from('transaction_reversals')
-            .select('original_transaction_id, corrected_amount')
-            .eq('business_id', businessId);
+            .select('original_transaction_id, corrected_amount, correction_version')
+            .eq('business_id', businessId)
+            .order('correction_version', { ascending: true });
           if (transactionCorrectionsResponse.error) throw transactionCorrectionsResponse.error;
           for (const correction of transactionCorrectionsResponse.data ?? []) {
             correctedSaleTotals.set(String(correction.original_transaction_id), Number(correction.corrected_amount ?? 0));
           }
           const creditSaleCorrectionsResponse = await supabase
             .from('credit_sale_amount_corrections')
-            .select('credit_sale_id, corrected_amount')
-            .eq('business_id', businessId);
+            .select('credit_sale_id, corrected_amount, correction_version')
+            .eq('business_id', businessId)
+            .order('correction_version', { ascending: true });
           if (creditSaleCorrectionsResponse.error) throw creditSaleCorrectionsResponse.error;
           for (const correction of creditSaleCorrectionsResponse.data ?? []) {
             correctedCreditSaleTotals.set(String(correction.credit_sale_id), Number(correction.corrected_amount ?? 0));

@@ -216,14 +216,15 @@ export default function ReportsPage() {
       .filter((id: string | null): id is string => Boolean(id))));
     const correctionResult = await supabase
       .from('transaction_reversals')
-      .select('original_transaction_id, corrected_amount');
+      .select('original_transaction_id, corrected_amount, correction_version')
+      .order('correction_version', { ascending: true });
     if (correctionResult.error) {
       console.error('Reports entry correction error:', correctionResult.error);
       setError('We could not load corrected entries. Please try again.');
       setLoading(false);
       return;
     }
-    setCorrectedTransactionAmounts(new Map((correctionResult.data ?? []).map((row: { original_transaction_id: string; corrected_amount: number | string }) => [
+    setCorrectedTransactionAmounts(new Map((correctionResult.data ?? []).map((row: { original_transaction_id: string; corrected_amount: number | string; correction_version: number }) => [
       String(row.original_transaction_id), toNumber(row.corrected_amount),
     ])));
     setTransactions(((transactionResult.data || []) as Transaction[]).filter(t => currencyOf(t.currency) !== null));

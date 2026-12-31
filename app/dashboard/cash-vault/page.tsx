@@ -581,8 +581,8 @@ function MovementRow({
   const isIncome = transaction.type === 'income';
 
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-gray-100 py-4 last:border-b-0">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="flex min-w-0 items-start justify-between gap-2 border-b border-gray-100 py-4 last:border-b-0 sm:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-2 sm:gap-3">
         <div
           className={`flex h-9 w-9 shrink-0 items-center justify-center border ${
             isIncome
@@ -597,16 +597,16 @@ function MovementRow({
           )}
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-gray-900">
             {transaction.description || transaction.category}
           </p>
-          <div className="mt-1 flex items-center gap-2 text-xs text-gray-500">
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-gray-500">
             <span>{transaction.category}</span>
             <span>•</span>
             <span>{formatTransactionDate(transaction)}</span>
             <span>•</span>
-            <span title={transaction.user_id}>
+            <span className="max-w-full break-words" title={transaction.user_id}>
               {transaction.user_id === currentUserId
                 ? 'Recorded by you'
                 : `Recorded by team member (${transaction.user_id.slice(0, 8)})`}
@@ -615,9 +615,9 @@ function MovementRow({
         </div>
       </div>
 
-      <div className="shrink-0 text-right">
+      <div className="min-w-0 max-w-[42%] shrink text-right">
         <p
-          className={`text-sm font-semibold ${
+          className={`break-all text-xs font-semibold sm:text-sm ${
             isIncome ? 'text-emerald-800' : 'text-red-700'
           }`}
         >
@@ -627,7 +627,7 @@ function MovementRow({
             transaction.currency || 'NGN'
           )}
         </p>
-        <p className="mt-1 text-[11px] text-gray-400">
+        <p className="mt-1 break-words text-[10px] text-gray-400">
           {formatTransactionTime(transaction)}
         </p>
       </div>
@@ -2583,7 +2583,7 @@ async function submitCardAuthorization() {
 
             {/* Activity and side panels */}
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-              <section className="border border-gray-200 bg-white">
+              <section className="min-w-0 overflow-hidden border border-gray-200 bg-white">
                 <div className="flex flex-col gap-4 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-base font-semibold text-gray-950">
