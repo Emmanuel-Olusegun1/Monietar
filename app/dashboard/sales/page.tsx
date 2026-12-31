@@ -44,6 +44,10 @@ import {
 } from 'recharts';
 import { createClient } from '@/lib/supabase/client';
 import { actionableError } from '@/lib/actionable-error';
+import OfflineQueueNotice from '@/components/dashboard/OfflineQueueNotice';
+import { useOfflineQueue } from '@/lib/offline/use-offline-queue';
+import { enqueueOfflineEntry, getOfflineScope, getOfflineSnapshot, saveOfflineScope, saveOfflineSnapshot, type OfflineEntry } from '@/lib/offline/store';
+import { syncOfflineEntries } from '@/lib/offline/sync';
 
 type SaleStatus = 'Completed' | 'Pending' | 'Cancelled' | string;
 type Currency = 'NGN' | 'XOF';
@@ -209,8 +213,11 @@ const formatNumber = (value: number) =>
     maximumFractionDigits: 2,
   }).format(value);
 
-const toNumber = (value: number | string | null | undefined) => {
+const toNumber = (value: unknown): number => {
   if (value === null || value === undefined) return 0;
+  if (typeof value !== 'number' && typeof value !== 'string') return 0;
+  if (typeof value === 'string' && value.trim() === '') return 0;
+
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };
@@ -622,7 +629,9 @@ export default function SalesPage() {
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
   const [businessId, setBusinessId] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [canCreateSales, setCanCreateSales] = useState(false);
+  const offlineQueue = useOfflineQueue(currentUserId, businessId);
 
   const [businessProfile, setBusinessProfile] = useState({
     name: 'Your business',
@@ -718,21 +727,41 @@ export default function SalesPage() {
     if (!silent) setLoading(true);
     setError(null);
 
+    const restoreOffline = async (userId: string) => {
+      const scope = await getOfflineScope(userId);
+      if (!scope?.businessId) return false;
+      const snapshot = await getOfflineSnapshot<any>(userId, scope.businessId, 'sales-page');
+      if (!snapshot) return false;
+      setCurrentUserId(userId);
+      setBusinessId(scope.businessId);
+      setCanCreateSales(scope.canCreateSales);
+      if (scope.businessProfile) setBusinessProfile(scope.businessProfile as typeof businessProfile);
+      setSales(snapshot.sales ?? []);
+      setProducts(snapshot.products ?? []);
+      setCreditSales(snapshot.creditSales ?? []);
+      setSaleCashVaults(snapshot.saleCashVaults ?? []);
+      setSaleReversals(snapshot.saleReversals ?? []);
+      setTransactionCorrections(snapshot.transactionCorrections ?? []);
+      setCreditSaleCorrectionReasons(new Map(snapshot.creditSaleCorrectionReasons ?? []));
+      setError(null);
+      setLoading(false);
+      return true;
+    };
+
     try {
       const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+      setCurrentUserId(user?.id ?? null);
 
-      if (authError || !user) {
-        setError(
-          authError
-            ? 'We could not verify your account.'
-            : 'You need to be signed in to view your sales.'
-        );
+      if (!user) {
+        setError('You need to be signed in to view your sales.');
         setLoading(false);
         return;
       }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine && await restoreOffline(user.id)) return;
 
       // Resolve the active business and the signed-in user's Sales permissions.
       // This endpoint supports both business owners and accepted team members.
@@ -745,6 +774,7 @@ export default function SalesPage() {
       const access = await accessResponse.json();
 
       if (!accessResponse.ok || !access.businessId) {
+        if (await restoreOffline(user.id)) return;
         setBusinessId(null);
         setCanCreateSales(false);
         setSales([]);
@@ -772,6 +802,19 @@ export default function SalesPage() {
         phone: profile.phone || '',
         address: profile.address || '',
         logoUrl: profile.logoUrl || '',
+      });
+      await saveOfflineScope({
+        userId: user.id,
+        businessId: resolvedBusinessId,
+        canCreateSales: access.canCreateSales === true,
+        businessProfile: {
+          name: profile.name || 'Your business',
+          email: profile.email || '',
+          phone: profile.phone || '',
+          address: profile.address || '',
+          logoUrl: profile.logoUrl || '',
+        },
+        savedAt: new Date().toISOString(),
       });
 
       // Sales are scoped to the business, not the individual team member.
@@ -1076,9 +1119,25 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       setSales(normalizedSales);
       setProducts(normalizedProducts);
+      await saveOfflineSnapshot(user.id, resolvedBusinessId, 'sales-page', {
+        sales: normalizedSales,
+        products: normalizedProducts,
+        creditSales: normalizedCreditSales,
+        saleCashVaults: Array.from(vaultsById.values()),
+        saleReversals: saleReversalsResult.data ?? [],
+        transactionCorrections: (transactionCorrectionsResult.data ?? []).map((row: any) => ({
+          original_transaction_id: String(row.original_transaction_id),
+          corrected_amount: toNumber(row.corrected_amount),
+          correction_version: Number(row.correction_version ?? 1),
+          reason: String(row.reason ?? ''),
+        })),
+        creditSaleCorrectionReasons: Array.from(creditCorrectionReasonBySaleId.entries()),
+      });
       setLoading(false);
     } catch (loadError) {
       console.error('Sales page load error:', loadError);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user && await restoreOffline(session.user.id)) return;
       setError(actionableError(loadError, 'We could not load your business sales.'));
       setLoading(false);
     }
@@ -1088,6 +1147,103 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
     loadSales();
   }, [loadSales]);
 
+  const pendingOfflineEntries = useMemo(
+    () => offlineQueue.entries.filter((entry) => entry.status !== 'synced'),
+    [offlineQueue.entries]
+  );
+
+  const creditSalesForDisplay = useMemo(() => {
+    const rows = new Map(creditSales.map((sale) => [sale.id, { ...sale }]));
+    for (const entry of pendingOfflineEntries) {
+      const payload = entry.payload as any;
+      if (entry.kind === 'credit_sale') {
+        const total = toNumber(payload.total_amount);
+        const paidCash = toNumber(payload.cash_amount);
+        const paidTransfer = toNumber(payload.transfer_amount);
+        const paid = paidCash + paidTransfer;
+        rows.set(entry.id, {
+          id: entry.id,
+          customer_name: String(payload.customer_name || 'Customer'),
+          customer_phone: payload.customer_phone || null,
+          currency: payload.currency,
+          total_amount: total,
+          sale_date: entry.businessDate,
+          due_date: payload.due_date || null,
+          notes: payload.notes || null,
+          created_at: entry.recordedAt,
+          paid_amount: paid,
+          paid_cash_amount: paidCash,
+          paid_transfer_amount: paidTransfer,
+          outstanding_amount: Math.max(total - paid, 0),
+          status: paid <= 0 ? 'Unpaid' : paid >= total ? 'Paid' : 'Paid a little',
+          payment_count: paid > 0 ? 1 : 0,
+        });
+      } else if (entry.kind === 'credit_payment') {
+        const targetId = String(payload.credit_sale_id || payload.credit_sale_entry_id || '');
+        const target = rows.get(targetId);
+        if (target) {
+          const cash = toNumber(payload.cash_amount);
+          const transfer = toNumber(payload.transfer_amount);
+          const paid = Math.min(target.paid_amount + cash + transfer, target.total_amount);
+          rows.set(targetId, {
+            ...target,
+            paid_amount: paid,
+            paid_cash_amount: target.paid_cash_amount + cash,
+            paid_transfer_amount: target.paid_transfer_amount + transfer,
+            outstanding_amount: Math.max(target.total_amount - paid, 0),
+            status: paid >= target.total_amount ? 'Paid' : paid > 0 ? 'Paid a little' : 'Unpaid',
+            payment_count: target.payment_count + 1,
+          });
+        }
+      }
+    }
+    return Array.from(rows.values());
+  }, [creditSales, pendingOfflineEntries]);
+
+  const pendingSaleRows = useMemo(() => {
+    const rows: Sale[] = [];
+    const names = new Map(products.map((product) => [product.id, product.name]));
+    for (const entry of pendingOfflineEntries) {
+      if (entry.kind !== 'inventory_sale' && entry.kind !== 'credit_sale') continue;
+      const payload = entry.payload as any;
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const total = toNumber(payload.total_amount);
+      const mappedItems = items.length > 0 ? items : [{
+        product_id: null,
+        product_name: 'Credit sale total',
+        quantity: 1,
+        unit_price: total,
+      }];
+      mappedItems.forEach((item: any, index: number) => {
+        const quantity = toNumber(item.quantity);
+        const unitPrice = toNumber(item.unit_price);
+        rows.push({
+          id: `${entry.id}:${index}`,
+          user_id: entry.userId,
+          product_id: item.product_id ?? null,
+          transaction_id: entry.kind === 'inventory_sale' ? entry.id : null,
+          credit_sale_id: entry.kind === 'credit_sale' ? entry.id : null,
+          product_name: item.product_name || names.get(String(item.product_id)) || 'Item',
+          quantity,
+          unit_price: unitPrice,
+          unit_cost: null,
+          unit_cost_currency: null,
+          total_amount: quantity * unitPrice,
+          currency: payload.currency,
+          status: 'Waiting to sync',
+          sale_date: entry.businessDate,
+          customer_name: payload.customer_name || null,
+          customer_reference: payload.customer_reference || null,
+          notes: payload.notes || null,
+          item_label: item.product_name || null,
+          created_at: entry.recordedAt,
+          updated_at: entry.recordedAt,
+        });
+      });
+    }
+    return rows;
+  }, [pendingOfflineEntries, products]);
+
   const selectedProduct = useMemo(
     () => products.find((product) => product.id === selectedProductId) ?? null,
     [products, selectedProductId]
@@ -1095,8 +1251,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
   const selectedProductStock = useMemo(() => {
     if (!selectedProduct || selectedProduct.is_service) return null;
-    return toNumber(selectedProduct.available_stock);
-  }, [selectedProduct]);
+    const pendingQuantity = pendingOfflineEntries.reduce((sum, entry) => {
+      if (entry.kind !== 'inventory_sale' && entry.kind !== 'credit_sale') return sum;
+      const items = Array.isArray(entry.payload.items) ? entry.payload.items as Array<Record<string, unknown>> : [];
+      return sum + items.reduce((itemSum, item) => itemSum + (String(item.product_id) === selectedProduct.id ? toNumber(item.quantity) : 0), 0);
+    }, 0);
+    return Math.max(toNumber(selectedProduct.available_stock) - pendingQuantity, 0);
+  }, [pendingOfflineEntries, selectedProduct]);
 
   const currentLineTotal = useMemo(
     () => toNumber(saleQuantity) * toNumber(saleUnitPrice),
@@ -1399,16 +1560,14 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
     try {
       const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
 
-      if (authError || !user) {
+      if (!user) {
         throw new Error('You need to be signed in to record a sale.');
       }
 
-      let data: any;
-      let rpcError: any;
       const cashAmount = Number(initialCashAmount || 0);
       const transferAmount = Number(initialTransferAmount || 0);
       if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(transferAmount) || transferAmount < 0) throw new Error('Enter valid cash and transfer amounts.');
@@ -1438,13 +1597,12 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           setCreditSaleIdempotencyKey(idempotencyKey);
         }
 
-        const result = isTotalOnlyCreditSale
-          ? await supabase.rpc('record_credit_sale_total', {
+        const rpcArgs = isTotalOnlyCreditSale
+          ? {
               p_business_id: businessId,
               p_total_amount: saleTotal,
               p_currency: currency,
               p_customer_name: customerName.trim(),
-              p_idempotency_key: idempotencyKey,
               p_customer_phone: customerPhone.trim() || null,
               p_sale_date: saleDate,
               p_due_date: saleDueDate || null,
@@ -1452,80 +1610,105 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               p_initial_transfer_amount: transferAmount,
               p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
               p_notes: saleNotes.trim() || null,
-            })
-          : await supabase.rpc('record_credit_sale', {
-          p_items: cartItems.map((item) => ({
-            product_id: item.productId,
-            quantity: toNumber(item.quantity),
-            unit_price: toNumber(item.unitPrice),
-          })),
-          p_currency: currency,
-          p_customer_name: customerName.trim(),
-          p_customer_phone: customerPhone.trim() || null,
-          p_sale_date: saleDate,
-          p_due_date: saleDueDate || null,
-          p_initial_paid: 0,
-          p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
-          p_notes: saleNotes.trim() || null,
-          p_idempotency_key: idempotencyKey,
-          p_initial_cash_amount: cashAmount,
-          p_initial_transfer_amount: transferAmount,
-          p_account_id: null,
-        });
-
-        data = result.data;
-        rpcError = result.error;
-
-        if (!rpcError && !data?.success) {
-          throw new Error(data?.message || 'The credit sale was not recorded.');
-        }
-      } else {
-        const result = await supabase.rpc(
-          'record_inventory_sale_multi_with_payment',
-          {
-            p_items: cartItems.map((item) => ({
+            }
+          : {
+              p_items: cartItems.map((item) => ({
+                product_id: item.productId,
+                product_name: item.productName,
+                quantity: toNumber(item.quantity),
+                unit_price: toNumber(item.unitPrice),
+              })),
+              p_currency: currency,
+              p_customer_name: customerName.trim(),
+              p_customer_phone: customerPhone.trim() || null,
+              p_sale_date: saleDate,
+              p_due_date: saleDueDate || null,
+              p_initial_paid: 0,
+              p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
+              p_notes: saleNotes.trim() || null,
+              p_initial_cash_amount: cashAmount,
+              p_initial_transfer_amount: transferAmount,
+              p_account_id: null,
+            };
+        const entry: OfflineEntry = {
+          id: idempotencyKey,
+          userId: user.id,
+          businessId,
+          kind: 'credit_sale',
+          recordedAt: new Date().toISOString(),
+          businessDate: saleDate,
+          status: 'waiting',
+          payload: {
+            total_only: isTotalOnlyCreditSale,
+            total_amount: saleTotal,
+            currency,
+            customer_name: customerName.trim(),
+            customer_phone: customerPhone.trim() || null,
+            due_date: saleDueDate || null,
+            notes: saleNotes.trim() || null,
+            items: isTotalOnlyCreditSale ? [] : cartItems.map((item) => ({
               product_id: item.productId,
+              product_name: item.productName,
               quantity: toNumber(item.quantity),
               unit_price: toNumber(item.unitPrice),
             })),
-            p_currency: currency,
-            p_exchange_rate: exchangeRate,
-            p_sale_date: saleDate,
-            p_customer_name: customerName.trim() || null,
-            p_customer_reference: customerReference.trim() || null,
-            p_notes: saleNotes.trim() || null,
-            p_cash_amount: cashAmount,
-            p_transfer_amount: transferAmount,
-            p_cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
-          }
-        );
-
-        data = result.data;
-        rpcError = result.error;
-
-        if (!rpcError && (!data?.success || !data?.transaction_id)) {
-          throw new Error(
-            data?.message || 'The sale was not recorded. Please try again.'
-          );
-        }
+            cash_amount: cashAmount,
+            transfer_amount: transferAmount,
+            rpc_args: rpcArgs,
+          },
+          syncedAt: null,
+          error: null,
+        };
+        await enqueueOfflineEntry(entry);
+      } else {
+        const entryId = crypto.randomUUID();
+        await enqueueOfflineEntry({
+          id: entryId,
+          userId: user.id,
+          businessId,
+          kind: 'inventory_sale',
+          recordedAt: new Date().toISOString(),
+          businessDate: saleDate,
+          status: 'waiting',
+          payload: {
+            items: cartItems.map((item) => ({
+              product_id: item.productId,
+              product_name: item.productName,
+              quantity: toNumber(item.quantity),
+              unit_price: toNumber(item.unitPrice),
+            })),
+            currency,
+            exchange_rate: exchangeRate,
+            customer_name: customerName.trim() || null,
+            customer_reference: customerReference.trim() || null,
+            notes: saleNotes.trim() || null,
+            cash_amount: cashAmount,
+            transfer_amount: transferAmount,
+            cash_vault_id: cashAmount > 0 ? initialCashVaultId : null,
+            recorded_offline: true,
+          },
+          syncedAt: null,
+          error: null,
+        });
       }
-
-      if (rpcError) throw rpcError;
 
       setShowRecordSale(false);
       resetSaleForm();
+      await offlineQueue.refresh();
+      if (navigator.onLine) await syncOfflineEntries(user.id, businessId);
+      await offlineQueue.refresh();
       await loadSales(true);
     } catch (submissionError) {
       console.error('Record sale error:', submissionError);
-      setSaleFormError(actionableError(submissionError, 'We could not record this sale.'));
+      setSaleFormError(actionableError(submissionError, 'We could not save this sale on this phone.'));
     } finally {
       setRecordingSale(false);
     }
   }
 
   const supportedSales = useMemo(
-    () => sales.filter((sale) => SUPPORTED_CURRENCIES.includes(sale.currency)),
-    [sales]
+    () => [...sales, ...pendingSaleRows].filter((sale) => SUPPORTED_CURRENCIES.includes(sale.currency)),
+    [pendingSaleRows, sales]
   );
 
   const currencySales = useMemo(
@@ -1553,7 +1736,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       if (existing) {
         existing.items.push(sale);
         existing.isCreditSale = existing.isCreditSale || Boolean(sale.credit_sale_id);
-        existing.creditDetails = existing.creditDetails ?? creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null;
+        existing.creditDetails = existing.creditDetails ?? creditSalesForDisplay.find((credit) => credit.id === sale.credit_sale_id) ?? null;
         existing.totalAmount += sale.total_amount;
         existing.originalTotalAmount += sale.total_amount;
         existing.totalQuantity += sale.quantity;
@@ -1589,7 +1772,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
           customerName: sale.customer_name,
           customerReference: sale.customer_reference,
           notes: sale.notes,
-          creditDetails: creditSales.find((credit) => credit.id === sale.credit_sale_id) ?? null,
+          creditDetails: creditSalesForDisplay.find((credit) => credit.id === sale.credit_sale_id) ?? null,
           reversed: Boolean(
             sale.credit_sale_id
               ? reversalByCreditSale.get(sale.credit_sale_id)
@@ -1650,7 +1833,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [currencySales, creditSales, saleReversals, transactionCorrections, creditSaleCorrectionReasons]);
+  }, [currencySales, creditSalesForDisplay, saleReversals, transactionCorrections, creditSaleCorrectionReasons]);
 
   const periodGroups = useMemo(() => {
     const { start, end } = getPeriodRange(period);
@@ -1696,8 +1879,8 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
   const averageSale = revenue / Math.max(completedGroups.length, 1);
 
   const currencyCreditSales = useMemo(
-    () => creditSales.filter((sale) => sale.currency === selectedCurrency && !saleReversals.some((reversal) => reversal.credit_sale_id === sale.id)),
-    [creditSales, selectedCurrency, saleReversals]
+    () => creditSalesForDisplay.filter((sale) => sale.currency === selectedCurrency && !saleReversals.some((reversal) => reversal.credit_sale_id === sale.id)),
+    [creditSalesForDisplay, selectedCurrency, saleReversals]
   );
 
   const outstandingCreditSales = useMemo(
@@ -2853,22 +3036,43 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       if (!Number.isFinite(cash) || !Number.isFinite(transfer) || cash < 0 || transfer < 0 || cash + transfer <= 0) throw new Error('Enter a valid payment amount.');
       if (Math.round((cash + transfer) * 100) > Math.round(paymentTarget.outstanding_amount * 100)) throw new Error('This payment is more than the amount still owed.');
       if (cash > 0 && !paymentCashVaultId) throw new Error('Select the Cash Vault receiving the cash.');
-      const { data, error: rpcError } = await supabase.rpc('record_credit_sale_payment', {
-        p_credit_sale_id: paymentTarget.id,
-        p_cash_amount: cash,
-        p_transfer_amount: transfer,
-        p_cash_vault_id: cash > 0 ? paymentCashVaultId : null,
-        p_account_id: null,
-        p_payment_date: getDateKey(new Date()),
-        p_notes: null,
-        p_idempotency_key: paymentIdempotencyKey,
-      });
-      if (rpcError) throw rpcError;
-      if (!data?.success) throw new Error(data?.message || 'Payment was not recorded.');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user || !businessId) throw new Error('Sign in and choose your business before recording a payment.');
+      const creditSaleIsWaiting = pendingOfflineEntries.some((entry) => entry.kind === 'credit_sale' && entry.id === paymentTarget.id);
+      const entry: OfflineEntry = {
+        id: paymentIdempotencyKey || crypto.randomUUID(),
+        userId: session.user.id,
+        businessId,
+        kind: 'credit_payment',
+        recordedAt: new Date().toISOString(),
+        businessDate: getDateKey(new Date()),
+        status: 'waiting',
+        payload: {
+          credit_sale_id: creditSaleIsWaiting ? null : paymentTarget.id,
+          credit_sale_entry_id: creditSaleIsWaiting ? paymentTarget.id : null,
+          cash_amount: cash,
+          transfer_amount: transfer,
+          rpc_args: {
+            p_credit_sale_id: paymentTarget.id,
+            p_cash_amount: cash,
+            p_transfer_amount: transfer,
+            p_cash_vault_id: cash > 0 ? paymentCashVaultId : null,
+            p_account_id: null,
+            p_payment_date: getDateKey(new Date()),
+            p_notes: null,
+          },
+        },
+        syncedAt: null,
+        error: null,
+      };
+      await enqueueOfflineEntry(entry);
       setPaymentTarget(null);
+      await offlineQueue.refresh();
+      if (navigator.onLine) await syncOfflineEntries(session.user.id, businessId);
+      await offlineQueue.refresh();
       await loadSales(true);
     } catch (e) {
-      setPaymentError(actionableError(e, 'Payment was not recorded.'));
+      setPaymentError(actionableError(e, 'We could not save this payment on this phone.'));
     } finally {
       setPaymentBusy(false);
     }
@@ -3007,6 +3211,13 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
             )}
           </div>
         </div>
+
+        <OfflineQueueNotice
+          entries={offlineQueue.entries}
+          isOnline={offlineQueue.isOnline}
+          syncing={offlineQueue.syncing}
+          onRetry={() => { void offlineQueue.syncNow(); }}
+        />
 
         {error && (
           <div className="mb-6 flex items-start justify-between gap-4 border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">

@@ -17,6 +17,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSidebar } from '@/context/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
+import { listUserOfflineEntries } from '@/lib/offline/store';
 import { ConfirmModal } from '@/app/components/dashboard/ConfirmModal';
 
 type Plan = 'RETAIL_STARTER' | 'GROWING_MERCHANT' | 'BORDERLESS_PRO';
@@ -320,6 +321,7 @@ export default function Header() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [currentPlan, setCurrentPlan] = useState<Plan>('RETAIL_STARTER');
@@ -598,6 +600,22 @@ export default function Header() {
       setSigningOut(false);
       setShowSignOutConfirm(false);
     }
+  };
+
+  const openSignOutConfirmation = async () => {
+    let pending = 0;
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        pending = (await listUserOfflineEntries(session.user.id))
+          .filter((entry) => entry.status !== 'synced').length;
+      }
+    } catch (error) {
+      console.error('Could not check entries waiting to sync:', error);
+    }
+    setUnsyncedCount(pending);
+    setShowSignOutConfirm(true);
   };
 
   const handleAddRecord = () => {
@@ -983,7 +1001,7 @@ export default function Header() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => setShowSignOutConfirm(true)}
+                    onClick={() => { void openSignOutConfirmation(); }}
                     disabled={signingOut}
                     className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -1002,7 +1020,9 @@ export default function Header() {
       <ConfirmModal
         open={showSignOutConfirm}
         title="Sign out of Monietar?"
-        description="You will need to sign in again to access your dashboard."
+        description={unsyncedCount > 0
+          ? `${unsyncedCount} ${unsyncedCount === 1 ? 'entry is' : 'entries are'} still waiting to sync. They will stay saved on this phone, but sign in again before syncing.`
+          : 'You will need to sign in again to access your dashboard.'}
         confirmLabel="Sign out"
         loading={signingOut}
         onCancel={() => {

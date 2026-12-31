@@ -42,6 +42,10 @@ import {
 
 import { createClient } from '@/lib/supabase/client';
 import { actionableError } from '@/lib/actionable-error';
+import OfflineQueueNotice from '@/components/dashboard/OfflineQueueNotice';
+import { useOfflineQueue } from '@/lib/offline/use-offline-queue';
+import { enqueueOfflineEntry, getOfflineScope, getOfflineSnapshot, saveOfflineScope, saveOfflineSnapshot, type OfflineEntry } from '@/lib/offline/store';
+import { syncOfflineEntries } from '@/lib/offline/sync';
 
 /*
 |--------------------------------------------------------------------------
@@ -109,6 +113,8 @@ type Transaction = {
   notes: string;
   currency: Currency;
   source: TransactionSource;
+  syncStatus?: 'waiting' | 'syncing' | 'failed';
+  syncError?: string | null;
   correctedAmount?: number;
   correctionVersion?: number;
   correctionReason?: string;
@@ -955,6 +961,10 @@ export default function TransactionsPage() {
     []
   );
 
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [businessId, setBusinessId] = useState<string | null>(null);
+  const offlineQueue = useOfflineQueue(currentUserId, businessId);
+
   const [
     accounts,
     setAccounts,
@@ -1270,7 +1280,7 @@ export default function TransactionsPage() {
             accountError
           );
 
-          return;
+          return [];
         }
 
         const normalized =
@@ -1306,6 +1316,7 @@ export default function TransactionsPage() {
         setAccounts(
           normalized
         );
+        return normalized;
       },
       [supabase]
     );
@@ -1322,12 +1333,9 @@ export default function TransactionsPage() {
         setLoading(true);
         setError(null);
 
-        const {
-          data: {
-            user,
-          },
-        } =
-          await supabase.auth.getUser();
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
+        setCurrentUserId(user?.id ?? null);
 
         if (!user) {
           setError(
@@ -1337,7 +1345,56 @@ export default function TransactionsPage() {
           return;
         }
 
-        await loadAccounts(
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const scope = await getOfflineScope(user.id);
+          const snapshot = scope?.businessId
+            ? await getOfflineSnapshot<{ transactions: Transaction[]; accounts: AccountOption[] }>(user.id, scope.businessId, 'transactions-page')
+            : null;
+          if (scope?.businessId && snapshot) {
+            setBusinessId(scope.businessId);
+            setTransactions(snapshot.transactions ?? []);
+            setAccounts(snapshot.accounts ?? []);
+            setError(null);
+            setLoading(false);
+            return;
+          }
+          setError('Open this page while connected once so Monietar can save your business details for offline use.');
+          setTransactions([]);
+          setLoading(false);
+          return;
+        }
+
+        let activeBusinessId: string | null = null;
+        const { data: ownedBusiness, error: ownedBusinessError } = await supabase
+          .from('businesses')
+          .select('id')
+          .eq('owner_id', user.id)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (ownedBusinessError) throw ownedBusinessError;
+        activeBusinessId = ownedBusiness?.id ?? null;
+        if (!activeBusinessId) {
+          const { data: membership, error: membershipError } = await supabase
+            .from('business_members')
+            .select('business_id')
+            .eq('user_id', user.id)
+            .not('accepted_at', 'is', null)
+            .order('created_at', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+          if (membershipError) throw membershipError;
+          activeBusinessId = membership?.business_id ?? null;
+        }
+        if (!activeBusinessId) {
+          setError('Your account is not linked to a business yet. Ask the business owner to check your access.');
+          setLoading(false);
+          return;
+        }
+        setBusinessId(activeBusinessId);
+        await saveOfflineScope({ userId: user.id, businessId: activeBusinessId, canCreateSales: false, savedAt: new Date().toISOString() });
+
+        const loadedAccounts = await loadAccounts(
           user.id
         );
 
@@ -1350,6 +1407,7 @@ export default function TransactionsPage() {
             `
               id,
               user_id,
+              business_id,
               type,
               amount,
               amount_base,
@@ -1371,6 +1429,7 @@ export default function TransactionsPage() {
             'user_id',
             user.id
           )
+          .eq('business_id', activeBusinessId)
           .eq(
             'is_deleted',
             false
@@ -1400,10 +1459,16 @@ export default function TransactionsPage() {
             transactionError
           );
 
-          setError(
-            transactionError.message ||
-              'Unable to load transactions.'
-          );
+          const saved = await getOfflineSnapshot<{ transactions: Transaction[]; accounts: AccountOption[] }>(user.id, activeBusinessId, 'transactions-page');
+          if (saved) {
+            setTransactions(saved.transactions ?? []);
+            setAccounts(saved.accounts ?? []);
+            setError(null);
+            setLoading(false);
+            return;
+          }
+
+          setError(actionableError(transactionError, 'We could not load your transactions.'));
 
           setTransactions(
             []
@@ -1441,12 +1506,17 @@ export default function TransactionsPage() {
           String(row.original_transaction_id),
           { amount: Number(row.corrected_amount ?? 0), version: Number(row.correction_version ?? 1), reason: String(row.reason ?? '') },
         ]));
-        setTransactions(normalized.map((transaction) => {
+        const normalizedWithCorrections = normalized.map((transaction) => {
           const correction = corrections.get(transaction.id);
           return correction
             ? { ...transaction, correctedAmount: correction.amount, correctionVersion: correction.version, correctionReason: correction.reason }
             : transaction;
-        }));
+        });
+        setTransactions(normalizedWithCorrections);
+        await saveOfflineSnapshot(user.id, activeBusinessId, 'transactions-page', {
+          transactions: normalizedWithCorrections,
+          accounts: loadedAccounts,
+        });
 
         setLoading(false);
       },
@@ -1595,6 +1665,58 @@ export default function TransactionsPage() {
       selectedCurrency,
     ]);
 
+  const transactionsWithPending = useMemo(() => {
+    const pending: Transaction[] = offlineQueue.entries
+      .filter((entry) => entry.status !== 'synced')
+      .map((entry) => {
+        const payload = entry.payload as any;
+        let type: TransactionType = 'income';
+        let amountValue = 0;
+        let categoryValue = 'Sale';
+        let descriptionValue = 'Sale waiting to sync';
+        let accountValue: string | null = null;
+        if (entry.kind === 'manual_transaction') {
+          type = payload.type === 'expense' ? 'expense' : 'income';
+          amountValue = toNumber(payload.amount);
+          categoryValue = String(payload.category || 'Transaction');
+          descriptionValue = String(payload.description || categoryValue);
+          accountValue = payload.account_id || null;
+        } else if (entry.kind === 'inventory_sale') {
+          amountValue = toNumber(payload.cash_amount) + toNumber(payload.transfer_amount);
+        } else if (entry.kind === 'credit_sale') {
+          amountValue = toNumber(payload.cash_amount) + toNumber(payload.transfer_amount);
+          categoryValue = 'Credit sale payment';
+          descriptionValue = `Payment received for ${String(payload.customer_name || 'credit sale')}`;
+        } else {
+          amountValue = toNumber(payload.cash_amount) + toNumber(payload.transfer_amount);
+          categoryValue = 'Credit payment';
+          descriptionValue = 'Credit repayment waiting to sync';
+        }
+        const account = accounts.find((item) => item.id === accountValue);
+        return {
+          id: entry.id,
+          description: descriptionValue,
+          category: categoryValue,
+          amount: amountValue,
+          amountBase: amountValue,
+          exchangeRate: 1,
+          hasValidConversion: true,
+          type,
+          date: entry.businessDate,
+          createdAt: entry.recordedAt,
+          accountId: accountValue,
+          accountLabel: account?.name ?? (toNumber(payload.transfer_amount) > 0 ? 'Transfer waiting to sync' : 'Cash waiting to sync'),
+          reference: entry.id.slice(0, 8).toUpperCase(),
+          notes: payload.notes || '',
+          currency: payload.currency === 'XOF' ? 'XOF' as Currency : 'NGN' as Currency,
+          source: 'manual',
+          syncStatus: entry.status === 'failed' ? 'failed' as const : entry.status as 'waiting' | 'syncing',
+          syncError: entry.error,
+        };
+      });
+    return [...pending, ...transactions];
+  }, [accounts, offlineQueue.entries, transactions]);
+
   /*
   |--------------------------------------------------------------------------
   | Filtered Transactions
@@ -1608,7 +1730,7 @@ export default function TransactionsPage() {
           .trim()
           .toLowerCase();
 
-      return transactions.filter(
+      return transactionsWithPending.filter(
         (transaction) => {
           if (
             transaction.currency !==
@@ -1678,7 +1800,7 @@ export default function TransactionsPage() {
       selectedAccount,
       selectedCategory,
       selectedCurrency,
-      transactions,
+      transactionsWithPending,
     ]);
 
   /*
@@ -2094,12 +2216,8 @@ export default function TransactionsPage() {
       true
     );
 
-    const {
-      data: {
-        user,
-      },
-    } =
-      await supabase.auth.getUser();
+    const { data: { session } } = await supabase.auth.getSession();
+    const user = session?.user;
 
     if (!user) {
       setSavingTransaction(
@@ -2113,107 +2231,41 @@ export default function TransactionsPage() {
       return;
     }
 
-    let businessId: string | null = null;
-    if (accountId) {
-      const { data: account, error: accountLookupError } = await supabase
-        .from('accounts')
-        .select('business_id')
-        .eq('id', accountId)
-        .maybeSingle();
-      if (accountLookupError) {
-        setSavingTransaction(false);
-        setTransactionError(actionableError(accountLookupError, 'We could not save this entry.'));
-        return;
-      }
-      businessId = account?.business_id ?? null;
-    }
-    if (!businessId) {
-      const { data: business, error: businessLookupError } = await supabase
-        .from('businesses')
-        .select('id')
-        .eq('owner_id', user.id)
-        .order('created_at', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      if (businessLookupError) {
-        setSavingTransaction(false);
-        setTransactionError(actionableError(businessLookupError, 'We could not save this entry.'));
-        return;
-      }
-      businessId = business?.id ?? null;
-    }
-    if (!businessId) {
+    const activeBusinessId = businessId;
+    if (!activeBusinessId) {
       setSavingTransaction(false);
       setTransactionError('We could not link this entry to your business. Ask the business owner to check your access, then try again.');
       return;
     }
 
-    const {
-      error: insertError,
-    } =
-      await supabase
-        .from('transactions')
-        .insert({
-          user_id:
-            user.id,
-          business_id:
-            businessId,
-          type:
-            transactionType,
-          amount:
-            parsedAmount,
-          amount_base:
-            Number((parsedAmount * parsedExchangeRate).toFixed(2)),
-          currency:
-            currency,
-          exchange_rate:
-            parsedExchangeRate,
-          category:
-            trimmedCategory,
-          description:
-            trimmedDescription,
-          date,
-          account_id:
-            accountId ||
-            null,
-          status:
-            'completed',
-          reference:
-            reference.trim() ||
-            null,
-          notes:
-            notes.trim() ||
-            null,
-          is_deleted:
-            false,
-
-          /*
-          |--------------------------------------------------------------------------
-          | Manual entries are unlimited on Retail Starter.
-          |--------------------------------------------------------------------------
-          */
-
-          source:
-            'manual',
-        });
-
-    if (
-      insertError
-    ) {
-      console.error(
-        'Failed to add transaction:',
-        insertError
-      );
-
-      setSavingTransaction(
-        false
-      );
-
-      setTransactionError(
-        insertError.message ||
-          'Unable to add this transaction.'
-      );
-
+    const entryId = crypto.randomUUID();
+    try {
+      await enqueueOfflineEntry({
+        id: entryId,
+        userId: user.id,
+        businessId: activeBusinessId,
+        kind: 'manual_transaction',
+        recordedAt: new Date().toISOString(),
+        businessDate: date,
+        status: 'waiting',
+        payload: {
+          type: transactionType,
+          amount: parsedAmount,
+          amount_base: Number((parsedAmount * parsedExchangeRate).toFixed(2)),
+          currency,
+          exchange_rate: parsedExchangeRate,
+          category: trimmedCategory,
+          description: trimmedDescription,
+          account_id: accountId || null,
+          reference: reference.trim() || null,
+          notes: notes.trim() || null,
+        },
+        syncedAt: null,
+        error: null,
+      });
+    } catch (queueError) {
+      setTransactionError(actionableError(queueError, 'We could not save this entry on this phone.'));
+      setSavingTransaction(false);
       return;
     }
 
@@ -2224,7 +2276,9 @@ export default function TransactionsPage() {
     setAddTransactionOpen(
       false
     );
-
+    await offlineQueue.refresh();
+    if (navigator.onLine) await syncOfflineEntries(user.id, activeBusinessId);
+    await offlineQueue.refresh();
     await loadTransactions();
   }
 
@@ -3346,6 +3400,13 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
             </button>
           </div>
         </section>
+
+        <OfflineQueueNotice
+          entries={offlineQueue.entries}
+          isOnline={offlineQueue.isOnline}
+          syncing={offlineQueue.syncing}
+          onRetry={() => { void offlineQueue.syncNow(); }}
+        />
 
         {/* Error */}
 

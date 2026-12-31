@@ -4,6 +4,7 @@ import { ReactNode } from 'react';
 import Sidebar from '@/components/dashboard/layout/Sidebar';
 import Header from '@/components/dashboard/layout/Header';
 import { useSidebar } from '@/context/SidebarContext';
+import OfflineSyncOnConnection from '@/components/dashboard/OfflineSyncOnConnection';
 
 interface DashboardShellProps {
   children: ReactNode;
@@ -16,6 +17,7 @@ export default function DashboardShell({
 
   return (
     <div className="min-h-screen bg-[#f1f1f1]">
+      <OfflineSyncOnConnection />
       <Sidebar />
 
       <div
