@@ -271,6 +271,21 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Entry not found.'; END IF;
   v_business_id := v_original.business_id;
 
+  -- Older manual transaction entries may not have a business_id. Recover it
+  -- from the linked account first, then from the creator's owned business.
+  IF v_business_id IS NULL AND v_original.account_id IS NOT NULL THEN
+    SELECT a.business_id INTO v_business_id
+    FROM public.accounts a
+    WHERE a.id = v_original.account_id;
+  END IF;
+  IF v_business_id IS NULL THEN
+    SELECT b.id INTO v_business_id
+    FROM public.businesses b
+    WHERE b.owner_id = v_original.user_id
+    ORDER BY b.created_at ASC
+    LIMIT 1;
+  END IF;
+
   SELECT b.owner_id INTO v_owner_id
   FROM public.businesses b WHERE b.id = v_business_id;
   IF v_owner_id IS NULL THEN RAISE EXCEPTION 'Business not found.'; END IF;

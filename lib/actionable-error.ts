@@ -27,6 +27,9 @@ export function actionableError(error: unknown, context: string): string {
   if (/not authenticated|unauthorized|sign.?in|jwt|session.*expired/i.test(message)) {
     return `${context} Your sign-in may have expired. Sign in again and retry.`;
   }
+  if (/business not found|could not find.*business/i.test(message)) {
+    return `${context} We could not match this entry to your business, so it was not changed. Refresh and try again. If it still fails, contact support.`;
+  }
   if (/permission denied|not allowed|forbidden|row-level security|policy/i.test(message)) {
     return `${context} Your account does not have access to do this. Ask the business owner to check your access.`;
   }

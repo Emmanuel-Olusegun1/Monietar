@@ -2113,6 +2113,41 @@ export default function TransactionsPage() {
       return;
     }
 
+    let businessId: string | null = null;
+    if (accountId) {
+      const { data: account, error: accountLookupError } = await supabase
+        .from('accounts')
+        .select('business_id')
+        .eq('id', accountId)
+        .maybeSingle();
+      if (accountLookupError) {
+        setSavingTransaction(false);
+        setTransactionError(actionableError(accountLookupError, 'We could not save this entry.'));
+        return;
+      }
+      businessId = account?.business_id ?? null;
+    }
+    if (!businessId) {
+      const { data: business, error: businessLookupError } = await supabase
+        .from('businesses')
+        .select('id')
+        .eq('owner_id', user.id)
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (businessLookupError) {
+        setSavingTransaction(false);
+        setTransactionError(actionableError(businessLookupError, 'We could not save this entry.'));
+        return;
+      }
+      businessId = business?.id ?? null;
+    }
+    if (!businessId) {
+      setSavingTransaction(false);
+      setTransactionError('We could not link this entry to your business. Ask the business owner to check your access, then try again.');
+      return;
+    }
+
     const {
       error: insertError,
     } =
@@ -2121,6 +2156,8 @@ export default function TransactionsPage() {
         .insert({
           user_id:
             user.id,
+          business_id:
+            businessId,
           type:
             transactionType,
           amount:
