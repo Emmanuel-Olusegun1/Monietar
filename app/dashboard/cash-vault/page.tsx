@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { actionableError } from '@/lib/actionable-error';
 
 type TransactionType = 'income' | 'expense';
 type Currency = 'NGN' | 'XOF';
@@ -897,7 +898,7 @@ export default function CashVaultPage() {
       } catch (loadError) {
         console.error('Cash Vault load error:', loadError);
         if (mounted) {
-          setError('We could not load your Cash Vault data.');
+          setError(actionableError(loadError, 'We could not load your Cash Vault data.'));
         }
       } finally {
         if (mounted) setLoading(false);
@@ -1131,11 +1132,7 @@ export default function CashVaultPage() {
       setCashDescription('');
     } catch (movementError) {
       console.error('Cash Vault movement failed:', movementError);
-      setError(
-        movementError instanceof Error
-          ? movementError.message
-          : 'We could not save this cash movement.'
-      );
+      setError(actionableError(movementError, 'We could not save this cash movement.'));
     } finally {
       setSaving(false);
     }
@@ -1193,11 +1190,7 @@ export default function CashVaultPage() {
       if (user) await refreshData(user.id);
     } catch (createError) {
       console.error('Cash Vault creation failed:', createError);
-      setError(
-        createError instanceof Error
-          ? createError.message
-          : 'We could not create your Cash Vault.'
-      );
+      setError(actionableError(createError, 'We could not create your Cash Vault.'));
     } finally {
       setSaving(false);
     }
@@ -1259,11 +1252,7 @@ export default function CashVaultPage() {
       setPurchaseType(null);
     } catch (capacityError) {
       console.error('Capacity redemption failed:', capacityError);
-      setError(
-        capacityError instanceof Error
-          ? capacityError.message
-          : 'We could not apply the capacity upgrade.'
-      );
+      setError(actionableError(capacityError, 'We could not apply the capacity upgrade.'));
     } finally {
       setSaving(false);
     }
@@ -1387,11 +1376,7 @@ export default function CashVaultPage() {
 
       return false;
     } catch (verificationError) {
-      setError(
-        verificationError instanceof Error
-          ? verificationError.message
-          : 'We could not verify this payment.'
-      );
+      setError(actionableError(verificationError, 'We could not verify this payment.'));
       return false;
     } finally {
       setSaving(false);
@@ -1658,11 +1643,7 @@ export default function CashVaultPage() {
 
       await handleCardPaymentResponse(payment, String(reference));
     } catch (checkoutError) {
-      setError(
-        checkoutError instanceof Error
-          ? checkoutError.message
-          : 'Unable to start payment.'
-      );
+      setError(actionableError(checkoutError, 'Unable to start payment.'));
     } finally {
       setSaving(false);
     }
@@ -1760,11 +1741,7 @@ async function submitCardAuthorization() {
       pendingPaymentReference
     );
   } catch (authorizationError) {
-    setError(
-      authorizationError instanceof Error
-        ? authorizationError.message
-        : 'Card authorization failed.'
-    );
+    setError(actionableError(authorizationError, 'Card authorization failed.'));
   } finally {
     setSaving(false);
   }
@@ -1811,11 +1788,7 @@ async function submitCardAuthorization() {
 
       await refreshData(user.id);
     } catch (refreshError) {
-      setError(
-        refreshError instanceof Error
-          ? refreshError.message
-          : 'Could not refresh Cash Vault data.'
-      );
+      setError(actionableError(refreshError, 'Could not refresh Cash Vault data.'));
     } finally {
       setLoading(false);
     }

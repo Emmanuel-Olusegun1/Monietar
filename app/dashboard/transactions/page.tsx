@@ -41,6 +41,7 @@ import {
 } from 'recharts';
 
 import { createClient } from '@/lib/supabase/client';
+import { actionableError } from '@/lib/actionable-error';
 
 /*
 |--------------------------------------------------------------------------
@@ -1057,7 +1058,7 @@ export default function TransactionsPage() {
       setSelectedReceipt(null);
       await loadTransactions();
     } catch (error) {
-      setReversalError(error instanceof Error ? error.message : 'This entry was not corrected.');
+      setReversalError(actionableError(error, 'This entry was not corrected.'));
     } finally {
       setReversalBusy(false);
     }
@@ -2360,11 +2361,7 @@ export default function TransactionsPage() {
     } catch (uploadError) {
       console.error('Bank statement import failed:', uploadError);
 
-      setStatementError(
-        uploadError instanceof Error
-          ? uploadError.message
-          : 'Unable to process this bank statement.'
-      );
+      setStatementError(actionableError(uploadError, 'Unable to process this bank statement.'));
     } finally {
       setUploadingStatement(false);
     }
@@ -2930,7 +2927,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
       }
     } catch (shareError) {
       if (shareError instanceof Error && shareError.name === 'AbortError') return;
-      setReceiptMessage(shareError instanceof Error ? shareError.message : 'Unable to share this receipt.');
+      setReceiptMessage(actionableError(shareError, 'Unable to share this receipt.'));
     } finally {
       setReceiptBusy(false);
     }
@@ -2945,7 +2942,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
       downloadReceiptBlob(blob, selectedReceipt);
       setReceiptMessage('Receipt image downloaded.');
     } catch (downloadError) {
-      setReceiptMessage(downloadError instanceof Error ? downloadError.message : 'Unable to download this receipt.');
+      setReceiptMessage(actionableError(downloadError, 'Unable to download this receipt.'));
     } finally {
       setReceiptBusy(false);
     }
@@ -2971,7 +2968,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
       printWindow.document.close();
     } catch (printError) {
       printWindow.close();
-      setReceiptMessage(printError instanceof Error ? printError.message : 'Unable to print this receipt.');
+      setReceiptMessage(actionableError(printError, 'Unable to print this receipt.'));
     } finally {
       setReceiptBusy(false);
     }

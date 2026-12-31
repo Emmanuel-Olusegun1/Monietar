@@ -43,6 +43,7 @@ import {
   YAxis,
 } from 'recharts';
 import { createClient } from '@/lib/supabase/client';
+import { actionableError } from '@/lib/actionable-error';
 
 type SaleStatus = 'Completed' | 'Pending' | 'Cancelled' | string;
 type Currency = 'NGN' | 'XOF';
@@ -1078,11 +1079,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setLoading(false);
     } catch (loadError) {
       console.error('Sales page load error:', loadError);
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : 'We could not load your business sales.'
-      );
+      setError(actionableError(loadError, 'We could not load your business sales.'));
       setLoading(false);
     }
   }, [supabase]);
@@ -1520,11 +1517,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       await loadSales(true);
     } catch (submissionError) {
       console.error('Record sale error:', submissionError);
-      setSaleFormError(
-        submissionError instanceof Error
-          ? submissionError.message
-          : 'We could not record this sale. Please try again.'
-      );
+      setSaleFormError(actionableError(submissionError, 'We could not record this sale.'));
     } finally {
       setRecordingSale(false);
     }
@@ -2285,11 +2278,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setReceiptBlob(blob);
       setReceiptImageUrl(url);
     } catch (receiptError) {
-      setReceiptMessage(
-        receiptError instanceof Error
-          ? receiptError.message
-          : 'Unable to prepare this receipt.'
-      );
+      setReceiptMessage(actionableError(receiptError, 'Unable to prepare this receipt.'));
     }
   }
 
@@ -2318,11 +2307,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       downloadReceiptBlob(blob, receiptSale);
       setReceiptMessage('Receipt image downloaded.');
     } catch (downloadError) {
-      setReceiptMessage(
-        downloadError instanceof Error
-          ? downloadError.message
-          : 'Unable to download this receipt.'
-      );
+      setReceiptMessage(actionableError(downloadError, 'Unable to download this receipt.'));
     } finally {
       setReceiptBusy(false);
     }
@@ -2362,11 +2347,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       if (shareError instanceof Error && shareError.name === 'AbortError') {
         return;
       }
-      setReceiptMessage(
-        shareError instanceof Error
-          ? shareError.message
-          : 'Unable to share this receipt.'
-      );
+      setReceiptMessage(actionableError(shareError, 'Unable to share this receipt.'));
     } finally {
       setReceiptBusy(false);
     }
@@ -2420,11 +2401,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       printWindow.document.close();
     } catch (printError) {
       printWindow.close();
-      setReceiptMessage(
-        printError instanceof Error
-          ? printError.message
-          : 'Unable to print this receipt.'
-      );
+      setReceiptMessage(actionableError(printError, 'Unable to print this receipt.'));
     } finally {
       setReceiptBusy(false);
     }
@@ -2753,11 +2730,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
 
       await handleCardPaymentResponse(payment, String(reference));
     } catch (paymentError) {
-      setCheckoutError(
-        paymentError instanceof Error
-          ? paymentError.message
-          : 'Unable to start payment.'
-      );
+      setCheckoutError(actionableError(paymentError, 'Unable to start payment.'));
     } finally {
       setCheckoutBusy(false);
     }
@@ -2843,11 +2816,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         pendingPaymentReference
       );
     } catch (authorizationError) {
-      setCheckoutError(
-        authorizationError instanceof Error
-          ? authorizationError.message
-          : 'Card authorization failed.'
-      );
+      setCheckoutError(actionableError(authorizationError, 'Card authorization failed.'));
     } finally {
       setCheckoutBusy(false);
     }
@@ -2868,11 +2837,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
         );
       }
     } catch (verificationError) {
-      setCheckoutError(
-        verificationError instanceof Error
-          ? verificationError.message
-          : 'Unable to verify this payment.'
-      );
+      setCheckoutError(actionableError(verificationError, 'Unable to verify this payment.'));
     } finally {
       setCheckoutBusy(false);
     }
@@ -2903,7 +2868,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setPaymentTarget(null);
       await loadSales(true);
     } catch (e) {
-      setPaymentError(e instanceof Error ? e.message : 'Payment was not recorded.');
+      setPaymentError(actionableError(e, 'Payment was not recorded.'));
     } finally {
       setPaymentBusy(false);
     }
@@ -2940,7 +2905,7 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
       setSelectedSale(null);
       await loadSales(true);
     } catch (error) {
-      setSaleReversalError(error instanceof Error ? error.message : 'The sale was not corrected.');
+      setSaleReversalError(actionableError(error, 'The sale was not corrected.'));
     } finally {
       setSaleReversalBusy(false);
     }
@@ -4608,7 +4573,10 @@ const assignedVaultIds = (assignedVaultAccessResult.data ?? [])
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-500">{saleReversalTarget.currency === 'XOF' ? 'CFA' : '₦'}</span>
               <input id="sale-correct-amount" type="number" min="0" step="0.01" inputMode="decimal" value={saleCorrectAmount} onChange={(event) => setSaleCorrectAmount(event.target.value)} disabled={saleReversalBusy} className="h-11 w-full border border-gray-200 pl-12 pr-3 text-sm outline-none focus:border-emerald-900 disabled:bg-gray-50" />
             </div>
-            {saleReversalTarget.isCreditSale && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && Number(saleCorrectAmount || 0) < (saleReversalTarget.creditDetails?.paid_amount ?? 0) && (
+            {saleReversalTarget.isCreditSale && Number(saleCorrectAmount || 0) === 0 && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && (
+              <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">This will reverse the sale and its repayments. Each reversal will stay in the transaction history.</p>
+            )}
+            {saleReversalTarget.isCreditSale && Number(saleCorrectAmount || 0) > 0 && (saleReversalTarget.creditDetails?.paid_amount ?? 0) > 0 && Number(saleCorrectAmount || 0) < (saleReversalTarget.creditDetails?.paid_amount ?? 0) && (
               <p className="mb-3 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">The corrected sale amount cannot be less than the payments still kept. Correct or reverse those payments first.</p>
             )}
             <label htmlFor="sale-reversal-reason" className="mb-2 block text-xs font-medium text-gray-700">Why are you correcting it?</label>

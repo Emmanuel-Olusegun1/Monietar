@@ -123,8 +123,11 @@ DECLARE
   v_paid_total numeric(18,2);
   v_existing public.credit_sale_amount_corrections%ROWTYPE;
   v_previous public.credit_sale_amount_corrections%ROWTYPE;
+  v_payment public.credit_sale_payments%ROWTYPE;
   v_current_amount numeric(18,2);
   v_correction_id uuid := gen_random_uuid();
+  v_payments_reversed integer := 0;
+  v_result jsonb;
 BEGIN
   IF v_actor IS NULL THEN RAISE EXCEPTION 'Sign in before correcting a credit sale.'; END IF;
   IF p_correct_amount IS NULL OR p_correct_amount < 0 THEN RAISE EXCEPTION 'Enter zero or a positive corrected amount.'; END IF;
@@ -146,7 +149,27 @@ BEGIN
       'correction_id', v_existing.id, 'corrected_amount', v_existing.corrected_amount);
   END IF;
   IF p_correct_amount = 0 THEN
-    RETURN public.reverse_credit_sale(p_credit_sale_id, trim(p_reason), p_idempotency_key);
+    FOR v_payment IN
+      SELECT p.*
+      FROM public.credit_sale_payments p
+      WHERE p.credit_sale_id = p_credit_sale_id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.credit_sale_payment_reversals r
+          WHERE r.payment_id = p.id
+        )
+      ORDER BY p.created_at, p.id
+      FOR UPDATE
+    LOOP
+      v_result := public.reverse_credit_sale_payment(
+        v_payment.id,
+        trim(p_reason),
+        p_idempotency_key || '-payment-' || replace(v_payment.id::text, '-', '')
+      );
+      v_payments_reversed := v_payments_reversed + 1;
+    END LOOP;
+
+    v_result := public.reverse_credit_sale(p_credit_sale_id, trim(p_reason), p_idempotency_key);
+    RETURN v_result || jsonb_build_object('payments_reversed', v_payments_reversed);
   END IF;
   IF EXISTS (SELECT 1 FROM public.sale_reversals r WHERE r.credit_sale_id = p_credit_sale_id) THEN
     RAISE EXCEPTION 'This credit sale has already been reversed.';
