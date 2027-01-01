@@ -162,8 +162,9 @@ reports, and plan-based feature access.
    validation, same-currency enforcement, and actual XOF exchange rates.
 2. Support cash/transfer split payments and require an assigned, matching Cash
    Vault whenever cash is collected.
-3. Support total-only NGN credit sales with initial split payments, customer
-   contact details, and due dates through the existing permission-checked path.
+3. Support product-based and total-only NGN credit sales, initial split
+   payments, customer contact details, and due dates through the existing
+   permission-checked offline path.
 4. Group assistant sales history by transaction or credit sale, matching owner
    history while keeping the view scoped to the assistant's own entries.
 5. Keep assistant sale visibility and fixed permissions unchanged, and use

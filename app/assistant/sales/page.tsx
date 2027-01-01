@@ -235,6 +235,7 @@ export default function AssistantSalesPage() {
   const [quantity, setQuantity] = useState('1');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [saleType, setSaleType] = useState<'paid' | 'credit'>('paid');
+  const [creditTotalOnly, setCreditTotalOnly] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerReference, setCustomerReference] = useState('');
@@ -268,7 +269,9 @@ export default function AssistantSalesPage() {
       ),
     [cartItems],
   );
-  const creditSaleTotal = Number(creditTotal || 0);
+  const creditSaleTotal = creditTotalOnly
+    ? Number(creditTotal || 0)
+    : cartTotal;
 
   const loadSales = useCallback(async (silent = false) => {
     if (silent) {
@@ -487,6 +490,14 @@ export default function AssistantSalesPage() {
       setRecordError('Choose a product to add to the sale.');
       return;
     }
+    if (
+      saleType === 'credit' &&
+      !creditTotalOnly &&
+      selectedProduct.currency !== 'NGN'
+    ) {
+      setRecordError('Credit sales with products are currently NGN-only.');
+      return;
+    }
 
     const amount = Number(quantity);
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -659,23 +670,56 @@ export default function AssistantSalesPage() {
     const name = customerName.trim();
     const cash = Number(cashAmount);
     const transfer = Number(transferAmount);
+    const totalOnly = creditTotalOnly;
 
+    if (!businessId || !name) {
+      setRecordError('Enter the customer name before recording a credit sale.');
+      return;
+    }
+    if (!Number.isFinite(total) || total <= 0) {
+      setRecordError('Enter a valid credit sale total.');
+      return;
+    }
+    if (!totalOnly && cartItems.length === 0) {
+      setRecordError('Add at least one product to the credit sale.');
+      return;
+    }
+    if (!totalOnly && cartCurrency !== 'NGN') {
+      setRecordError('Credit sales with products are currently NGN-only.');
+      return;
+    }
     if (
-      !businessId ||
-      !Number.isFinite(total) ||
-      total <= 0 ||
-      !name ||
+      !totalOnly &&
+      cartItems.some((item) => {
+        const amount = Number(item.quantity);
+        return (
+          !Number.isFinite(amount) ||
+          amount <= 0 ||
+          (!item.isService &&
+            (!Number.isInteger(amount) ||
+              amount > Number(item.availableStock ?? 0)))
+        );
+      })
+    ) {
+      setRecordError('Check the credit-sale quantities and available stock.');
+      return;
+    }
+    if (
       !Number.isFinite(cash) ||
       !Number.isFinite(transfer) ||
       cash < 0 ||
       transfer < 0 ||
-      cash + transfer > total ||
-      (cash > 0 && !cashVaultId) ||
-      (creditDueDate && creditDueDate < saleDate)
+      cash + transfer > total
     ) {
-      setRecordError(
-        'Enter valid customer and sale details. Initial payments cannot exceed the total.',
-      );
+      setRecordError('Initial payments cannot exceed the credit sale total.');
+      return;
+    }
+    if (cash > 0 && !cashVaultId) {
+      setRecordError('Choose an assigned Cash Vault for the cash payment.');
+      return;
+    }
+    if (creditDueDate && creditDueDate < saleDate) {
+      setRecordError('The due date cannot be before the sale date.');
       return;
     }
 
@@ -686,6 +730,14 @@ export default function AssistantSalesPage() {
     try {
       const userId = await currentUserId();
       const id = crypto.randomUUID();
+      const items = totalOnly
+        ? []
+        : cartItems.map((item) => ({
+            product_id: item.productId,
+            product_name: item.productName,
+            quantity: Number(item.quantity),
+            unit_price: item.unitPrice,
+          }));
       const entry: OfflineEntry = {
         id,
         userId,
@@ -695,29 +747,44 @@ export default function AssistantSalesPage() {
         businessDate: saleDate,
         status: 'waiting',
         payload: {
-          total_only: true,
+          total_only: totalOnly,
           total_amount: total,
-          currency: 'NGN',
+          currency: totalOnly ? 'NGN' : cartCurrency,
           customer_name: name,
           customer_phone: customerPhone.trim() || null,
           due_date: creditDueDate || null,
           notes: null,
-          items: [],
+          items,
           cash_amount: cash,
           transfer_amount: transfer,
-          rpc_args: {
-            p_business_id: businessId,
-            p_total_amount: total,
-            p_currency: 'NGN',
-            p_customer_name: name,
-            p_customer_phone: customerPhone.trim() || null,
-            p_sale_date: saleDate,
-            p_due_date: creditDueDate || null,
-            p_initial_cash_amount: cash,
-            p_initial_transfer_amount: transfer,
-            p_cash_vault_id: cash > 0 ? cashVaultId : null,
-            p_notes: null,
-          },
+          rpc_args: totalOnly
+            ? {
+                p_business_id: businessId,
+                p_total_amount: total,
+                p_currency: 'NGN',
+                p_customer_name: name,
+                p_customer_phone: customerPhone.trim() || null,
+                p_sale_date: saleDate,
+                p_due_date: creditDueDate || null,
+                p_initial_cash_amount: cash,
+                p_initial_transfer_amount: transfer,
+                p_cash_vault_id: cash > 0 ? cashVaultId : null,
+                p_notes: null,
+              }
+            : {
+                p_items: items,
+                p_currency: cartCurrency,
+                p_customer_name: name,
+                p_customer_phone: customerPhone.trim() || null,
+                p_sale_date: saleDate,
+                p_due_date: creditDueDate || null,
+                p_initial_paid: 0,
+                p_cash_vault_id: cash > 0 ? cashVaultId : null,
+                p_notes: null,
+                p_initial_cash_amount: cash,
+                p_initial_transfer_amount: transfer,
+                p_account_id: null,
+              },
         },
         syncedAt: null,
         error: null,
@@ -729,6 +796,7 @@ export default function AssistantSalesPage() {
       setCustomerPhone('');
       setCreditTotal('');
       setCreditDueDate('');
+      setCreditTotalOnly(false);
       setCashAmount('0');
       setTransferAmount('0');
       setCashVaultId('');
@@ -926,6 +994,7 @@ export default function AssistantSalesPage() {
               type="button"
               onClick={() => {
                 setSaleType('paid');
+                setCreditTotalOnly(false);
                 setRecordError('');
               }}
               aria-pressed={saleType === 'paid'}
@@ -956,14 +1025,48 @@ export default function AssistantSalesPage() {
         </div>
 
         {saleType === 'credit' && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-emerald-100 bg-emerald-50/50 p-3">
-            <p className="text-xs text-gray-600">
-              Credit sales are recorded as a total in NGN.
+          <div className="mb-4 border border-emerald-100 bg-emerald-50/50 p-3">
+            <p className="mb-2 text-xs font-medium text-gray-700">
+              How do you want to record this credit sale?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCreditTotalOnly(false)}
+                disabled={recording}
+                className={`border px-3 py-2 text-xs font-medium ${
+                  !creditTotalOnly
+                    ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
+                    : 'border-gray-200 bg-white text-gray-600'
+                }`}
+              >
+                Add products
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreditTotalOnly(true);
+                  setCartItems([]);
+                  setSelectedProductId('');
+                }}
+                disabled={recording}
+                className={`border px-3 py-2 text-xs font-medium ${
+                  creditTotalOnly
+                    ? 'border-emerald-900 bg-emerald-50 text-emerald-900'
+                    : 'border-gray-200 bg-white text-gray-600'
+                }`}
+              >
+                Enter total only
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-gray-500">
+              Product-based credit sales are currently available in NGN.
             </p>
           </div>
         )}
 
-        {saleType === 'paid' ? (
+        {saleType === 'paid' ||
+        (saleType === 'credit' && !creditTotalOnly) ? (
           <>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px_auto]">
               <label className="text-xs text-gray-600">
@@ -979,8 +1082,11 @@ export default function AssistantSalesPage() {
                       key={product.id}
                       value={product.id}
                       disabled={
-                        cartItems.length > 0 &&
-                        product.currency !== cartCurrency
+                        (cartItems.length > 0 &&
+                          product.currency !== cartCurrency) ||
+                        (saleType === 'credit' &&
+                          !creditTotalOnly &&
+                          product.currency !== 'NGN')
                       }
                     >
                       {product.name} · {product.currency}{' '}
@@ -1230,7 +1336,9 @@ export default function AssistantSalesPage() {
           type="submit"
           disabled={
             recording ||
-            (saleType === 'paid' && products.length === 0)
+            ((saleType === 'paid' ||
+              (saleType === 'credit' && !creditTotalOnly)) &&
+              products.length === 0)
           }
           className="mt-5 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
         >
