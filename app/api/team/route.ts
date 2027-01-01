@@ -21,6 +21,18 @@ const MODULES = [
 
 type PermissionModule = (typeof MODULES)[number];
 
+const ASSISTANT_PERMISSIONS: Record<
+  PermissionModule,
+  { can_view: boolean; can_create: boolean; can_update: boolean; can_delete: boolean }
+> = {
+  overview: { can_view: false, can_create: false, can_update: false, can_delete: false },
+  cash_vault: { can_view: false, can_create: false, can_update: false, can_delete: false },
+  inventory: { can_view: true, can_create: false, can_update: false, can_delete: false },
+  sales: { can_view: true, can_create: true, can_update: false, can_delete: false },
+  transactions: { can_view: true, can_create: false, can_update: false, can_delete: false },
+  reports: { can_view: false, can_create: false, can_update: false, can_delete: false },
+};
+
 export async function GET() {
   try {
     // 1. Authenticate the current user.
@@ -106,13 +118,6 @@ export async function GET() {
       }
     );
 
-    if (!eligibleSubscription) {
-      return jsonError(
-        'Team Management requires an active Growing Merchant or Borderless Pro subscription.',
-        403
-      );
-    }
-
     // 4. Fetch accepted, non-owner business memberships.
     const { data: memberships, error: membershipError } =
       await supabaseAdmin
@@ -122,6 +127,8 @@ export async function GET() {
           user_id,
           role,
           is_owner,
+          disabled_at,
+          removed_at,
           accepted_at,
           created_at
         `)
@@ -182,34 +189,7 @@ export async function GET() {
       );
     }
 
-    // 7. Fetch all module permissions for this business.
-    const { data: permissionRows, error: permissionError } =
-      await supabaseAdmin
-        .from('business_member_permissions')
-        .select(`
-          id,
-          member_user_id,
-          module,
-          can_view,
-          can_create,
-          can_update,
-          can_delete
-        `)
-        .eq('business_id', business.id);
-
-    if (permissionError) {
-      console.error(
-        '[Team API] Module permission lookup failed:',
-        permissionError
-      );
-
-      return jsonError(
-        'We could not load assistant permissions.',
-        500
-      );
-    }
-
-    // 8. Fetch invitation records, including their assigned roles.
+    // 7. Fetch invitation records, including their assigned roles.
     const { data: invitations, error: invitationError } =
       await supabaseAdmin
         .from('team_invitations')
@@ -251,7 +231,7 @@ export async function GET() {
       }
     );
 
-    // 9. Resolve assistant account details.
+    // 8. Resolve assistant account details.
     const members = await Promise.all(
       (memberships ?? []).map(async (membership) => {
         const {
@@ -299,18 +279,9 @@ export async function GET() {
 
         // Return every module, including modules with no permissions.
         const memberPermissions = MODULES.map((module) => {
-          const permission = (permissionRows ?? []).find(
-            (row) =>
-              row.member_user_id === membership.user_id &&
-              row.module === module
-          );
-
           return {
             module,
-            can_view: permission?.can_view ?? false,
-            can_create: permission?.can_create ?? false,
-            can_update: permission?.can_update ?? false,
-            can_delete: permission?.can_delete ?? false,
+            ...ASSISTANT_PERMISSIONS[module],
           };
         });
 
@@ -319,7 +290,9 @@ export async function GET() {
           user_id: membership.user_id,
           name,
           email: assistant.email ?? '',
-          role: membership.role,
+          role: 'Assistant',
+          disabled_at: membership.disabled_at,
+          removed_at: membership.removed_at,
           accepted_at: membership.accepted_at,
           created_at: membership.created_at,
           vaults: memberVaults,
@@ -328,7 +301,22 @@ export async function GET() {
       })
     );
 
-    // 10. Return business-scoped team information.
+    const ownerMetadata = user.user_metadata ?? {};
+    const ownerName =
+      (typeof ownerMetadata.name === 'string' &&
+        ownerMetadata.name.trim()) ||
+      (typeof ownerMetadata.full_name === 'string' &&
+        ownerMetadata.full_name.trim()) ||
+      (typeof ownerMetadata.display_name === 'string' &&
+        ownerMetadata.display_name.trim()) ||
+      user.email ||
+      'Unknown';
+    const resolvedMembers = members.filter(
+      (member): member is NonNullable<typeof member> =>
+        Boolean(member),
+    );
+
+    // 9. Return business-scoped team information.
     return NextResponse.json(
       {
         success: true,
@@ -338,9 +326,17 @@ export async function GET() {
           name: business.name,
         },
 
-        plan: eligibleSubscription.plan,
+        plan: eligibleSubscription?.plan ?? null,
+        canInvite: Boolean(eligibleSubscription),
 
-        members: members.filter(Boolean),
+        members: resolvedMembers,
+        actors: [
+          { user_id: user.id, name: ownerName },
+          ...resolvedMembers.map((member) => ({
+            user_id: member.user_id,
+            name: member.name || member.email || 'Unknown',
+          })),
+        ],
 
         invitations: normalizedInvitations,
 

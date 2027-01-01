@@ -29,14 +29,27 @@ async function sendEntry(
   entry: OfflineEntry
 ): Promise<Record<string, unknown>> {
   const supabase = createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError) throw authError;
+  if (!user || user.id !== entry.userId) {
+    throw new Error(
+      'Sign in as the person who recorded this offline entry before syncing it.'
+    );
+  }
+
   const payload = entry.payload;
   let name: string;
   let args: Record<string, unknown>;
 
   switch (entry.kind) {
     case 'inventory_sale':
-      name = 'record_inventory_sale_multi_with_payment_once';
+      name = 'record_inventory_sale_multi_with_payment_once_for_actor';
       args = {
+        p_recorded_by: entry.userId,
         p_entry_id: entry.id,
         p_recorded_at: entry.recordedAt,
         p_allow_stock_shortage: payload.recorded_offline === true,
@@ -66,7 +79,7 @@ async function sendEntry(
       break;
 
     case 'credit_payment': {
-      name = 'record_credit_sale_payment';
+      name = 'record_team_credit_sale_payment';
 
       const creditSaleId =
         typeof payload.credit_sale_entry_id === 'string'
@@ -125,8 +138,9 @@ async function sendEntry(
     entry.kind === 'credit_payment'
   ) {
     const { error: receiptError } = await supabase.rpc(
-      'record_offline_sync_receipt',
+      'record_offline_sync_receipt_for_actor',
       {
+        p_recorded_by: entry.userId,
         p_business_id: entry.businessId,
         p_entry_id: entry.id,
         p_kind: entry.kind,

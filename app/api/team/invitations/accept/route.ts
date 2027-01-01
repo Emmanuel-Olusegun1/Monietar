@@ -16,12 +16,7 @@ const MODULES = [
 ] as const;
 
 const ROLES = [
-  'Shop Attendant',
-  'Cashier',
-  'Inventory Manager',
-  'Accountant',
-  'Manager',
-  'Custom',
+  'Assistant',
 ] as const;
 
 type ModuleKey = (typeof MODULES)[number];
@@ -41,6 +36,15 @@ type AcceptInvitationBody = {
   phone?: string;
 };
 
+const ASSISTANT_PERMISSIONS: ModulePermission[] = [
+  { module: 'overview', can_view: false, can_create: false, can_update: false, can_delete: false },
+  { module: 'cash_vault', can_view: false, can_create: false, can_update: false, can_delete: false },
+  { module: 'inventory', can_view: true, can_create: false, can_update: false, can_delete: false },
+  { module: 'sales', can_view: true, can_create: true, can_update: false, can_delete: false },
+  { module: 'transactions', can_view: true, can_create: false, can_update: false, can_delete: false },
+  { module: 'reports', can_view: false, can_create: false, can_update: false, can_delete: false },
+];
+
 const jsonError = (message: string, status: number) =>
   NextResponse.json({ error: message }, { status });
 
@@ -48,70 +52,6 @@ function isAssistantRole(value: unknown): value is AssistantRole {
   return (
     typeof value === 'string' &&
     ROLES.includes(value as AssistantRole)
-  );
-}
-
-/**
- * Validate the saved permission configuration.
- * Permissions are read from the invitation record, never from
- * the assistant's request body.
- */
-function validatePermissions(
-  value: unknown,
-): ModulePermission[] | null {
-  if (!Array.isArray(value) || value.length !== MODULES.length) {
-    return null;
-  }
-
-  const normalized: ModulePermission[] = [];
-  const seen = new Set<string>();
-
-  for (const item of value) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return null;
-    }
-
-    const permission = item as Record<string, unknown>;
-
-    if (
-      typeof permission.module !== 'string' ||
-      !MODULES.includes(permission.module as ModuleKey) ||
-      seen.has(permission.module)
-    ) {
-      return null;
-    }
-
-    const flags = [
-      'can_view',
-      'can_create',
-      'can_update',
-      'can_delete',
-    ] as const;
-
-    for (const flag of flags) {
-      if (typeof permission[flag] !== 'boolean') {
-        return null;
-      }
-    }
-
-    seen.add(permission.module);
-
-    normalized.push({
-      module: permission.module as ModuleKey,
-      can_view: permission.can_view as boolean,
-      can_create: permission.can_create as boolean,
-      can_update: permission.can_update as boolean,
-      can_delete: permission.can_delete as boolean,
-    });
-  }
-
-  if (seen.size !== MODULES.length) {
-    return null;
-  }
-
-  return MODULES.map(
-    (module) =>
-      normalized.find((item) => item.module === module)!,
   );
 }
 
@@ -271,10 +211,7 @@ export async function POST(request: Request) {
     const role = isAssistantRole(invitation.assistant_role)
       ? invitation.assistant_role
       : null;
-
-    const permissions = validatePermissions(
-      invitation.permissions,
-    );
+    const permissions = ASSISTANT_PERMISSIONS;
 
     if (!role || !permissions) {
       console.error(
@@ -364,6 +301,8 @@ export async function POST(request: Request) {
           user_id: user.id,
           role,
           is_owner: false,
+          disabled_at: null,
+          removed_at: null,
           invited_by: invitation.invited_by,
           invited_at: now,
           accepted_at: now,

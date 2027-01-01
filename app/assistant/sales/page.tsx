@@ -2,11 +2,18 @@
 'use client';
 
 import {
+  type FormEvent,
   useCallback,
   useEffect,
   useMemo,
   useState,
 } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import {
+  enqueueOfflineEntry,
+  type OfflineEntry,
+} from '@/lib/offline/store';
+import { syncOfflineEntries } from '@/lib/offline/sync';
 
 import {
   Activity,
@@ -14,9 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Download,
   Loader2,
   Package,
+  Plus,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -49,7 +56,39 @@ type ApiResponse = {
   message?: string;
   data?: {
     sales: Sale[];
+    products: Product[];
+    vaults: CashVault[];
+    customersOwing: CustomerOwing[];
+    business: { id: string };
   };
+};
+
+type Product = {
+  id: string;
+  name: string;
+  sku: string | null;
+  selling_price: number;
+  currency: string;
+  available_stock: number | null;
+  is_service: boolean;
+};
+
+type CashVault = {
+  id: string;
+  name: string;
+  currency: string;
+};
+
+type CustomerOwing = {
+  id: string;
+  customer_name: string;
+  customer_phone: string | null;
+  currency: string;
+  total_amount: number;
+  paid_amount: number;
+  balance_due: number;
+  sale_date: string;
+  due_date: string | null;
 };
 
 type DateFilter =
@@ -149,6 +188,10 @@ const getDateRange = (filter: DateFilter) => {
 
 export default function AssistantSalesPage() {
   const [sales, setSales] = useState<Sale[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [vaults, setVaults] = useState<CashVault[]>([]);
+  const [customersOwing, setCustomersOwing] = useState<CustomerOwing[]>([]);
+  const [businessId, setBusinessId] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -159,6 +202,25 @@ export default function AssistantSalesPage() {
   const [page, setPage] = useState(1);
 
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [customerName, setCustomerName] = useState('');
+  const [customerReference, setCustomerReference] = useState('');
+  const [saleDate, setSaleDate] = useState(
+    new Date().toISOString().slice(0, 10),
+  );
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer'>('cash');
+  const [cashVaultId, setCashVaultId] = useState('');
+  const [exchangeRate, setExchangeRate] = useState('1');
+  const [creditTotal, setCreditTotal] = useState('');
+  const [creditDueDate, setCreditDueDate] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordError, setRecordError] = useState('');
+  const [recordNotice, setRecordNotice] = useState('');
+  const [paymentTarget, setPaymentTarget] = useState<CustomerOwing | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentVaultId, setPaymentVaultId] = useState('');
+  const [paymentMethodForDebt, setPaymentMethodForDebt] = useState<'cash' | 'transfer'>('cash');
 
   const loadSales = useCallback(async (silent = false) => {
     if (silent) {
@@ -187,6 +249,10 @@ export default function AssistantSalesPage() {
       }
 
       setSales(result.data?.sales ?? []);
+      setProducts(result.data?.products ?? []);
+      setVaults(result.data?.vaults ?? []);
+      setCustomersOwing(result.data?.customersOwing ?? []);
+      setBusinessId(result.data?.business.id ?? '');
     } catch (err) {
       console.error('Assistant sales error:', err);
 
@@ -299,63 +365,248 @@ export default function AssistantSalesPage() {
     setPage(1);
   };
 
-  const exportSales = () => {
-    const headers = [
-      'Date',
-      'Product',
-      'Quantity',
-      'Unit Price',
-      'Total Amount',
-      'Currency',
-      'Customer',
-      'Customer Reference',
-      'Status',
-      'Transaction ID',
-      'Notes',
-    ];
+  async function currentUserId() {
+    const {
+      data: { user },
+      error: authError,
+    } = await createClient().auth.getUser();
 
-    const rows = filteredSales.map((sale) => [
-      sale.sale_date,
-      sale.product?.name || 'Deleted product',
-      sale.quantity,
-      sale.unit_price,
-      sale.total_amount,
-      sale.currency,
-      sale.customer_name || '',
-      sale.customer_reference || '',
-      sale.status,
-      sale.transaction_id || '',
-      sale.notes || '',
-    ]);
+    if (authError) throw authError;
+    if (!user) throw new Error('Sign in before recording a sale.');
+    return user.id;
+  }
 
-    const escapeCsv = (value: unknown) =>
-      `"${String(value ?? '').replace(/"/g, '""')}"`;
+  async function queueAndSync(entry: OfflineEntry) {
+    await enqueueOfflineEntry(entry);
+    if (navigator.onLine) {
+      await syncOfflineEntries(entry.userId, entry.businessId);
+    }
+    await loadSales(true);
+    setRecordNotice(
+      navigator.onLine
+        ? 'Entry saved. If syncing is delayed, it remains safely queued on this device.'
+        : 'Entry saved on this device and will sync when you are online.',
+    );
+  }
 
-    const csv = [
-      headers.map(escapeCsv).join(','),
-      ...rows.map((row) =>
-        row.map(escapeCsv).join(',')
-      ),
-    ].join('\n');
+  async function submitPaidSale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const product = products.find((item) => item.id === selectedProductId);
+    const amount = Number(quantity);
 
-    const blob = new Blob([csv], {
-      type: 'text/csv;charset=utf-8;',
-    });
+    if (!product || !businessId || !Number.isFinite(amount) || amount <= 0) {
+      setRecordError('Choose a product and enter a valid quantity.');
+      return;
+    }
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
+    if (!product.is_service && amount > Number(product.available_stock ?? 0)) {
+      setRecordError('There is not enough available stock for this sale.');
+      return;
+    }
 
-    link.href = url;
-    link.download = `monietar-sales-${new Date()
-      .toISOString()
-      .slice(0, 10)}.csv`;
+    if (paymentMethod === 'cash' && !cashVaultId) {
+      setRecordError('Choose an assigned Cash Vault for the cash payment.');
+      return;
+    }
+    const rate =
+      product.currency === 'NGN' ? 1 : Number(exchangeRate);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setRecordError('Enter the actual NGN-per-XOF exchange rate.');
+      return;
+    }
 
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    setRecording(true);
+    setRecordError('');
+    setRecordNotice('');
 
-    URL.revokeObjectURL(url);
-  };
+    try {
+      const userId = await currentUserId();
+      const total = Number((amount * Number(product.selling_price)).toFixed(2));
+      const entry: OfflineEntry = {
+        id: crypto.randomUUID(),
+        userId,
+        businessId,
+        kind: 'inventory_sale',
+        recordedAt: new Date().toISOString(),
+        businessDate: saleDate,
+        status: 'waiting',
+        payload: {
+          items: [
+            {
+              product_id: product.id,
+              product_name: product.name,
+              quantity: amount,
+              unit_price: Number(product.selling_price),
+            },
+          ],
+          currency: product.currency,
+          exchange_rate: rate,
+          customer_name: customerName.trim() || null,
+          customer_reference: customerReference.trim() || null,
+          notes: null,
+          cash_amount: paymentMethod === 'cash' ? total : 0,
+          transfer_amount: paymentMethod === 'transfer' ? total : 0,
+          cash_vault_id: paymentMethod === 'cash' ? cashVaultId : null,
+          recorded_offline: !navigator.onLine,
+        },
+        syncedAt: null,
+        error: null,
+      };
+
+      await queueAndSync(entry);
+      setCustomerName('');
+      setCustomerReference('');
+      setQuantity('1');
+      setCashVaultId('');
+    } catch (error) {
+      setRecordError(
+        error instanceof Error ? error.message : 'The sale could not be saved.',
+      );
+    } finally {
+      setRecording(false);
+    }
+  }
+
+  async function submitCreditSale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const total = Number(creditTotal);
+    const name = customerName.trim();
+
+    if (
+      !businessId ||
+      !Number.isFinite(total) ||
+      total <= 0 ||
+      !name ||
+      (creditDueDate && creditDueDate < saleDate)
+    ) {
+      setRecordError('Enter a customer, valid amount, and valid due date.');
+      return;
+    }
+
+    setRecording(true);
+    setRecordError('');
+    setRecordNotice('');
+
+    try {
+      const userId = await currentUserId();
+      const id = crypto.randomUUID();
+      const entry: OfflineEntry = {
+        id,
+        userId,
+        businessId,
+        kind: 'credit_sale',
+        recordedAt: new Date().toISOString(),
+        businessDate: saleDate,
+        status: 'waiting',
+        payload: {
+          total_only: true,
+          total_amount: total,
+          currency: 'NGN',
+          customer_name: name,
+          customer_phone: null,
+          due_date: creditDueDate || null,
+          notes: null,
+          cash_amount: 0,
+          transfer_amount: 0,
+          rpc_args: {
+            p_business_id: businessId,
+            p_total_amount: total,
+            p_currency: 'NGN',
+            p_customer_name: name,
+            p_customer_phone: null,
+            p_sale_date: saleDate,
+            p_due_date: creditDueDate || null,
+            p_initial_cash_amount: 0,
+            p_initial_transfer_amount: 0,
+            p_cash_vault_id: null,
+            p_notes: null,
+          },
+        },
+        syncedAt: null,
+        error: null,
+      };
+
+      await queueAndSync(entry);
+      setCustomerName('');
+      setCreditTotal('');
+      setCreditDueDate('');
+    } catch (error) {
+      setRecordError(
+        error instanceof Error
+          ? error.message
+          : 'The credit sale could not be saved.',
+      );
+    } finally {
+      setRecording(false);
+    }
+  }
+
+  async function submitPayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!paymentTarget || !businessId) return;
+
+    const amount = Number(paymentAmount);
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > paymentTarget.balance_due
+    ) {
+      setRecordError('Enter a payment up to the outstanding balance.');
+      return;
+    }
+    if (paymentMethodForDebt === 'cash' && !paymentVaultId) {
+      setRecordError('Choose an assigned Cash Vault for the cash payment.');
+      return;
+    }
+
+    setRecording(true);
+    setRecordError('');
+    setRecordNotice('');
+
+    try {
+      const userId = await currentUserId();
+      const entry: OfflineEntry = {
+        id: crypto.randomUUID(),
+        userId,
+        businessId,
+        kind: 'credit_payment',
+        recordedAt: new Date().toISOString(),
+        businessDate: new Date().toISOString().slice(0, 10),
+        status: 'waiting',
+        payload: {
+          credit_sale_id: paymentTarget.id,
+          credit_sale_entry_id: null,
+          cash_amount: paymentMethodForDebt === 'cash' ? amount : 0,
+          transfer_amount: paymentMethodForDebt === 'transfer' ? amount : 0,
+          rpc_args: {
+            p_credit_sale_id: paymentTarget.id,
+            p_cash_amount: paymentMethodForDebt === 'cash' ? amount : 0,
+            p_transfer_amount: paymentMethodForDebt === 'transfer' ? amount : 0,
+            p_cash_vault_id:
+              paymentMethodForDebt === 'cash' ? paymentVaultId : null,
+            p_account_id: null,
+            p_payment_date: new Date().toISOString().slice(0, 10),
+            p_notes: null,
+          },
+        },
+        syncedAt: null,
+        error: null,
+      };
+
+      await queueAndSync(entry);
+      setPaymentTarget(null);
+      setPaymentAmount('');
+      setPaymentVaultId('');
+    } catch (error) {
+      setRecordError(
+        error instanceof Error
+          ? error.message
+          : 'The payment could not be saved.',
+      );
+    } finally {
+      setRecording(false);
+    }
+  }
 
   const hasFilters =
     search !== '' ||
@@ -394,7 +645,7 @@ export default function AssistantSalesPage() {
             </h1>
 
             <p className="mt-0.5 text-xs text-gray-500">
-              View sales recorded across your business.
+              Record sales and view your own entries.
             </p>
           </div>
         </div>
@@ -413,15 +664,6 @@ export default function AssistantSalesPage() {
             Refresh
           </button>
 
-          <button
-            type="button"
-            onClick={exportSales}
-            disabled={!filteredSales.length}
-            className="inline-flex items-center justify-center gap-2 bg-emerald-900 px-3 py-2.5 text-xs font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Download size={14} />
-            Export CSV
-          </button>
         </div>
       </div>
 
@@ -453,6 +695,216 @@ export default function AssistantSalesPage() {
         </div>
       )}
 
+      {recordError && (
+        <div role="alert" className="mt-5 border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {recordError}
+        </div>
+      )}
+      {recordNotice && (
+        <div role="status" className="mt-5 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+          {recordNotice}
+        </div>
+      )}
+
+      <div className="mt-6 grid gap-4 xl:grid-cols-2">
+        <form
+          onSubmit={submitPaidSale}
+          className="border border-gray-200 bg-white p-5"
+        >
+          <div className="mb-4 flex items-center gap-2">
+            <Plus size={17} className="text-emerald-900" />
+            <h2 className="text-sm font-semibold text-gray-900">
+              Record a paid sale
+            </h2>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs text-gray-600 sm:col-span-2">
+              Product
+              <select
+                required
+                value={selectedProductId}
+                onChange={(event) => setSelectedProductId(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+              >
+                <option value="">Choose a product</option>
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name} · {product.currency}{' '}
+                    {Number(product.selling_price).toLocaleString()} · stock{' '}
+                    {product.is_service ? 'service' : product.available_stock ?? 0}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-gray-600">
+              Quantity
+              <input
+                required
+                min="0.01"
+                step="0.01"
+                type="number"
+                value={quantity}
+                onChange={(event) => setQuantity(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Sale date
+              <input
+                required
+                type="date"
+                value={saleDate}
+                onChange={(event) => setSaleDate(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Customer (optional)
+              <input
+                value={customerName}
+                onChange={(event) => setCustomerName(event.target.value)}
+                maxLength={150}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Reference (optional)
+              <input
+                value={customerReference}
+                onChange={(event) => setCustomerReference(event.target.value)}
+                maxLength={100}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            {products.find((product) => product.id === selectedProductId)?.currency === 'XOF' && (
+              <label className="text-xs text-gray-600">
+                NGN per 1 XOF
+                <input
+                  required
+                  min="0.000001"
+                  step="any"
+                  type="number"
+                  value={exchangeRate}
+                  onChange={(event) => setExchangeRate(event.target.value)}
+                  className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+                />
+              </label>
+            )}
+            <label className="text-xs text-gray-600">
+              Payment method
+              <select
+                value={paymentMethod}
+                onChange={(event) =>
+                  setPaymentMethod(event.target.value as 'cash' | 'transfer')
+                }
+                className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+              >
+                <option value="cash">Cash</option>
+                <option value="transfer">Transfer</option>
+              </select>
+            </label>
+            {paymentMethod === 'cash' && (
+              <label className="text-xs text-gray-600">
+                Assigned Cash Vault
+                <select
+                  required
+                  value={cashVaultId}
+                  onChange={(event) => setCashVaultId(event.target.value)}
+                  className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+                >
+                  <option value="">Choose a Cash Vault</option>
+                  {vaults
+                    .filter(
+                      (vault) =>
+                        !selectedProductId ||
+                        vault.currency ===
+                          products.find((product) => product.id === selectedProductId)?.currency,
+                    )
+                    .map((vault) => (
+                      <option key={vault.id} value={vault.id}>
+                        {vault.name} ({vault.currency})
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={recording || products.length === 0}
+            className="mt-4 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
+          >
+            {recording ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
+            Save sale
+          </button>
+        </form>
+
+        <form
+          onSubmit={submitCreditSale}
+          className="border border-gray-200 bg-white p-5"
+        >
+          <div className="mb-4">
+            <h2 className="text-sm font-semibold text-gray-900">
+              Record a customer who owes
+            </h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Credit sales are recorded in NGN. The outstanding balance appears below.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs text-gray-600 sm:col-span-2">
+              Customer name
+              <input
+                required
+                value={customerName}
+                onChange={(event) => setCustomerName(event.target.value)}
+                maxLength={150}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Total owed (NGN)
+              <input
+                required
+                min="0.01"
+                step="0.01"
+                type="number"
+                value={creditTotal}
+                onChange={(event) => setCreditTotal(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Sale date
+              <input
+                required
+                type="date"
+                value={saleDate}
+                onChange={(event) => setSaleDate(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Due date (optional)
+              <input
+                type="date"
+                value={creditDueDate}
+                onChange={(event) => setCreditDueDate(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+          </div>
+          <button
+            type="submit"
+            disabled={recording}
+            className="mt-4 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
+          >
+            {recording ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
+            Save credit sale
+          </button>
+        </form>
+      </div>
+
       {/* Summary */}
       <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="border border-gray-200 bg-white p-4">
@@ -465,6 +917,134 @@ export default function AssistantSalesPage() {
               <Activity size={17} />
             </div>
           </div>
+
+          <section className="mt-7 border border-gray-200 bg-white">
+            <div className="border-b border-gray-100 px-5 py-4">
+              <h2 className="text-sm font-semibold text-gray-900">
+                Customers who owe
+              </h2>
+              <p className="mt-1 text-xs text-gray-500">
+                Only credit sales you recorded are shown.
+              </p>
+            </div>
+            {customersOwing.length === 0 ? (
+              <p className="px-5 py-8 text-sm text-gray-500">
+                No outstanding customers recorded by you.
+              </p>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {customersOwing.map((customer) => (
+                  <div key={customer.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">
+                        {customer.customer_name}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        Due {customer.due_date ? formatDate(customer.due_date) : 'date not set'}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-semibold text-gray-900">
+                        {formatMoney(customer.balance_due, customer.currency)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentTarget(customer);
+                          setPaymentAmount('');
+                          setRecordError('');
+                        }}
+                        className="mt-1 text-xs font-medium text-emerald-800 hover:underline"
+                      >
+                        Record payment
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {paymentTarget && (
+            <form
+              onSubmit={submitPayment}
+              className="mt-4 border border-emerald-200 bg-emerald-50/50 p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    Payment from {paymentTarget.customer_name}
+                  </h3>
+                  <p className="mt-1 text-xs text-gray-600">
+                    Outstanding: {formatMoney(paymentTarget.balance_due, paymentTarget.currency)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaymentTarget(null)}
+                  className="text-xs text-gray-500 hover:underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <label className="text-xs text-gray-600">
+                  Amount received
+                  <input
+                    required
+                    min="0.01"
+                    max={paymentTarget.balance_due}
+                    step="0.01"
+                    type="number"
+                    value={paymentAmount}
+                    onChange={(event) => setPaymentAmount(event.target.value)}
+                    className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs text-gray-600">
+                  Payment method
+                  <select
+                    value={paymentMethodForDebt}
+                    onChange={(event) =>
+                      setPaymentMethodForDebt(event.target.value as 'cash' | 'transfer')
+                    }
+                    className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="transfer">Transfer</option>
+                  </select>
+                </label>
+                {paymentMethodForDebt === 'cash' && (
+                  <label className="text-xs text-gray-600">
+                    Assigned Cash Vault
+                    <select
+                      required
+                      value={paymentVaultId}
+                      onChange={(event) => setPaymentVaultId(event.target.value)}
+                      className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+                    >
+                      <option value="">Choose a Cash Vault</option>
+                      {vaults
+                        .filter((vault) => vault.currency === paymentTarget.currency)
+                        .map((vault) => (
+                          <option key={vault.id} value={vault.id}>
+                            {vault.name} ({vault.currency})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={recording}
+                className="mt-4 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {recording ? <Loader2 size={15} className="animate-spin" /> : null}
+                Save payment
+              </button>
+            </form>
+          )}
 
           <p className="mt-3 text-xl font-semibold tracking-tight text-gray-900">
             {formatMoney(

@@ -308,7 +308,6 @@ export async function GET() {
           description,
           image_url,
           unit,
-          cost_price,
           selling_price,
           currency,
           minimum_stock,
@@ -321,6 +320,7 @@ export async function GET() {
           created_at,
           updated_at
         `)
+        .eq('business_id', context.businessId)
         .eq('user_id', business.owner_id)
         .order('updated_at', { ascending: false })
         .limit(2000);

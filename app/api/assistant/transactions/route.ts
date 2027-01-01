@@ -67,137 +67,32 @@ export async function GET() {
       );
     }
 
-    const ownerId = business.owner_id;
-
-    // Get Cash Vaults specifically assigned to this assistant.
-    const { data: vaultAccess, error: vaultAccessError } =
+    const { data: transactions, error: transactionsError } =
       await supabaseAdmin
-        .from('cash_vault_access')
-        .select('cash_vault_id')
+        .from('transactions')
+        .select(
+          'id, user_id, type, amount, currency, category, description, date, created_at, status, reference, notes, source',
+        )
         .eq('business_id', context.businessId)
-        .eq('member_user_id', context.userId);
-
-    if (vaultAccessError) {
-      console.error(
-        'Assistant transaction vault access error:',
-        vaultAccessError,
-      );
-
-      return jsonError(
-        'Unable to verify Cash Vault access.',
-        500,
-      );
-    }
-
-    const assignedVaultIds = [
-      ...new Set(
-        (vaultAccess ?? [])
-          .map((item) => item.cash_vault_id)
-          .filter(Boolean),
-      ),
-    ];
-
-    // Business-linked transactions.
-    const { data: businessTransactions, error: businessTransactionsError } =
-      await supabaseAdmin
-        .from('transactions')
-        .select('*')
-        .eq('business_id', context.businessId)
+        .eq('user_id', context.userId)
         .eq('is_deleted', false)
         .order('date', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(1000);
 
-    if (businessTransactionsError) {
+    if (transactionsError) {
       console.error(
-        'Assistant business transactions query error:',
-        businessTransactionsError,
+        'Assistant transactions query error:',
+        transactionsError,
       );
 
       return jsonError(
-        'Unable to retrieve business transactions.',
+        'Unable to retrieve your business entries.',
         500,
       );
     }
 
-    // Legacy owner transactions may not have business_id populated.
-    const { data: legacyTransactions, error: legacyError } =
-      await supabaseAdmin
-        .from('transactions')
-        .select('*')
-        .eq('user_id', ownerId)
-        .is('business_id', null)
-        .eq('is_deleted', false)
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(1000);
-
-    if (legacyError) {
-      console.error(
-        'Assistant legacy transactions query error:',
-        legacyError,
-      );
-
-      return jsonError(
-        'Unable to retrieve legacy transactions.',
-        500,
-      );
-    }
-
-    // Cash Vault movements can have business_id = null and
-    // user_id = the assistant who performed the movement.
-    let vaultTransactions: typeof businessTransactions = [];
-
-    if (
-      hasAssistantPermission(
-        context.permissions,
-        'cash_vault',
-        'can_view',
-      ) &&
-      assignedVaultIds.length > 0
-    ) {
-      const { data, error } = await supabaseAdmin
-        .from('transactions')
-        .select('*')
-        .in('cash_vault_id', assignedVaultIds)
-        .eq('is_deleted', false)
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(1000);
-
-      if (error) {
-        console.error(
-          'Assistant Cash Vault transactions query error:',
-          error,
-        );
-
-        return jsonError(
-          'Unable to retrieve Cash Vault transactions.',
-          500,
-        );
-      }
-
-      vaultTransactions = data ?? [];
-    }
-
-    // Merge and deduplicate records because a transaction may
-    // appear in more than one of the queries above.
-    const transactionMap = new Map<
-      string,
-      NonNullable<typeof businessTransactions>[number]
-    >();
-
-    for (const transaction of [
-      ...(businessTransactions ?? []),
-      ...(legacyTransactions ?? []),
-      ...(vaultTransactions ?? []),
-    ]) {
-      transactionMap.set(transaction.id, transaction);
-    }
-
-    const transactions = Array.from(
-      transactionMap.values(),
-    ).sort((a, b) => {
+    const orderedTransactions = (transactions ?? []).sort((a, b) => {
       const dateA = new Date(
         a.date ?? a.created_at,
       ).getTime();
@@ -212,7 +107,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: {
-        transactions,
+        transactions: orderedTransactions,
         business: {
           id: business.id,
           name: business.name,

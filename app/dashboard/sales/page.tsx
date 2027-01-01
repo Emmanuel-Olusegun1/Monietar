@@ -162,6 +162,9 @@ interface SaleGroup {
   creditDetails: CreditSaleRecord | null;
   reversed: boolean;
   reversalReason: string | null;
+  recordedByUserId: string | null;
+  reversedByUserId: string | null;
+  reversedAt: string | null;
   hasCorrection: boolean;
 }
 
@@ -631,12 +634,24 @@ export default function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [creditSales, setCreditSales] = useState<CreditSaleRecord[]>([]);
   const [creditSaleCorrectionReasons, setCreditSaleCorrectionReasons] =
-    useState<Map<string, string>>(new Map());
+    useState<
+      Map<
+        string,
+        {
+          reason: string;
+          corrected_amount: number;
+          user_id: string | null;
+          created_at: string | null;
+        }
+      >
+    >(new Map());
   const [saleReversals, setSaleReversals] = useState<
     Array<{
       source_sale_transaction_id: string | null;
       credit_sale_id: string | null;
       reason: string;
+      user_id: string | null;
+      created_at: string | null;
     }>
   >([]);
   const [transactionCorrections, setTransactionCorrections] = useState<
@@ -645,8 +660,11 @@ export default function SalesPage() {
       corrected_amount: number;
       correction_version: number;
       reason: string;
+      user_id: string | null;
+      created_at: string | null;
     }>
   >([]);
+  const [actorNames, setActorNames] = useState<Record<string, string>>({});
   const [products, setProducts] = useState<Product[]>([]);
   const [saleCashVaults, setSaleCashVaults] = useState<SaleCashVault[]>([]);
 
@@ -776,14 +794,29 @@ export default function SalesPage() {
         setSaleReversals(snapshot.saleReversals ?? []);
         setTransactionCorrections(snapshot.transactionCorrections ?? []);
         setCreditSaleCorrectionReasons(
-          new Map(snapshot.creditSaleCorrectionReasons ?? []),
+          new Map(
+            snapshot.creditSaleCorrections ??
+              (snapshot.creditSaleCorrectionReasons ?? []).map(
+                ([saleId, reason]: [string, string]) => [
+                  saleId,
+                  {
+                    reason,
+                    corrected_amount: 0,
+                    user_id: null,
+                    created_at: null,
+                  },
+                ],
+              ),
+          ),
         );
+        setActorNames(snapshot.actorNames ?? {});
         setError(null);
         setLoading(false);
         return true;
       };
 
       try {
+        let actorNamesForSnapshot: Record<string, string> = {};
         const {
           data: { session },
         } = await supabase.auth.getSession();
@@ -833,6 +866,45 @@ export default function SalesPage() {
         setBusinessId(resolvedBusinessId);
         setCanCreateSales(access.canCreateSales === true);
         setHasPaidPlan(access.hasPaidPlan === true);
+
+        try {
+          const teamResponse = await fetch('/api/team', {
+            cache: 'no-store',
+          });
+          const teamResult = await teamResponse.json();
+
+          if (
+            teamResponse.ok &&
+            teamResult.business?.id === resolvedBusinessId &&
+            Array.isArray(teamResult.actors)
+          ) {
+            actorNamesForSnapshot =
+              Object.fromEntries(
+                teamResult.actors
+                  .filter(
+                    (actor: { user_id?: unknown; name?: unknown }) =>
+                      typeof actor.user_id === 'string' &&
+                      typeof actor.name === 'string',
+                  )
+                  .map(
+                    (actor: { user_id: string; name: string }) => [
+                      actor.user_id,
+                      actor.name || 'Unknown',
+                    ],
+                  ),
+              );
+            setActorNames(actorNamesForSnapshot);
+          } else {
+            console.error(
+              'Sales actor lookup failed:',
+              teamResult.message || 'No actor details were returned.',
+            );
+            setActorNames({});
+          }
+        } catch (actorError) {
+          console.error('Sales actor lookup failed:', actorError);
+          setActorNames({});
+        }
 
         const profile = access.businessProfile ?? {};
 
@@ -940,17 +1012,17 @@ export default function SalesPage() {
             .eq("business_id", resolvedBusinessId),
           supabase
             .from("sale_reversals")
-            .select("source_sale_transaction_id, credit_sale_id, reason")
+            .select("source_sale_transaction_id, credit_sale_id, reason, user_id, created_at")
             .eq("business_id", resolvedBusinessId),
           supabase
             .from("transaction_reversals")
             .select(
-              "original_transaction_id, corrected_amount, correction_version, reason",
+              "original_transaction_id, corrected_amount, correction_version, reason, user_id, created_at",
             )
             .eq("business_id", resolvedBusinessId),
           supabase
             .from("credit_sale_amount_corrections")
-            .select("credit_sale_id, corrected_amount, reason")
+            .select("credit_sale_id, corrected_amount, reason, user_id, created_at")
             .eq("business_id", resolvedBusinessId)
             .order("correction_version", { ascending: true }),
         ]);
@@ -1154,10 +1226,23 @@ export default function SalesPage() {
             toNumber(row.corrected_amount),
           ]),
         );
-        const creditCorrectionReasonBySaleId = new Map<string, string>(
+        const creditCorrectionReasonBySaleId = new Map<
+          string,
+          {
+            reason: string;
+            corrected_amount: number;
+            user_id: string | null;
+            created_at: string | null;
+          }
+        >(
           (creditAmountCorrectionsResult.data ?? []).map((row: any) => [
             String(row.credit_sale_id),
-            String(row.reason ?? ""),
+            {
+              reason: String(row.reason ?? ""),
+              corrected_amount: toNumber(row.corrected_amount),
+              user_id: row.user_id ? String(row.user_id) : null,
+              created_at: row.created_at ? String(row.created_at) : null,
+            },
           ]),
         );
 
@@ -1202,6 +1287,8 @@ export default function SalesPage() {
             source_sale_transaction_id: string | null;
             credit_sale_id: string | null;
             reason: string;
+            user_id: string | null;
+            created_at: string | null;
           }>,
         );
         if (transactionCorrectionsResult.error)
@@ -1212,6 +1299,8 @@ export default function SalesPage() {
             corrected_amount: toNumber(row.corrected_amount),
             correction_version: Number(row.correction_version ?? 1),
             reason: String(row.reason ?? ""),
+            user_id: row.user_id ? String(row.user_id) : null,
+            created_at: row.created_at ? String(row.created_at) : null,
           })),
         );
         setCreditSaleCorrectionReasons(creditCorrectionReasonBySaleId);
@@ -1252,11 +1341,14 @@ export default function SalesPage() {
               corrected_amount: toNumber(row.corrected_amount),
               correction_version: Number(row.correction_version ?? 1),
               reason: String(row.reason ?? ""),
+              user_id: row.user_id ? String(row.user_id) : null,
+              created_at: row.created_at ? String(row.created_at) : null,
             }),
           ),
-          creditSaleCorrectionReasons: Array.from(
+          creditSaleCorrections: Array.from(
             creditCorrectionReasonBySaleId.entries(),
           ),
+          actorNames: actorNamesForSnapshot,
         });
         setLoading(false);
       } catch (loadError) {
@@ -1963,11 +2055,19 @@ export default function SalesPage() {
             : undefined;
         existing.reversed = Boolean(reversal);
         existing.reversalReason = reversal?.reason ?? null;
+        existing.reversedByUserId = reversal?.user_id ?? null;
+        existing.reversedAt = reversal?.created_at ?? null;
 
         if (!existing.productNames.includes(sale.product_name)) {
           existing.productNames.push(sale.product_name);
         }
       } else {
+        const reversal = sale.credit_sale_id
+          ? reversalByCreditSale.get(sale.credit_sale_id)
+          : sale.transaction_id
+            ? reversalByTransaction.get(sale.transaction_id)
+            : undefined;
+
         groups.set(key, {
           id: key,
           transactionId: sale.transaction_id,
@@ -1992,20 +2092,11 @@ export default function SalesPage() {
             creditSalesForDisplay.find(
               (credit) => credit.id === sale.credit_sale_id,
             ) ?? null,
-          reversed: Boolean(
-            sale.credit_sale_id
-              ? reversalByCreditSale.get(sale.credit_sale_id)
-              : sale.transaction_id
-                ? reversalByTransaction.get(sale.transaction_id)
-                : undefined,
-          ),
-          reversalReason:
-            (sale.credit_sale_id
-              ? reversalByCreditSale.get(sale.credit_sale_id)
-              : sale.transaction_id
-                ? reversalByTransaction.get(sale.transaction_id)
-                : undefined
-            )?.reason ?? null,
+          reversed: Boolean(reversal),
+          reversalReason: reversal?.reason ?? null,
+          recordedByUserId: sale.user_id ?? null,
+          reversedByUserId: reversal?.user_id ?? null,
+          reversedAt: reversal?.created_at ?? null,
           hasCorrection: false,
         });
       }
@@ -2022,10 +2113,15 @@ export default function SalesPage() {
           total_amount: item.total_amount * ratio,
           unit_price: item.unit_price * ratio,
         }));
-        const reason = creditSaleCorrectionReasons.get(group.creditDetails.id);
-        if (reason) {
+        const correction = creditSaleCorrectionReasons.get(
+          group.creditDetails.id,
+        );
+        if (correction) {
           group.hasCorrection = true;
-          group.reversalReason = reason;
+          group.reversalReason = correction.reason;
+          group.reversed = correction.corrected_amount === 0;
+          group.reversedByUserId = correction.user_id;
+          group.reversedAt = correction.created_at;
         }
       }
       if (!group.transactionId || group.isCreditSale) continue;
@@ -2045,6 +2141,8 @@ export default function SalesPage() {
       group.totalAmount = correction.corrected_amount;
       group.reversed = correction.corrected_amount === 0;
       group.reversalReason = correction.reason;
+      group.reversedByUserId = correction.user_id;
+      group.reversedAt = correction.created_at;
       group.hasCorrection = true;
       group.items = group.items.map((item) => ({
         ...item,
@@ -5458,6 +5556,19 @@ export default function SalesPage() {
                     {selectedSale.reference}
                   </p>
                 </div>
+                <div>
+                  <p className="text-xs text-gray-500">Recorded by</p>
+                  <p className="mt-1 text-sm font-medium text-gray-900">
+                    {selectedSale.recordedByUserId
+                      ? actorNames[selectedSale.recordedByUserId] || "Unknown"
+                      : "Unknown"}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {selectedSale.createdAt
+                      ? new Date(selectedSale.createdAt).toLocaleString()
+                      : "Time unavailable"}
+                  </p>
+                </div>
               </div>
 
               <div>
@@ -5499,29 +5610,40 @@ export default function SalesPage() {
                 </div>
               )}
 
-              {selectedSale.hasCorrection && (
+              {(selectedSale.hasCorrection || selectedSale.reversed) && (
                 <div className="border border-amber-200 bg-amber-50 p-3">
                   <p className="text-xs font-semibold text-amber-950">
-                    Correction history
+                    Reversal and correction history
                   </p>
-                  <p className="mt-1 text-xs leading-5 text-amber-900">
-                    Original:{" "}
-                    {formatCurrency(
-                      selectedSale.originalTotalAmount,
-                      selectedSale.currency,
-                    )}
-                    . Corrected to{" "}
-                    {formatCurrency(
-                      selectedSale.totalAmount,
-                      selectedSale.currency,
-                    )}
-                    .
-                  </p>
+                  {selectedSale.hasCorrection && (
+                    <p className="mt-1 text-xs leading-5 text-amber-900">
+                      Original:{" "}
+                      {formatCurrency(
+                        selectedSale.originalTotalAmount,
+                        selectedSale.currency,
+                      )}
+                      . Corrected to{" "}
+                      {formatCurrency(
+                        selectedSale.totalAmount,
+                        selectedSale.currency,
+                      )}
+                      .
+                    </p>
+                  )}
                   {selectedSale.reversalReason && (
                     <p className="mt-1 break-words text-xs leading-5 text-amber-900">
                       Reason: {selectedSale.reversalReason}
                     </p>
                   )}
+                  <p className="mt-1 text-xs leading-5 text-amber-900">
+                    {selectedSale.reversed ? "Reversed" : "Last corrected"} by{" "}
+                    {selectedSale.reversedByUserId
+                      ? actorNames[selectedSale.reversedByUserId] || "Unknown"
+                      : "Unknown"}
+                    {selectedSale.reversedAt
+                      ? ` on ${new Date(selectedSale.reversedAt).toLocaleString()}`
+                      : ""}
+                  </p>
                 </div>
               )}
 

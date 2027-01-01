@@ -3,7 +3,6 @@
 
 import {
   AlertCircle,
-  ArrowUp,
   Boxes,
   CheckCircle2,
   ChevronDown,
@@ -182,12 +181,6 @@ function getProductStatus(product: Product): ProductStatus {
   if (threshold > 0 && stock <= threshold) return 'Low stock';
 
   return 'Healthy';
-}
-
-function getStockValue(product: Product) {
-  if (product.is_service) return 0;
-
-  return getAvailableStock(product) * toNumber(product.cost_price);
 }
 
 function getStatusClasses(status: ProductStatus) {
@@ -517,37 +510,6 @@ export default function AssistantInventoryPage() {
       ),
     [physicalProducts],
   );
-
-  const stockValueByCurrency = useMemo(() => {
-    return physicalProducts.reduce(
-      (totals, product) => {
-        totals[product.currency] += getStockValue(product);
-        return totals;
-      },
-      { NGN: 0, XOF: 0 },
-    );
-  }, [physicalProducts]);
-
-  const stockValueDisplay = useMemo(() => {
-    const parts: string[] = [];
-
-    if (
-      stockValueByCurrency.NGN > 0 ||
-      stockValueByCurrency.XOF === 0
-    ) {
-      parts.push(
-        formatMoney(stockValueByCurrency.NGN, 'NGN'),
-      );
-    }
-
-    if (stockValueByCurrency.XOF > 0) {
-      parts.push(
-        formatMoney(stockValueByCurrency.XOF, 'XOF'),
-      );
-    }
-
-    return parts.join(' · ');
-  }, [stockValueByCurrency]);
 
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -1132,7 +1094,7 @@ export default function AssistantInventoryPage() {
           </div>
         )}
 
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <MetricCard
             label="Active products"
             value={formatNumber(totalProducts)}
@@ -1157,12 +1119,6 @@ export default function AssistantInventoryPage() {
             icon={<CircleAlert size={18} />}
           />
 
-          <MetricCard
-            label="Estimated stock value"
-            value={stockValueDisplay}
-            description="Based on available stock and cost price"
-            icon={<ArrowUp size={18} />}
-          />
         </div>
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_330px]">
@@ -1283,7 +1239,6 @@ export default function AssistantInventoryPage() {
                       <th className="px-5 py-3">Selling price</th>
                       <th className="px-5 py-3">Available stock</th>
                       <th className="px-5 py-3">Warning level</th>
-                      <th className="px-5 py-3">Stock value</th>
                       <th className="px-5 py-3">Status</th>
                       <th className="px-3 py-3" />
                     </tr>
@@ -1292,7 +1247,7 @@ export default function AssistantInventoryPage() {
                   <tbody className="divide-y divide-gray-100">
                     {loading ? (
                       <tr>
-                        <td colSpan={7} className="py-20 text-center">
+                        <td colSpan={6} className="py-20 text-center">
                           <div className="flex items-center justify-center gap-2 text-sm text-gray-500">
                             <Loader2
                               size={17}
@@ -1416,15 +1371,6 @@ export default function AssistantInventoryPage() {
                                       ),
                                     )
                                   : 'Not set'}
-                            </td>
-
-                            <td className="px-5 py-4 text-sm font-medium text-gray-900">
-                              {product.is_service
-                                ? '—'
-                                : formatMoney(
-                                    getStockValue(product),
-                                    product.currency,
-                                  )}
                             </td>
 
                             <td className="px-5 py-4">
@@ -1610,18 +1556,6 @@ export default function AssistantInventoryPage() {
                               </span>
                             </div>
 
-                            <div className="mt-3 flex items-center justify-between">
-                              <span className="text-xs text-gray-400">
-                                Stock value
-                              </span>
-
-                              <span className="text-xs font-medium text-gray-700">
-                                {formatMoney(
-                                  getStockValue(product),
-                                  product.currency,
-                                )}
-                              </span>
-                            </div>
                           </>
                         )}
 
@@ -1812,13 +1746,6 @@ export default function AssistantInventoryPage() {
                   </span>
                 </div>
 
-                <div className="border-t border-gray-100 pt-4">
-                  <p className="text-xs leading-5 text-gray-400">
-                    Stock value is estimated from available
-                    quantities and recorded cost prices. Services
-                    are excluded.
-                  </p>
-                </div>
               </div>
             </section>
           </div>

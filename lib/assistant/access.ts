@@ -42,6 +42,48 @@ export type AssistantAccessResult =
       message: string;
     };
 
+const ASSISTANT_ALLOWED_ACTIONS: Record<
+    AssistantModule,
+    Pick<AssistantPermission, 'can_view' | 'can_create' | 'can_update' | 'can_delete'>
+> = {
+    overview: {
+      can_view: false,
+      can_create: false,
+      can_update: false,
+      can_delete: false,
+    },
+    cash_vault: {
+      can_view: false,
+      can_create: false,
+      can_update: false,
+      can_delete: false,
+    },
+    inventory: {
+      can_view: true,
+      can_create: false,
+      can_update: false,
+      can_delete: false,
+    },
+    sales: {
+      can_view: true,
+      can_create: true,
+      can_update: false,
+      can_delete: false,
+    },
+    transactions: {
+      can_view: true,
+      can_create: false,
+      can_update: false,
+      can_delete: false,
+    },
+    reports: {
+      can_view: false,
+      can_create: false,
+      can_update: false,
+      can_delete: false,
+    },
+};
+
 const denied = (
   message: string,
   status = 403,
@@ -73,10 +115,14 @@ export async function getAssistantAccess(): Promise<AssistantAccessResult> {
     const { data: memberships, error: membershipError } =
       await supabaseAdmin
         .from('business_members')
-        .select('id, business_id, role, is_owner, accepted_at')
+        .select(
+          'id, business_id, role, is_owner, accepted_at, disabled_at, removed_at',
+        )
         .eq('user_id', user.id)
         .eq('is_owner', false)
         .not('accepted_at', 'is', null)
+        .is('disabled_at', null)
+        .is('removed_at', null)
         .limit(2);
 
     if (membershipError) {
@@ -105,7 +151,7 @@ export async function getAssistantAccess(): Promise<AssistantAccessResult> {
     const { data: business, error: businessError } =
       await supabaseAdmin
         .from('businesses')
-        .select('id, name, is_active')
+        .select('id, name, owner_id, is_active')
         .eq('id', membership.business_id)
         .maybeSingle();
 
@@ -122,43 +168,48 @@ export async function getAssistantAccess(): Promise<AssistantAccessResult> {
       return denied('This business is currently unavailable.');
     }
 
-    // Load the assistant's explicitly granted module permissions.
-    const { data: permissionRows, error: permissionError } =
+    const { data: subscriptions, error: subscriptionError } =
       await supabaseAdmin
-        .from('business_member_permissions')
-        .select(
-          'module, can_view, can_create, can_update, can_delete',
-        )
-        .eq('business_id', membership.business_id)
-        .eq('member_user_id', user.id);
+        .from('subscriptions')
+        .select('plan, status, starts_at, ends_at')
+        .eq('user_id', business.owner_id)
+        .eq('status', 'active')
+        .in('plan', ['growing_merchant', 'borderless_pro'])
+        .order('created_at', { ascending: false })
+        .limit(10);
 
-    if (permissionError) {
+    if (subscriptionError) {
       console.error(
-        'Assistant permissions lookup failed:',
-        permissionError,
+        'Assistant subscription lookup failed:',
+        subscriptionError,
       );
 
-      return denied('Unable to verify assistant permissions.', 500);
+      return denied('Unable to verify the business subscription.', 500);
     }
 
-    const permissionMap = new Map(
-      (permissionRows ?? []).map((permission) => [
-        permission.module,
-        permission,
-      ]),
+    const now = Date.now();
+    const eligibleSubscription = (subscriptions ?? []).some(
+      (subscription) => {
+        const startsAt = subscription.starts_at
+          ? new Date(subscription.starts_at).getTime()
+          : 0;
+        const endsAt = subscription.ends_at
+          ? new Date(subscription.ends_at).getTime()
+          : null;
+
+        return startsAt <= now && (endsAt === null || endsAt > now);
+      },
     );
 
-    // Missing permission rows always mean no access.
+    if (!eligibleSubscription) {
+      return denied('The business team plan is not active.', 403);
+    }
+
     const permissions: AssistantPermission[] =
       ASSISTANT_MODULES.map((module) => {
-        const permission = permissionMap.get(module);
-
         return {
           module,
-          can_view: permission?.can_view === true,
-          can_create: permission?.can_create === true,
-          can_update: permission?.can_update === true,
-          can_delete: permission?.can_delete === true,
+          ...ASSISTANT_ALLOWED_ACTIONS[module],
         };
       });
 

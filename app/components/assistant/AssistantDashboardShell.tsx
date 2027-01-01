@@ -207,7 +207,15 @@ export default function AssistantDashboardShell({
         );
 
         if (!allowed) {
-          router.replace('/assistant/overview');
+          const firstAllowedItem = NAVIGATION.find((item) =>
+            loadedPermissions.some(
+              (permission) =>
+                permission.module === item.module &&
+                permission.can_view
+            )
+          );
+
+          router.replace(firstAllowedItem?.href ?? '/auth/signin');
           return;
         }
       }
@@ -259,6 +267,7 @@ export default function AssistantDashboardShell({
         permission.can_view
     )
   );
+  const homeHref = visibleNavigation[0]?.href ?? '/auth/signin';
 
   const sidebarWidth = collapsed
     ? 'lg:w-[76px]'
@@ -331,7 +340,7 @@ export default function AssistantDashboardShell({
       >
         <div className="flex h-[64px] items-center justify-between border-b border-gray-100 px-5">
           <Link
-            href="/assistant/overview"
+            href={homeHref}
             className="flex min-w-0 items-center gap-2.5"
           >
             <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-emerald-900 text-white">

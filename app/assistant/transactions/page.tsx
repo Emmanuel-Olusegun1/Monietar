@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Download,
   Filter,
   Loader2,
   RefreshCw,
@@ -323,60 +322,6 @@ export default function AssistantTransactionsPage() {
     setPage(1);
   };
 
-  const exportTransactions = () => {
-    const headers = [
-      'Date',
-      'Type',
-      'Category',
-      'Description',
-      'Amount',
-      'Currency',
-      'Status',
-      'Reference',
-      'Source',
-    ];
-
-    const rows = filteredTransactions.map((transaction) => [
-      transaction.date,
-      transaction.type,
-      transaction.category || '',
-      transaction.description || '',
-      transaction.amount,
-      transaction.currency,
-      transaction.status,
-      transaction.reference || '',
-      transaction.source || '',
-    ]);
-
-    const escapeCsv = (value: unknown) =>
-      `"${String(value ?? '').replace(/"/g, '""')}"`;
-
-    const csv = [
-      headers.map(escapeCsv).join(','),
-      ...rows.map((row) =>
-        row.map(escapeCsv).join(',')
-      ),
-    ].join('\n');
-
-    const blob = new Blob([csv], {
-      type: 'text/csv;charset=utf-8;',
-    });
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-
-    link.href = url;
-    link.download = `monietar-transactions-${new Date()
-      .toISOString()
-      .slice(0, 10)}.csv`;
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    URL.revokeObjectURL(url);
-  };
-
   const hasFilters =
     search !== '' ||
     typeFilter !== 'all' ||
@@ -434,15 +379,6 @@ export default function AssistantTransactionsPage() {
             Refresh
           </button>
 
-          <button
-            type="button"
-            onClick={exportTransactions}
-            disabled={!filteredTransactions.length}
-            className="inline-flex items-center justify-center gap-2 bg-emerald-900 px-3 py-2.5 text-xs font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Download size={14} />
-            Export CSV
-          </button>
         </div>
       </div>
 

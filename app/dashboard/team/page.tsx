@@ -21,66 +21,9 @@ import {
   Building2,
   CircleHelp,
   Trash2,
-  Eye,
-  Pencil,
-  FilePlus2,
-  FileX,
-  Settings2,
+  UserRoundX,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-
-const MODULES = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'cash_vault', label: 'Cash Vault' },
-  { key: 'inventory', label: 'Inventory' },
-  { key: 'sales', label: 'Sales' },
-  { key: 'transactions', label: 'Transactions' },
-  { key: 'reports', label: 'Reports' },
-] as const;
-
-type ModuleKey = (typeof MODULES)[number]['key'];
-
-type ModulePermission = {
-  module: ModuleKey;
-  can_view: boolean;
-  can_create: boolean;
-  can_update: boolean;
-  can_delete: boolean;
-};
-
-type PermissionAction =
-  | 'can_view'
-  | 'can_create'
-  | 'can_update'
-  | 'can_delete';
-
-type AssistantRole =
-  | 'Shop Attendant'
-  | 'Cashier'
-  | 'Inventory Manager'
-  | 'Accountant'
-  | 'Manager'
-  | 'Custom';
-
-const ROLES: AssistantRole[] = [
-  'Shop Attendant',
-  'Cashier',
-  'Inventory Manager',
-  'Accountant',
-  'Manager',
-  'Custom',
-];
-
-const ACTIONS: {
-  key: PermissionAction;
-  label: string;
-  icon: typeof Eye;
-}[] = [
-  { key: 'can_view', label: 'View', icon: Eye },
-  { key: 'can_create', label: 'Create', icon: FilePlus2 },
-  { key: 'can_update', label: 'Update', icon: Pencil },
-  { key: 'can_delete', label: 'Delete', icon: FileX },
-];
 
 type TeamMember = {
   id: string;
@@ -88,6 +31,8 @@ type TeamMember = {
   name: string;
   email: string;
   role: string;
+  disabled_at: string | null;
+  removed_at: string | null;
   accepted_at: string | null;
   created_at: string;
   vaults: {
@@ -95,7 +40,6 @@ type TeamMember = {
     name: string;
     currency: string;
   }[];
-  permissions: ModulePermission[];
 };
 
 type TeamInvitation = {
@@ -121,7 +65,8 @@ type TeamData = {
   members: TeamMember[];
   invitations: TeamInvitation[];
   vaults: CashVault[];
-  plan: string;
+  plan: string | null;
+  canInvite: boolean;
 };
 
 const EMPTY_DATA: TeamData = {
@@ -129,130 +74,9 @@ const EMPTY_DATA: TeamData = {
   members: [],
   invitations: [],
   vaults: [],
-  plan: '',
+  plan: null,
+  canInvite: false,
 };
-
-function createDefaultPermissions(): ModulePermission[] {
-  return MODULES.map(({ key }) => ({
-    module: key,
-    can_view: false,
-    can_create: false,
-    can_update: false,
-    can_delete: false,
-  }));
-}
-
-function normalizePermissions(
-  permissions?: Partial<ModulePermission>[] | null,
-): ModulePermission[] {
-  const defaults = createDefaultPermissions();
-
-  return defaults.map((defaultPermission) => {
-    const existing = permissions?.find(
-      (permission) => permission.module === defaultPermission.module,
-    );
-
-    return {
-      module: defaultPermission.module,
-      can_view: existing?.can_view === true,
-      can_create: existing?.can_create === true,
-      can_update: existing?.can_update === true,
-      can_delete: existing?.can_delete === true,
-    };
-  });
-}
-
-function createRolePermissions(role: AssistantRole): ModulePermission[] {
-  const permissions = createDefaultPermissions();
-
-  const grant = (
-    module: ModuleKey,
-    actions: PermissionAction[],
-  ) => {
-    const permission = permissions.find((item) => item.module === module);
-
-    if (!permission) return;
-
-    actions.forEach((action) => {
-      permission[action] = true;
-    });
-  };
-
-  const view: PermissionAction[] = ['can_view'];
-  const create: PermissionAction[] = ['can_view', 'can_create'];
-  const edit: PermissionAction[] = [
-    'can_view',
-    'can_create',
-    'can_update',
-  ];
-  const full: PermissionAction[] = [
-    'can_view',
-    'can_create',
-    'can_update',
-    'can_delete',
-  ];
-
-  switch (role) {
-    case 'Shop Attendant':
-      grant('overview', view);
-      grant('inventory', view);
-      grant('sales', create);
-      grant('transactions', create);
-      break;
-
-    case 'Cashier':
-      grant('overview', view);
-      grant('cash_vault', view);
-      grant('sales', create);
-      grant('transactions', create);
-      break;
-
-    case 'Inventory Manager':
-      grant('overview', view);
-      grant('inventory', full);
-      grant('sales', view);
-      grant('transactions', view);
-      grant('reports', view);
-      break;
-
-    case 'Accountant':
-      grant('overview', view);
-      grant('cash_vault', view);
-      grant('sales', view);
-      grant('transactions', edit);
-      grant('reports', view);
-      break;
-
-    case 'Manager':
-      MODULES.forEach(({ key }) => grant(key, full));
-      break;
-
-    case 'Custom':
-    default:
-      break;
-  }
-
-  return permissions;
-}
-
-function getRoleDescription(role: AssistantRole) {
-  const descriptions: Record<AssistantRole, string> = {
-    'Shop Attendant':
-      'Can view relevant business information and record sales and transactions.',
-    Cashier:
-      'Can record sales and transactions and view Cash Vault information. Vault assignment is managed separately.',
-    'Inventory Manager':
-      'Can manage inventory while viewing sales, transactions, reports, and overview information.',
-    Accountant:
-      'Can view financial information and create or update transactions.',
-    Manager:
-      'Has all operational permissions across the six modules, but cannot manage ownership, subscriptions, or team administration.',
-    Custom:
-      'Start with no permissions and choose exactly what this assistant can access.',
-  };
-
-  return descriptions[role];
-}
 
 function getInitials(name: string) {
   return name
@@ -321,6 +145,8 @@ function StatusBadge({ status }: { status: string }) {
     active: 'border-emerald-200 bg-emerald-50 text-emerald-800',
     pending: 'border-amber-200 bg-amber-50 text-amber-800',
     accepted: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    disabled: 'border-amber-200 bg-amber-50 text-amber-800',
+    removed: 'border-gray-200 bg-gray-100 text-gray-600',
     expired: 'border-gray-200 bg-gray-100 text-gray-600',
     revoked: 'border-red-200 bg-red-50 text-red-700',
   };
@@ -334,103 +160,6 @@ function StatusBadge({ status }: { status: string }) {
       <span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-current" />
       {status}
     </span>
-  );
-}
-
-function PermissionMatrix({
-  permissions,
-  onToggle,
-  onToggleModule,
-}: {
-  permissions: ModulePermission[];
-  onToggle: (module: ModuleKey, action: PermissionAction) => void;
-  onToggleModule: (module: ModuleKey, enabled: boolean) => void;
-}) {
-  return (
-    <div className="overflow-x-auto border border-gray-200">
-      <table className="w-full min-w-[620px] text-left">
-        <thead>
-          <tr className="border-b border-gray-200 bg-[#fafafa]">
-            <th className="px-4 py-3 text-xs font-medium text-gray-500">
-              Module
-            </th>
-
-            {ACTIONS.map((action) => (
-              <th
-                key={action.key}
-                className="px-3 py-3 text-center text-xs font-medium text-gray-500"
-              >
-                {action.label}
-              </th>
-            ))}
-
-            <th className="px-3 py-3 text-right text-xs font-medium text-gray-500">
-              All
-            </th>
-          </tr>
-        </thead>
-
-        <tbody>
-          {MODULES.map((module) => {
-            const permission = permissions.find(
-              (item) => item.module === module.key,
-            );
-
-            const allEnabled = ACTIONS.every(
-              (action) => permission?.[action.key] === true,
-            );
-
-            return (
-              <tr
-                key={module.key}
-                className="border-b border-gray-100 last:border-0 hover:bg-gray-50/70"
-              >
-                <td className="px-4 py-3">
-                  <span className="text-sm font-medium text-gray-800">
-                    {module.label}
-                  </span>
-                </td>
-
-                {ACTIONS.map((action) => {
-                  const checked = permission?.[action.key] === true;
-
-                  return (
-                    <td
-                      key={action.key}
-                      className="px-3 py-3 text-center"
-                    >
-                      <label className="inline-flex cursor-pointer items-center justify-center">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            onToggle(module.key, action.key)
-                          }
-                          aria-label={`${action.label} permission for ${module.label}`}
-                          className="h-4 w-4 accent-emerald-900"
-                        />
-                      </label>
-                    </td>
-                  );
-                })}
-
-                <td className="px-3 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onToggleModule(module.key, !allEnabled)
-                    }
-                    className="text-xs font-medium text-emerald-900 hover:underline"
-                  >
-                    {allEnabled ? 'Clear' : 'All'}
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
   );
 }
 
@@ -448,11 +177,6 @@ export default function TeamManagementPage() {
   const [search, setSearch] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] =
-    useState<AssistantRole>('Shop Attendant');
-  const [invitePermissions, setInvitePermissions] = useState<
-    ModulePermission[]
-  >(() => createRolePermissions('Shop Attendant'));
   const [sendingInvite, setSendingInvite] = useState(false);
 
   const [selectedMember, setSelectedMember] = useState<TeamMember | null>(
@@ -460,10 +184,8 @@ export default function TeamManagementPage() {
   );
   const [assignmentOpen, setAssignmentOpen] = useState(false);
   const [selectedVaultIds, setSelectedVaultIds] = useState<string[]>([]);
-  const [selectedPermissions, setSelectedPermissions] = useState<
-    ModulePermission[]
-  >(createDefaultPermissions);
   const [savingAssignments, setSavingAssignments] = useState(false);
+  const [memberActionId, setMemberActionId] = useState<string | null>(null);
 
   const [deletingInvitationId, setDeletingInvitationId] = useState<
     string | null
@@ -496,7 +218,6 @@ export default function TeamManagementPage() {
         members: (result.members ?? []).map((member: TeamMember) => ({
           ...member,
           vaults: member.vaults ?? [],
-          permissions: normalizePermissions(member.permissions),
         })),
         invitations: result.invitations ?? [],
         vaults: result.vaults ?? [],
@@ -563,49 +284,7 @@ export default function TeamManagementPage() {
   function openInviteModal() {
     setError(null);
     setInviteEmail('');
-    setInviteRole('Shop Attendant');
-    setInvitePermissions(createRolePermissions('Shop Attendant'));
     setInviteOpen(true);
-  }
-
-  function changeInviteRole(role: AssistantRole) {
-    setInviteRole(role);
-    setInvitePermissions(createRolePermissions(role));
-  }
-
-  function toggleInvitePermission(
-    module: ModuleKey,
-    action: PermissionAction,
-  ) {
-    setInvitePermissions((current) =>
-      current.map((permission) =>
-        permission.module === module
-          ? {
-              ...permission,
-              [action]: !permission[action],
-            }
-          : permission,
-      ),
-    );
-  }
-
-  function toggleInviteModuleActions(
-    module: ModuleKey,
-    enabled: boolean,
-  ) {
-    setInvitePermissions((current) =>
-      current.map((permission) =>
-        permission.module === module
-          ? {
-              ...permission,
-              can_view: enabled,
-              can_create: enabled,
-              can_update: enabled,
-              can_delete: enabled,
-            }
-          : permission,
-      ),
-    );
   }
 
   async function sendInvitation(event: React.FormEvent<HTMLFormElement>) {
@@ -625,8 +304,7 @@ export default function TeamManagementPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email,
-          role: inviteRole,
-          permissions: normalizePermissions(invitePermissions),
+          role: 'Assistant',
         }),
       });
 
@@ -639,7 +317,7 @@ export default function TeamManagementPage() {
       setInviteEmail('');
       setInviteOpen(false);
       setNotice(
-        `An invitation has been sent to ${email} with the ${inviteRole} role.`,
+        `An Assistant invitation has been sent to ${email}.`,
       );
 
       await loadTeam(true);
@@ -657,7 +335,6 @@ export default function TeamManagementPage() {
   function openAssignments(member: TeamMember) {
     setSelectedMember(member);
     setSelectedVaultIds(member.vaults.map((vault) => vault.id));
-    setSelectedPermissions(normalizePermissions(member.permissions));
     setAssignmentOpen(true);
   }
 
@@ -666,41 +343,6 @@ export default function TeamManagementPage() {
       current.includes(vaultId)
         ? current.filter((id) => id !== vaultId)
         : [...current, vaultId],
-    );
-  }
-
-  function togglePermission(
-    module: ModuleKey,
-    action: PermissionAction,
-  ) {
-    setSelectedPermissions((current) =>
-      current.map((permission) =>
-        permission.module === module
-          ? {
-              ...permission,
-              [action]: !permission[action],
-            }
-          : permission,
-      ),
-    );
-  }
-
-  function toggleModuleActions(
-    module: ModuleKey,
-    enabled: boolean,
-  ) {
-    setSelectedPermissions((current) =>
-      current.map((permission) =>
-        permission.module === module
-          ? {
-              ...permission,
-              can_view: enabled,
-              can_create: enabled,
-              can_update: enabled,
-              can_delete: enabled,
-            }
-          : permission,
-      ),
     );
   }
 
@@ -718,7 +360,6 @@ export default function TeamManagementPage() {
         body: JSON.stringify({
           member_user_id: selectedMember.user_id,
           cash_vault_ids: selectedVaultIds,
-          permissions: selectedPermissions,
         }),
       });
 
@@ -733,7 +374,7 @@ export default function TeamManagementPage() {
       setAssignmentOpen(false);
       setSelectedMember(null);
       setNotice(
-        'Assistant permissions and Cash Vault access have been updated.',
+        'Assistant Cash Vault assignments have been updated.',
       );
 
       await loadTeam(true);
@@ -745,6 +386,54 @@ export default function TeamManagementPage() {
       );
     } finally {
       setSavingAssignments(false);
+    }
+  }
+
+  async function updateMember(member: TeamMember, action: 'disable' | 'enable' | 'remove') {
+    const removing = action === 'remove';
+    const message = removing
+      ? `Remove ${member.name || member.email} from this business? Their entries and login will be kept.`
+      : `${action === 'disable' ? 'Disable' : 'Re-enable'} ${member.name || member.email}'s access?`;
+
+    if (!window.confirm(message)) return;
+
+    setMemberActionId(member.user_id);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch('/api/team/members', {
+        method: removing ? 'DELETE' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          removing
+            ? { member_user_id: member.user_id }
+            : {
+                member_user_id: member.user_id,
+                disabled: action === 'disable',
+              },
+        ),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || 'Could not update staff access.');
+      }
+
+      setNotice(
+        removing
+          ? `${member.name || member.email} was removed. Their records were kept.`
+          : `${member.name || member.email}'s access was ${action === 'disable' ? 'disabled' : 're-enabled'}.`,
+      );
+      await loadTeam(true);
+    } catch (memberError) {
+      setError(
+        memberError instanceof Error
+          ? memberError.message
+          : 'Could not update staff access.',
+      );
+    } finally {
+      setMemberActionId(null);
     }
   }
 
@@ -796,6 +485,46 @@ export default function TeamManagementPage() {
     }
   }
 
+  async function revokePendingInvitation(invitation: TeamInvitation) {
+    if (getInvitationStatus(invitation) !== 'pending') return;
+
+    const confirmed = window.confirm(
+      `Revoke the pending invitation for ${invitation.email}?`,
+    );
+
+    if (!confirmed) return;
+
+    setDeletingInvitationId(invitation.id);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch('/api/team/invitations', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invitation_id: invitation.id }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || 'Could not revoke the invitation.',
+        );
+      }
+
+      setNotice(`The invitation for ${invitation.email} was revoked.`);
+      await loadTeam(true);
+    } catch (revokeError) {
+      setError(
+        revokeError instanceof Error
+          ? revokeError.message
+          : 'Could not revoke the invitation.',
+      );
+    } finally {
+      setDeletingInvitationId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#f1f1f1] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px]">
@@ -813,8 +542,7 @@ export default function TeamManagementPage() {
             </h1>
 
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-500">
-              Manage your team, invite assistants, and control which business
-              modules and Cash Vaults they can access.
+              Manage your staff and assign the Cash Vaults used for sales.
             </p>
           </div>
 
@@ -835,7 +563,13 @@ export default function TeamManagementPage() {
             <button
               type="button"
               onClick={openInviteModal}
-              className="inline-flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition hover:bg-emerald-800"
+              disabled={!data.canInvite || loading}
+              title={
+                data.canInvite
+                  ? undefined
+                  : 'An active Growing Merchant or Borderless Pro plan is required to invite staff.'
+              }
+              className="inline-flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus size={16} />
               Invite assistant
@@ -892,7 +626,7 @@ export default function TeamManagementPage() {
             <span className="text-xs font-medium capitalize text-emerald-900">
               {data.plan
                 ? data.plan.replace(/_/g, ' ')
-                : 'Eligible subscription required'}
+                : 'Staff access paused: eligible plan required'}
             </span>
           </div>
         </div>
@@ -1036,7 +770,7 @@ export default function TeamManagementPage() {
                         Role
                       </th>
                       <th className="px-6 py-3 text-xs font-medium text-gray-500">
-                        Module access
+                        Access
                       </th>
                       <th className="px-6 py-3 text-xs font-medium text-gray-500">
                         Cash Vaults
@@ -1052,9 +786,12 @@ export default function TeamManagementPage() {
 
                   <tbody>
                     {filteredMembers.map((member) => {
-                      const enabledModules = normalizePermissions(
-                        member.permissions,
-                      ).filter((permission) => permission.can_view).length;
+                      const memberStatus = member.removed_at
+                        ? 'removed'
+                        : member.disabled_at
+                          ? 'disabled'
+                          : 'active';
+                      const actionBusy = memberActionId === member.user_id;
 
                       return (
                         <tr
@@ -1078,16 +815,11 @@ export default function TeamManagementPage() {
                           </td>
 
                           <td className="px-6 py-4 text-sm text-gray-600">
-                            {member.role || 'Custom'}
+                            Assistant
                           </td>
 
                           <td className="px-6 py-4">
-                            <span className="text-sm font-medium text-gray-800">
-                              {enabledModules} of {MODULES.length}
-                            </span>
-                            <p className="mt-0.5 text-xs text-gray-400">
-                              Modules enabled
-                            </p>
+                            <StatusBadge status={memberStatus} />
                           </td>
 
                           <td className="px-6 py-4">
@@ -1114,14 +846,46 @@ export default function TeamManagementPage() {
                           </td>
 
                           <td className="px-6 py-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openAssignments(member)}
-                              className="inline-flex items-center gap-2 border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-emerald-800 hover:text-emerald-900"
-                            >
-                              Manage access
-                              <ChevronDown size={13} />
-                            </button>
+                            <div className="flex justify-end gap-2">
+                              {!member.removed_at && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAssignments(member)}
+                                    className="inline-flex items-center gap-2 border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-emerald-800 hover:text-emerald-900"
+                                  >
+                                    Vaults
+                                    <ChevronDown size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateMember(
+                                        member,
+                                        member.disabled_at ? 'enable' : 'disable',
+                                      )
+                                    }
+                                    disabled={actionBusy}
+                                    className="border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                                  >
+                                    {member.disabled_at ? 'Enable' : 'Disable'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateMember(member, 'remove')}
+                                    disabled={actionBusy}
+                                    className="inline-flex items-center gap-1 border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    {actionBusy ? (
+                                      <Loader2 size={13} className="animate-spin" />
+                                    ) : (
+                                      <UserRoundX size={13} />
+                                    )}
+                                    Remove
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1236,6 +1000,25 @@ export default function TeamManagementPage() {
                               )}
                               {isDeleting ? 'Deleting...' : 'Delete'}
                             </button>
+                          ) : status === 'pending' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                revokePendingInvitation(invitation)
+                              }
+                              disabled={isDeleting}
+                              className="inline-flex items-center gap-2 border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isDeleting ? (
+                                <Loader2
+                                  size={13}
+                                  className="animate-spin"
+                                />
+                              ) : (
+                                <X size={13} />
+                              )}
+                              {isDeleting ? 'Revoking...' : 'Revoke'}
+                            </button>
                           ) : (
                             <span className="text-xs text-gray-400">—</span>
                           )}
@@ -1327,8 +1110,8 @@ export default function TeamManagementPage() {
               <div className="overflow-y-auto p-5 sm:p-6">
                 <p className="text-sm leading-6 text-gray-500">
                   Invite someone who is new to Monietar. They will create
-                  their own account and join your existing business with the
-                  role and permissions you configure here.
+                  their own account and join your business with the Assistant
+                  role.
                 </p>
 
                 <label
@@ -1349,88 +1132,17 @@ export default function TeamManagementPage() {
                   className="mt-2 h-11 w-full border border-gray-300 bg-white px-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-800 focus:ring-1 focus:ring-emerald-800"
                 />
 
-                <section className="mt-7">
-                  <div className="mb-3">
-                    <h3 className="text-sm font-semibold text-gray-950">
-                      Choose an assistant role
-                    </h3>
-                    <p className="mt-1 text-xs leading-5 text-gray-500">
-                      Each role starts with suggested permissions. You can
-                      customize every permission before sending the invite.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {ROLES.map((role) => {
-                      const selected = inviteRole === role;
-
-                      return (
-                        <button
-                          key={role}
-                          type="button"
-                          onClick={() => changeInviteRole(role)}
-                          className={`border p-3 text-left transition ${
-                            selected
-                              ? 'border-emerald-800 bg-emerald-50/60'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-gray-900">
-                              {role}
-                            </span>
-                            {selected && (
-                              <Check
-                                size={15}
-                                className="shrink-0 text-emerald-900"
-                              />
-                            )}
-                          </span>
-                          <span className="mt-1 block text-xs leading-5 text-gray-500">
-                            {getRoleDescription(role)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <section className="mt-7 border-t border-gray-200 pt-6">
-                  <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Settings2
-                          size={17}
-                          className="text-emerald-900"
-                        />
-                        <h3 className="text-sm font-semibold text-gray-950">
-                          Customize permissions
-                        </h3>
-                      </div>
-                      <p className="mt-1 text-xs leading-5 text-gray-500">
-                        These permissions will be applied when the assistant
-                        accepts the invitation.
-                      </p>
-                    </div>
-
-                    <span className="text-xs font-medium text-emerald-900">
-                      {inviteRole} preset
-                    </span>
-                  </div>
-
-                  <PermissionMatrix
-                    permissions={invitePermissions}
-                    onToggle={toggleInvitePermission}
-                    onToggleModule={toggleInviteModuleActions}
-                  />
-
-                  <p className="mt-2 text-xs leading-5 text-gray-400">
-                    View controls access to module information. Create,
-                    Update and Delete control the corresponding actions.
-                    Cash Vault access also requires a separate vault
-                    assignment after the assistant joins.
+                <div className="mt-6 border border-gray-200 bg-gray-50 p-4">
+                  <p className="text-sm font-semibold text-gray-900">
+                    Assistant access
                   </p>
-                </section>
+                  <p className="mt-1 text-xs leading-5 text-gray-600">
+                    Assistants can record sales and payments, view stock,
+                    and see their own entries and customers who owe. They
+                    cannot view reports or profit, manage vaults or prices,
+                    export data, or reverse entries.
+                  </p>
+                </div>
 
                 <div className="mt-6 border border-emerald-100 bg-emerald-50/50 p-4">
                   <div className="flex items-start gap-2">
@@ -1443,10 +1155,8 @@ export default function TeamManagementPage() {
                         Owner-level access stays protected
                       </p>
                       <p className="mt-1 text-xs leading-5 text-gray-600">
-                        Even a Manager cannot manage subscriptions, business
-                        ownership, team invitations, or other owner-level
-                        settings. You can change permissions later from
-                        Manage access.
+                        Staff access never includes billing, reports,
+                        inventory price changes, exports, or reversals.
                       </p>
                     </div>
                   </div>
@@ -1486,17 +1196,17 @@ export default function TeamManagementPage() {
         </div>
       )}
 
-      {/* Module permissions and Cash Vault assignment modal */}
+      {/* Cash Vault assignment modal */}
       {assignmentOpen && selectedMember && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-4">
           <div className="flex max-h-[94vh] w-full max-w-4xl flex-col border border-gray-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 sm:px-6">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-emerald-900">
-                  Assistant access control
+                  Assistant access
                 </p>
                 <h2 className="mt-1 text-lg font-semibold text-gray-950">
-                  Manage permissions
+                  Assign Cash Vaults
                 </h2>
                 <p className="mt-1 text-xs text-gray-500">
                   {selectedMember.name || selectedMember.email}
@@ -1517,42 +1227,17 @@ export default function TeamManagementPage() {
             </div>
 
             <div className="overflow-y-auto p-5 sm:p-6">
-              <section>
-                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Settings2
-                        size={17}
-                        className="text-emerald-900"
-                      />
-                      <h3 className="text-sm font-semibold text-gray-950">
-                        Module permissions
-                      </h3>
-                    </div>
-                    <p className="mt-1 text-xs leading-5 text-gray-500">
-                      Choose the actions this assistant can perform in each
-                      module.
-                    </p>
-                  </div>
-
-                  <p className="text-xs text-gray-400">
-                    Permissions are independent per module.
-                  </p>
-                </div>
-
-                <PermissionMatrix
-                  permissions={selectedPermissions}
-                  onToggle={togglePermission}
-                  onToggleModule={toggleModuleActions}
-                />
-
-                <p className="mt-2 text-xs leading-5 text-gray-400">
-                  View controls access to module information. Create, Update
-                  and Delete control the corresponding actions.
+              <div className="mb-6 border border-emerald-100 bg-emerald-50/50 p-4">
+                <p className="text-xs font-semibold text-emerald-950">
+                  Fixed Assistant role
                 </p>
-              </section>
+                <p className="mt-1 text-xs leading-5 text-gray-600">
+                  Assistants can record sales and payments, view stock, and
+                  see their own entries. Other permissions are owner-only.
+                </p>
+              </div>
 
-              <section className="mt-8 border-t border-gray-200 pt-6">
+              <section>
                 <div className="mb-4">
                   <div className="flex items-center gap-2">
                     <Wallet size={17} className="text-emerald-900" />
@@ -1561,8 +1246,8 @@ export default function TeamManagementPage() {
                     </h3>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-gray-500">
-                    Separately select the Cash Vaults this assistant is
-                    allowed to access.
+                  Select the Cash Vaults that may receive this assistant&apos;s
+                  sale payments.
                   </p>
                 </div>
 
@@ -1634,12 +1319,8 @@ export default function TeamManagementPage() {
                       Access configuration
                     </p>
                     <p className="mt-1 text-xs leading-5 text-gray-600">
-                      {selectedPermissions.filter((item) => item.can_view)
-                        .length}{' '}
-                      of {MODULES.length} modules have View access, and{' '}
                       {selectedVaultIds.length} Cash Vault
                       {selectedVaultIds.length === 1 ? '' : 's'} assigned.
-                      Changes will be saved together.
                     </p>
                   </div>
                 </div>
@@ -1669,7 +1350,7 @@ export default function TeamManagementPage() {
                   </>
                 ) : (
                   <>
-                    Save permissions
+                    Save vault assignments
                     <Check size={15} />
                   </>
                 )}

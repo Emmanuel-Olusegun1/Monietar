@@ -41,18 +41,14 @@ type ExistingPermission = {
   can_delete: boolean;
 };
 
-function isBoolean(value: unknown): value is boolean {
-  return typeof value === 'boolean';
-}
-
-function isPermissionModule(
-  value: unknown
-): value is PermissionModule {
-  return (
-    typeof value === 'string' &&
-    MODULES.includes(value as PermissionModule)
-  );
-}
+const ASSISTANT_PERMISSIONS: ModulePermission[] = [
+  { module: 'overview', can_view: false, can_create: false, can_update: false, can_delete: false },
+  { module: 'cash_vault', can_view: false, can_create: false, can_update: false, can_delete: false },
+  { module: 'inventory', can_view: true, can_create: false, can_update: false, can_delete: false },
+  { module: 'sales', can_view: true, can_create: true, can_update: false, can_delete: false },
+  { module: 'transactions', can_view: true, can_create: false, can_update: false, can_delete: false },
+  { module: 'reports', can_view: false, can_create: false, can_update: false, can_delete: false },
+];
 
 export async function POST(request: NextRequest) {
   try {
@@ -72,7 +68,6 @@ export async function POST(request: NextRequest) {
     let body: {
       member_user_id?: unknown;
       cash_vault_ids?: unknown;
-      permissions?: unknown;
     };
 
     try {
@@ -83,7 +78,6 @@ export async function POST(request: NextRequest) {
 
     const memberUserId = body.member_user_id;
     const rawVaultIds = body.cash_vault_ids;
-    const rawPermissions = body.permissions;
 
     if (
       typeof memberUserId !== 'string' ||
@@ -115,66 +109,7 @@ export async function POST(request: NextRequest) {
       return jsonError('Too many Cash Vaults selected.', 400);
     }
 
-    if (!Array.isArray(rawPermissions)) {
-      return jsonError(
-        'Assistant module permissions are required.',
-        400
-      );
-    }
-
-    if (rawPermissions.length !== MODULES.length) {
-      return jsonError(
-        'Permissions for all six modules must be provided.',
-        400
-      );
-    }
-
-    const permissions: ModulePermission[] = [];
-    const receivedModules = new Set<string>();
-
-    for (const item of rawPermissions) {
-      if (!item || typeof item !== 'object') {
-        return jsonError('Invalid module permission data.', 400);
-      }
-
-      const permission = item as Record<string, unknown>;
-
-      if (!isPermissionModule(permission.module)) {
-        return jsonError(
-          'An invalid permission module was provided.',
-          400
-        );
-      }
-
-      if (receivedModules.has(permission.module)) {
-        return jsonError(
-          'Duplicate module permissions were provided.',
-          400
-        );
-      }
-
-      if (
-        !isBoolean(permission.can_view) ||
-        !isBoolean(permission.can_create) ||
-        !isBoolean(permission.can_update) ||
-        !isBoolean(permission.can_delete)
-      ) {
-        return jsonError(
-          'Every module permission must have valid boolean values.',
-          400
-        );
-      }
-
-      receivedModules.add(permission.module);
-
-      permissions.push({
-        module: permission.module,
-        can_view: permission.can_view,
-        can_create: permission.can_create,
-        can_update: permission.can_update,
-        can_delete: permission.can_delete,
-      });
-    }
+    const permissions = ASSISTANT_PERMISSIONS;
 
     // 3. Resolve the owner's active business.
     const { data: business, error: businessError } =

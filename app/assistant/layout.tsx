@@ -27,16 +27,6 @@ export default async function AssistantLayout({
     notFound();
   }
 
-  const canViewOverview = result.context.permissions.some(
-    (permission) =>
-      permission.module === 'overview' &&
-      permission.can_view === true
-  );
-
-  if (!canViewOverview) {
-    notFound();
-  }
-
   return (
     <AssistantDashboardShell
       initialAccess={result.context}

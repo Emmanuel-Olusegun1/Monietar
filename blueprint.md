@@ -110,3 +110,23 @@ reports, and plan-based feature access.
    expense modal, including add actions on Overview and the shared dashboard header.
 2. Kept the shared header add action working when already on the Transactions page.
 3. Reviewed the related code paths and checked diff formatting.
+
+## Approved Growing Merchant team change plan
+
+1. Replace configurable staff permissions with two access roles: Owner and
+   Assistant. Assistants can record sales and payments, view stock, and see only
+   their own entries and outstanding customers. Owner-only features include
+   billing, staff management, reporting/profit, vault and price management,
+   exports, and reversals.
+2. Preserve accepted memberships and existing business records while adding
+   owner-controlled disable/remove actions. Block assistants when their
+   membership is disabled/removed or the owner's eligible subscription expires.
+3. Enforce business boundaries, role permissions, and owner-only reversals in
+   authenticated server and database paths; do not rely on navigation or hidden
+   controls.
+4. Keep the recorder and reversal actor, server timestamp, reason, and original
+   entry link in immutable history. Preserve unknown legacy attribution as
+   Unknown and bind offline entries to the user who recorded them.
+5. Add an additive Supabase migration only after checking existing deployed
+   schema compatibility. Validate direct API/RPC access, tenant isolation,
+   membership/plan revocation, offline attribution, and owner audit visibility.
