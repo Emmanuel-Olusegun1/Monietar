@@ -21,7 +21,7 @@ const createAdminClient = () => {
 };
 
 async function loadAllRows<T>(
-  loadPage: (from: number, to: number) => Promise<{
+  loadPage: (from: number, to: number) => PromiseLike<{
     data: T[] | null;
     error: { message: string } | null;
   }>,

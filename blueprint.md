@@ -228,5 +228,16 @@ reports, and plan-based feature access.
    failure; this affects displayed labels, not server-side entitlement checks.
 5. IDE diagnostics reported no errors in the modified dashboard/cache/plan
    files. A deployment build later exposed JSX in `lib/use-plan-access.ts`;
-   the provider was renamed to `.tsx`. The production build has not yet been
-   rerun after that fix.
+   the provider was renamed to `.tsx`. A subsequent type check found that the
+   admin plan pagination helper expected `Promise` instead of Supabase's
+   `PromiseLike` query builder; the helper now accepts `PromiseLike`. IDE
+   diagnostics are clean, but a full production build has not been rerun after
+   these fixes.
+
+## Transaction export entitlement refresh
+
+1. If the export API rejects an export with `upgradeRequired`, disable the
+   client export action until the shared plan changes.
+2. Reset the local denial when the provider reports a different plan, so a
+   newly eligible plan can export without a page reload.
+3. IDE diagnostics report no errors in the Transactions page.

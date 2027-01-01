@@ -861,7 +861,13 @@ export default function TransactionsPage() {
     []
   );
   const { plan } = usePlanAccess();
-  const canExport = plan === 'borderless-pro';
+  const [exportAccessRevoked, setExportAccessRevoked] = useState(false);
+  const canExport =
+    plan === 'borderless-pro' && !exportAccessRevoked;
+
+  useEffect(() => {
+    setExportAccessRevoked(false);
+  }, [plan]);
 
   /*
   |--------------------------------------------------------------------------
@@ -3052,7 +3058,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
           error?: string;
           upgradeRequired?: boolean;
         };
-        if (result.upgradeRequired) setCanExport(false);
+        if (result.upgradeRequired) setExportAccessRevoked(true);
         throw new Error(result.error || 'Unable to export transactions.');
       }
 
