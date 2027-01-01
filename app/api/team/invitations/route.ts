@@ -4,6 +4,7 @@ import { Resend } from 'resend';
 
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 
 export const runtime = 'nodejs';
 
@@ -266,45 +267,19 @@ async function getEligibleBusiness(userId: string) {
     };
   }
 
-  const {
-    data: subscriptions,
-    error: subscriptionError,
-  } = await supabaseAdmin
-    .from('subscriptions')
-    .select('id, plan, status, starts_at, ends_at')
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .in('plan', ['growing_merchant', 'borderless_pro'])
-    .order('created_at', { ascending: false })
-    .limit(10);
-
-  if (subscriptionError) {
+  let eligibleSubscription: boolean;
+  try {
+    eligibleSubscription = await hasPlanFeatureForUser(
+      userId,
+      'team_access',
+    );
+  } catch (subscriptionError) {
     console.error(
-      '[Team Invitation] Subscription lookup failed:',
+      '[Team Invitation] Plan lookup failed:',
       subscriptionError,
     );
-
     throw new Error('We could not verify your subscription.');
   }
-
-  const now = Date.now();
-
-  const eligibleSubscription = subscriptions?.some(
-    (subscription) => {
-      const startsAt = subscription.starts_at
-        ? new Date(subscription.starts_at).getTime()
-        : 0;
-
-      const endsAt = subscription.ends_at
-        ? new Date(subscription.ends_at).getTime()
-        : null;
-
-      return (
-        startsAt <= now &&
-        (endsAt === null || endsAt > now)
-      );
-    },
-  );
 
   if (!eligibleSubscription) {
     return {

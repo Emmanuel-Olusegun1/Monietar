@@ -2,20 +2,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabaseClient } from '@/lib/supabase/server';
+import { getPlanAccessForUser } from '@/lib/plan-access';
 
 const MONO_BASE_URL = 'https://api.withmono.com/v2';
-
-function normalizePlan(value: unknown) {
-  if (
-    value === 'growing-merchant' ||
-    value === 'borderless-pro' ||
-    value === 'retail-starter'
-  ) {
-    return value;
-  }
-
-  return 'retail-starter';
-}
 
 const createAdminClient = () => {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -146,11 +135,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'The bank account does not belong to the signed-in user.' }, { status: 403 });
     }
 
-    const plan = normalizePlan(
-      user.user_metadata?.subscription_plan ?? user.user_metadata?.plan
-    );
+    const { plan } = await getPlanAccessForUser(user.id);
     const transactionLimit =
-      plan === 'retail-starter' ? 30 : plan === 'growing-merchant' ? 2500 : Infinity;
+      plan === 'retail_starter'
+        ? 30
+        : plan === 'growing_merchant'
+          ? 2500
+          : Infinity;
     let rowsToInsert = rows;
 
     if (transactionLimit !== Infinity) {

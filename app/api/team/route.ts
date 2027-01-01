@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { getPlanAccessForUser } from '@/lib/plan-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -76,47 +77,18 @@ export async function GET() {
       );
     }
 
-    // 3. Verify an active eligible subscription.
-    const { data: subscriptions, error: subscriptionError } =
-      await supabaseAdmin
-        .from('subscriptions')
-        .select('id, plan, status, starts_at, ends_at, created_at')
-        .eq('user_id', user.id)
-        .eq('status', 'active')
-        .in('plan', ['growing_merchant', 'borderless_pro'])
-        .order('created_at', { ascending: false })
-        .limit(10);
-
-    if (subscriptionError) {
-      console.error(
-        '[Team API] Subscription lookup failed:',
-        subscriptionError
-      );
-
-      return jsonError(
-        'We could not verify your subscription.',
-        500
-      );
+    // 3. Verify the current plan through the central entitlement source.
+    let planAccess;
+    try {
+      planAccess = await getPlanAccessForUser(user.id);
+    } catch (subscriptionError) {
+      console.error('[Team API] Plan lookup failed:', subscriptionError);
+      return jsonError('We could not verify your subscription.', 500);
     }
 
-    const now = Date.now();
-
-    const eligibleSubscription = (subscriptions ?? []).find(
-      (subscription) => {
-        const startsAt = subscription.starts_at
-          ? new Date(subscription.starts_at).getTime()
-          : 0;
-
-        const endsAt = subscription.ends_at
-          ? new Date(subscription.ends_at).getTime()
-          : null;
-
-        return (
-          startsAt <= now &&
-          (endsAt === null || endsAt > now)
-        );
-      }
-    );
+    const eligibleSubscription = planAccess.features.team_access
+      ? planAccess.subscription
+      : null;
 
     // 4. Fetch accepted, non-owner business memberships.
     const { data: memberships, error: membershipError } =
@@ -218,6 +190,7 @@ export async function GET() {
 
     // Mark expired pending invitations in the response.
     // The actual database record remains available for owner deletion.
+    const now = Date.now();
     const normalizedInvitations = (invitations ?? []).map(
       (invitation) => {
         const expired =

@@ -11,8 +11,13 @@ reports, and plan-based feature access.
 - Retail Starter includes one connected bank account, 30 automatic bank transactions
   per month, unlimited statement imports and manual entries, basic reporting,
   one cash vault, and basic sales/product management.
-- Premium features include additional bank accounts, higher automatic transaction
-  limits, analytics, dual currency, automated inventory, alerts, AI CFO, and exports.
+- Retail Starter includes stock tracking, automatic stock reduction, and in-app
+  low-stock warnings. Growing Merchant and Borderless Pro add low-stock email
+  alerts, restock suggestions, and fast/slow-moving inventory insights.
+- Paid feature access is centralized in Supabase plan entitlements and is checked
+  against the currently effective subscription, including start and expiry dates.
+- Transaction exports, AI endpoints, exchange-rate endpoints, bank limits, and
+  team access use the same current-plan source instead of Auth metadata.
 - Contact submissions send branded two-way email notifications.
 - New email signups trigger a branded welcome email through Resend; email delivery
   failures do not undo a successful account signup.
@@ -188,3 +193,38 @@ reports, and plan-based feature access.
    so the migration corrects both the recorded limit and its displayed value.
 3. The migration has not been applied to a remote Supabase project; verify the
    target project before applying it.
+
+## Approved plan-entitlement implementation
+
+1. Added a central Supabase entitlement table and current-plan functions that
+   ignore queued subscriptions until their start date and revoke access at expiry.
+2. Added owner-only, database-gated inventory insights for restock quantities
+   and reversed-sale-aware fast/slow movement rankings over rolling 7- and
+   30-day windows. Retail Starter keeps stock tracking and in-app warnings.
+3. Added send-time low-stock email entitlement checks; ineligible queued emails
+   are cancelled rather than delivered or retried.
+4. Updated server and UI plan checks, plan stacking during payment fulfilment,
+   and pricing copy.
+5. The migration file is present locally but has not been applied to Supabase.
+   Verify the target project before applying it; runtime features requiring the
+   migration will remain unavailable until deployment.
+
+## Dashboard responsiveness and plan-source audit
+
+1. Shared dashboard plan access through one provider, deduplicated its request,
+   and reused the current plan for 60 seconds before refreshing in the
+   background.
+2. Added user-scoped, 60-second stale-while-revalidate data caches for
+   Overview, Inventory, Sales, Transactions, Reports, and Cash Vault. Explicit
+   refreshes and data mutations continue to query current server data.
+3. Plan entitlements and active subscriptions are fetched through the central
+   plan-access API/helper; the admin plan mix now counts effective, unexpired
+   subscriptions rather than the legacy `users.plan` field.
+4. Static plan names and pricing remain presentation configuration. The
+   Overview's Retail Starter one-vault display cap is retained as confirmed.
+   The Assistant Cash Vault is outside the dashboard provider and still makes
+   its own plan-access request. The shared provider starts with Retail Starter
+   while loading and keeps that fallback after an initial access-request
+   failure; this affects displayed labels, not server-side entitlement checks.
+5. IDE diagnostics reported no errors in the modified dashboard/cache/plan
+   files. A CLI production build was not run.

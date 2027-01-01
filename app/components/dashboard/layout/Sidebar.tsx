@@ -14,6 +14,7 @@ import {
 
 import { useSidebar } from '@/context/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Plan =
   | 'RETAIL_STARTER'
@@ -39,30 +40,6 @@ const PLAN_CONFIG: Record<Plan, PlanConfig> = {
 };
 
 const NOTIFICATIONS_HREF = '/dashboard/notifications';
-
-const normalizePlan = (value: unknown): Plan => {
-  if (typeof value !== 'string') {
-    return 'RETAIL_STARTER';
-  }
-
-  const normalized = value
-    .trim()
-    .toUpperCase()
-    .replace(/[\s-]+/g, '_');
-
-  switch (normalized) {
-    case 'GROWING_MERCHANT':
-      return 'GROWING_MERCHANT';
-
-    case 'BORDERLESS_PRO':
-      return 'BORDERLESS_PRO';
-
-    case 'RETAIL_STARTER':
-    case 'FREE':
-    default:
-      return 'RETAIL_STARTER';
-  }
-};
 
 const getUserName = (
   user: {
@@ -131,7 +108,10 @@ export default function Sidebar() {
 
   const [userName, setUserName] = useState('Account');
 
-  const [plan, setPlan] = useState<Plan>('RETAIL_STARTER');
+  const { plan: currentPlan } = usePlanAccess();
+  const plan = currentPlan
+    .toUpperCase()
+    .replace(/-/g, '_') as Plan;
 
   const [loadingUser, setLoadingUser] = useState(true);
 
@@ -153,52 +133,15 @@ export default function Sidebar() {
 
         if (authError || !user) {
           setUserName('Account');
-          setPlan('RETAIL_STARTER');
           return;
         }
 
         setUserName(getUserName(user));
-
-        // The subscriptions table is the source of truth
-        // for the user's current paid plan.
-        const {
-          data: subscription,
-          error: subscriptionError,
-        } = await supabase
-          .from('subscriptions')
-          .select('plan')
-          .eq('user_id', user.id)
-          .eq('status', 'active')
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (subscriptionError) {
-          console.error(
-            'Failed to fetch user subscription:',
-            subscriptionError
-          );
-
-          if (mounted) {
-            setPlan('RETAIL_STARTER');
-          }
-
-          return;
-        }
-
-        if (mounted) {
-          setPlan(
-            subscription
-              ? normalizePlan(subscription.plan)
-              : 'RETAIL_STARTER'
-          );
-        }
       } catch (error) {
         console.error('Failed to load sidebar user:', error);
 
         if (mounted) {
           setUserName('Account');
-          setPlan('RETAIL_STARTER');
         }
       } finally {
         if (mounted) {

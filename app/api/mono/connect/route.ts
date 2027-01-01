@@ -2,20 +2,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabaseClient } from '@/lib/supabase/server';
+import { getPlanAccessForUser } from '@/lib/plan-access';
 
 const MONO_BASE_URL = 'https://api.withmono.com/v2';
-
-function normalizePlan(value: unknown) {
-  if (
-    value === 'growing-merchant' ||
-    value === 'borderless-pro' ||
-    value === 'retail-starter'
-  ) {
-    return value;
-  }
-
-  return 'retail-starter';
-}
 
 const createAdminClient = () => {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -139,11 +128,13 @@ export async function POST(request: NextRequest) {
       accountData?.data ||
       accountData;
 
-    const plan = normalizePlan(
-      user.user_metadata?.subscription_plan ?? user.user_metadata?.plan
-    );
+    const { plan } = await getPlanAccessForUser(user.id);
     const connectedBankLimit =
-      plan === 'retail-starter' ? 1 : plan === 'growing-merchant' ? 3 : Infinity;
+      plan === 'retail_starter'
+        ? 1
+        : plan === 'growing_merchant'
+          ? 3
+          : Infinity;
 
     const { count: connectedBankCount, error: countError } = await supabase
       .from('bank_connections')
@@ -159,7 +150,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            plan === 'retail-starter'
+            plan === 'retail_starter'
               ? 'Retail Starter allows one connected bank account. Upgrade your plan to connect another account.'
               : 'You have reached the connected bank account limit for your plan.',
         },

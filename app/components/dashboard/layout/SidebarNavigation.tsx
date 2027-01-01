@@ -3,101 +3,15 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Lock } from 'lucide-react';
-import { useEffect, useState } from 'react';
 
 import {
   sidebarNavigation,
-  type Plan,
 } from '../../../../config/sidebar.config';
-
-import { createClient } from '@/lib/supabase/client';
-
-const normalizePlan = (value: unknown): Plan => {
-  if (typeof value !== 'string') {
-    return 'retail-starter';
-  }
-
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replace(/[_\s]+/g, '-');
-
-  switch (normalized) {
-    case 'growing-merchant':
-      return 'growing-merchant';
-
-    case 'borderless-pro':
-      return 'borderless-pro';
-
-    case 'retail-starter':
-    default:
-      return 'retail-starter';
-  }
-};
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 export default function SidebarNavigation() {
   const pathname = usePathname();
-
-  const [currentPlan, setCurrentPlan] =
-    useState<Plan>('retail-starter');
-
-  const [loadingPlan, setLoadingPlan] =
-    useState(true);
-
-  const [supabase] = useState(() =>
-    createClient()
-  );
-
-  useEffect(() => {
-    let mounted = true;
-
-    const loadPlan = async () => {
-      try {
-        const {
-          data: { session },
-          error,
-        } = await supabase.auth.getSession();
-        const user = session?.user ?? null;
-
-        if (!mounted) {
-          return;
-        }
-
-        if (error || !user) {
-          setCurrentPlan('retail-starter');
-          return;
-        }
-
-        const metadata = user.user_metadata || {};
-
-        const userPlan = normalizePlan(
-          metadata.subscription_plan ??
-            metadata.plan
-        );
-
-        setCurrentPlan(userPlan);
-      } catch (error) {
-        console.error(
-          'Failed to load subscription plan:',
-          error
-        );
-
-        if (mounted) {
-          setCurrentPlan('retail-starter');
-        }
-      } finally {
-        if (mounted) {
-          setLoadingPlan(false);
-        }
-      }
-    };
-
-    loadPlan();
-
-    return () => {
-      mounted = false;
-    };
-  }, [supabase]);
+  const { plan: currentPlan, loading: loadingPlan } = usePlanAccess();
 
   return (
     <nav className="flex-1 overflow-y-auto px-4 py-6">

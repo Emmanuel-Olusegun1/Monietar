@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Bot,
@@ -16,14 +16,9 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type InsightType = 'positive' | 'warning' | 'neutral';
-
-type Plan =
-  | 'retail-starter'
-  | 'growing-merchant'
-  | 'borderless-pro';
 
 interface Insight {
   title: string;
@@ -130,33 +125,7 @@ function getInsightClasses(type: InsightType) {
   };
 }
 
-function normalizePlan(value: unknown): Plan {
-  const plan = String(value ?? '')
-    .trim()
-    .toLowerCase();
-
-  if (
-    plan === 'borderless-pro' ||
-    plan === 'borderless_pro' ||
-    plan === 'borderless pro'
-  ) {
-    return 'borderless-pro';
-  }
-
-  if (
-    plan === 'growing-merchant' ||
-    plan === 'growing_merchant' ||
-    plan === 'growing merchant'
-  ) {
-    return 'growing-merchant';
-  }
-
-  return 'retail-starter';
-}
-
 export default function AICFOPage() {
-  const [supabase] = useState(() => createClient());
-
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<
     { role: 'user' | 'assistant'; content: string }[]
@@ -164,43 +133,7 @@ export default function AICFOPage() {
 
   const [period, setPeriod] = useState('This month');
 
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [checkingAccess, setCheckingAccess] = useState(true);
-
-  useEffect(() => {
-    let mounted = true;
-
-    async function checkAccess() {
-      setCheckingAccess(true);
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!mounted) return;
-
-      if (!user) {
-        setPlan('retail-starter');
-        setCheckingAccess(false);
-        return;
-      }
-
-      const metadata = user.user_metadata ?? {};
-
-      const userPlan = normalizePlan(
-        metadata.subscription_plan ?? metadata.plan
-      );
-
-      setPlan(userPlan);
-      setCheckingAccess(false);
-    }
-
-    checkAccess();
-
-    return () => {
-      mounted = false;
-    };
-  }, [supabase]);
+  const { plan, loading: checkingAccess } = usePlanAccess();
 
   const hasAccess = plan === 'borderless-pro';
 

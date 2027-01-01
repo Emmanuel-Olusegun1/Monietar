@@ -1,5 +1,6 @@
 import DashboardShell from '@/components/dashboard/layout/DashboardShell';
 import { SidebarProvider } from '@/context/SidebarContext';
+import { PlanAccessProvider } from '@/lib/use-plan-access';
 
 export default function DashboardLayout({
   children,
@@ -7,10 +8,12 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    <SidebarProvider>
-      <DashboardShell>
-        {children}
-      </DashboardShell>
-    </SidebarProvider>
+    <PlanAccessProvider>
+      <SidebarProvider>
+        <DashboardShell>
+          {children}
+        </DashboardShell>
+      </SidebarProvider>
+    </PlanAccessProvider>
   );
 }

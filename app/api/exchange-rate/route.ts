@@ -1,7 +1,36 @@
 import { NextResponse } from 'next/server';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
+import { createClient } from '@/lib/supabase/server';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 },
+      );
+    }
+
+    if (
+      !(await hasPlanFeatureForUser(user.id, 'exchange_rate_history'))
+    ) {
+      return NextResponse.json(
+        {
+          error: 'Exchange-rate tools require Borderless Pro.',
+          upgradeRequired: true,
+        },
+        { status: 403 },
+      );
+    }
+
     const rate = 2.33363;
 
     return NextResponse.json(
@@ -14,8 +43,7 @@ export async function GET() {
       },
       {
         headers: {
-          'Cache-Control':
-            'public, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': 'private, no-store',
         },
       },
     );

@@ -1,4 +1,8 @@
 import { NextResponse } from 'next/server';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
+import { createClient } from '@/lib/supabase/server';
+
+export const dynamic = 'force-dynamic';
 
 type Period = '7D' | '30D' | '90D';
 
@@ -29,6 +33,31 @@ const formatDate = (date: Date) => {
 
 export async function GET(request: Request) {
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 },
+      );
+    }
+
+    if (
+      !(await hasPlanFeatureForUser(user.id, 'exchange_rate_history'))
+    ) {
+      return NextResponse.json(
+        {
+          error: 'Exchange-rate history requires Borderless Pro.',
+          upgradeRequired: true,
+        },
+        { status: 403 },
+      );
+    }
+
     const { searchParams } = new URL(request.url);
 
     const period = getPeriod(

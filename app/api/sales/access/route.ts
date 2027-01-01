@@ -1,6 +1,7 @@
 
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 
 export async function GET() {
   try {
@@ -95,7 +96,7 @@ export async function GET() {
       );
     }
 
-    const [viewPermission, createPermission, subscription] =
+    const [viewPermission, createPermission, hasPaidPlan] =
       await Promise.all([
         supabase.rpc('has_business_module_permission', {
           p_business_id: business.id,
@@ -107,15 +108,7 @@ export async function GET() {
           p_module: 'sales',
           p_action: 'create',
         }),
-        supabase
-          .from('subscriptions')
-          .select('id')
-          .eq('user_id', business.owner_id)
-          .eq('status', 'active')
-          .in('plan', ['growing_merchant', 'borderless_pro'])
-          .gt('ends_at', new Date().toISOString())
-          .limit(1)
-          .maybeSingle(),
+        hasPlanFeatureForUser(business.owner_id, 'team_access'),
       ]);
 
     if (viewPermission.error || createPermission.error) {
@@ -126,14 +119,6 @@ export async function GET() {
 
       return NextResponse.json(
         { error: 'Unable to verify Sales permissions.' },
-        { status: 500 }
-      );
-    }
-
-    if (subscription.error) {
-      console.error('Sales subscription lookup failed:', subscription.error);
-      return NextResponse.json(
-        { error: 'Unable to verify the business subscription.' },
         { status: 500 }
       );
     }
@@ -166,7 +151,7 @@ export async function GET() {
       },
       canViewSales,
       canCreateSales,
-      hasPaidPlan: Boolean(subscription.data),
+      hasPaidPlan,
     });
   } catch (error) {
     console.error('Sales access endpoint error:', error);

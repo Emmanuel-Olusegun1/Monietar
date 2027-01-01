@@ -29,7 +29,13 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from '@/lib/dashboard-data-cache';
 import { actionableError } from '@/lib/actionable-error';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type TransactionType = 'income' | 'expense';
 type Currency = 'NGN' | 'XOF';
@@ -90,12 +96,14 @@ type Redemption = {
   quantity: number | string;
 };
 
-type Subscription = {
-  id: string;
-  plan: 'growing_merchant' | 'borderless_pro';
-  status: string;
-  starts_at: string | null;
-  ends_at: string | null;
+type CashVaultPageCache = {
+  transactions: Transaction[];
+  vaults: CashVault[];
+  entitlements: Entitlement[];
+  redemptions: Redemption[];
+  actorNames: Record<string, string>;
+  isBusinessOwner: boolean;
+  selectedVaultId: string;
 };
 
 type PeriodKey =
@@ -644,12 +652,12 @@ function MovementRow({
 
 export default function CashVaultPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { subscription } = usePlanAccess();
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [vaults, setVaults] = useState<CashVault[]>([]);
   const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
-  const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [currentUserId, setCurrentUserId] = useState('');
   const [actorNames, setActorNames] = useState<Record<string, string>>({});
   const [isBusinessOwner, setIsBusinessOwner] = useState(false);
@@ -697,7 +705,27 @@ export default function CashVaultPage() {
     useState<BankTransferDetails | null>(null);
   const [bankTransferReady, setBankTransferReady] = useState(false);
 
-  const refreshData = async (userId: string) => {
+  const refreshData = async (userId: string, forceRefresh = true) => {
+    const cacheKey = `cash-vault:${userId}`;
+    const cached = getDashboardCache<CashVaultPageCache>(cacheKey);
+    if (cached) {
+      setCurrentUserId(userId);
+      setActorNames(cached.value.actorNames);
+      setIsBusinessOwner(cached.value.isBusinessOwner);
+      setTransactions(cached.value.transactions);
+      setVaults(cached.value.vaults);
+      setEntitlements(cached.value.entitlements);
+      setRedemptions(cached.value.redemptions);
+      setSelectedVaultId((current) =>
+        current && cached.value.vaults.some((vault) => vault.id === current)
+          ? current
+          : cached.value.selectedVaultId,
+      );
+      setLoading(false);
+
+      if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+    }
+
     const [vaultResult, businessResult, accessResult] = await Promise.all([
       supabase
         .from('cash_vaults')
@@ -866,8 +894,7 @@ export default function CashVaultPage() {
       }
     }
 
-    const [entitlementResult, redemptionResult, subscriptionResult] =
-      await Promise.all([
+    const [entitlementResult, redemptionResult] = await Promise.all([
         supabase
           .from('user_entitlements')
           .select('id, entitlement_key, quantity, expires_at')
@@ -880,18 +907,10 @@ export default function CashVaultPage() {
           .from('cash_vault_entitlement_redemptions')
           .select('entitlement_id, quantity')
           .eq('user_id', userId),
-        supabase
-          .from('subscriptions')
-          .select('id, plan, status, starts_at, ends_at')
-          .eq('user_id', userId)
-          .eq('status', 'active')
-          .order('starts_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
       ]);
 
     const secondaryError =
-      entitlementResult.error || redemptionResult.error || subscriptionResult.error;
+      entitlementResult.error || redemptionResult.error;
     if (secondaryError) throw secondaryError;
 
     setCurrentUserId(userId);
@@ -902,18 +921,19 @@ export default function CashVaultPage() {
     setEntitlements((entitlementResult.data ?? []) as Entitlement[]);
     setRedemptions((redemptionResult.data ?? []) as Redemption[]);
 
-    const currentSubscription = subscriptionResult.data as Subscription | null;
-    const subscriptionIsCurrent =
-      currentSubscription?.status === 'active' &&
-      (!currentSubscription.ends_at ||
-        new Date(currentSubscription.ends_at).getTime() > Date.now());
-    setSubscription(subscriptionIsCurrent ? currentSubscription : null);
-
-    setSelectedVaultId((current) => {
-      if (current && mappedVaults.some((vault) => vault.id === current)) {
-        return current;
-      }
-      return mappedVaults[0]?.id ?? '';
+    const resolvedSelectedVaultId =
+      selectedVaultId && mappedVaults.some((vault) => vault.id === selectedVaultId)
+        ? selectedVaultId
+        : mappedVaults[0]?.id ?? '';
+    setSelectedVaultId(resolvedSelectedVaultId);
+    setDashboardCache<CashVaultPageCache>(cacheKey, {
+      transactions: mergedTransactions,
+      vaults: mappedVaults,
+      entitlements: (entitlementResult.data ?? []) as Entitlement[],
+      redemptions: (redemptionResult.data ?? []) as Redemption[],
+      actorNames: resolvedActorNames,
+      isBusinessOwner: ownedBusinesses.length > 0 || ownedVaults.length > 0,
+      selectedVaultId: resolvedSelectedVaultId,
     });
   };
 
@@ -942,7 +962,7 @@ export default function CashVaultPage() {
       }
 
       try {
-        await refreshData(user.id);
+        await refreshData(user.id, false);
       } catch (loadError) {
         console.error('Cash Vault load error:', loadError);
         if (mounted) {

@@ -2,6 +2,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
+import { createClient } from '@/lib/supabase/server';
 
 type Tx = {
   id?: string;
@@ -157,9 +159,42 @@ function parseInsights(text: string): string[] {
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required.' },
+        { status: 401 },
+      );
+    }
+
     const payload = (await request.json()) as InsightsPayload;
+    if (payload.userId && payload.userId !== user.id) {
+      return NextResponse.json(
+        { success: false, error: 'You may only request your own insights.' },
+        { status: 403 },
+      );
+    }
+
+    if (
+      !(await hasPlanFeatureForUser(user.id, 'advanced_analytics'))
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Financial insights require a paid plan.',
+          upgradeRequired: true,
+        },
+        { status: 403 },
+      );
+    }
+
     const safePayload: Required<InsightsPayload> = {
-      userId: payload.userId || '',
+      userId: user.id,
       currency: payload.currency || 'NGN',
       income: Number(payload.income) || 0,
       expenses: Number(payload.expenses) || 0,

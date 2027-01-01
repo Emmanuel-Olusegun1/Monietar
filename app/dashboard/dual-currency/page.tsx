@@ -26,11 +26,7 @@ import {
 } from 'react';
 
 import { createClient } from '@/lib/supabase/client';
-
-type Plan =
-  | 'retail-starter'
-  | 'growing-merchant'
-  | 'borderless-pro';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Currency = 'NGN' | 'XOF';
 
@@ -92,33 +88,6 @@ const PERIOD_DAYS: Record<Period, number> = {
   '30D': 30,
   '90D': 90,
 };
-
-function normalizePlan(value: unknown): Plan {
-  if (typeof value !== 'string') {
-    return 'retail-starter';
-  }
-
-  const normalized = value
-    .toLowerCase()
-    .trim()
-    .replace(/_/g, '-')
-    .replace(/\s+/g, '-');
-
-  switch (normalized) {
-    case 'growing-merchant':
-    case 'growingmerchant':
-      return 'growing-merchant';
-
-    case 'borderless-pro':
-    case 'borderlesspro':
-      return 'borderless-pro';
-
-    case 'retail-starter':
-    case 'retailstarter':
-    default:
-      return 'retail-starter';
-  }
-}
 
 function normalizeCurrency(
   value: unknown,
@@ -421,12 +390,7 @@ export default function DualCurrencyPage() {
     () => createClient(),
     [],
   );
-
-  const [currentPlan, setCurrentPlan] =
-    useState<Plan>('retail-starter');
-
-  const [planLoading, setPlanLoading] =
-    useState(true);
+  const { plan: currentPlan, loading: planLoading } = usePlanAccess();
 
   const [transactions, setTransactions] =
     useState<Transaction[]>([]);
@@ -504,47 +468,6 @@ export default function DualCurrencyPage() {
 
   const hasDualCurrencyAccess =
     currentPlan === 'borderless-pro';
-
-  const loadPlan = useCallback(
-    async () => {
-      setPlanLoading(true);
-
-      try {
-        const {
-          data: { user },
-        } =
-          await supabase.auth.getUser();
-
-        if (!user) {
-          setCurrentPlan(
-            'retail-starter',
-          );
-          return;
-        }
-
-        const metadataPlan =
-          user.user_metadata
-            ?.subscription_plan ??
-          user.user_metadata?.plan;
-
-        setCurrentPlan(
-          normalizePlan(metadataPlan),
-        );
-      } catch (error) {
-        console.error(
-          'Failed to load plan:',
-          error,
-        );
-
-        setCurrentPlan(
-          'retail-starter',
-        );
-      } finally {
-        setPlanLoading(false);
-      }
-    },
-    [supabase],
-  );
 
   const loadTransactions =
     useCallback(async () => {
@@ -806,10 +729,6 @@ export default function DualCurrencyPage() {
       hasDualCurrencyAccess,
       period,
     ]);
-
-  useEffect(() => {
-    void loadPlan();
-  }, [loadPlan]);
 
   useEffect(() => {
     if (planLoading) {

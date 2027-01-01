@@ -7,6 +7,10 @@ import {
   Smartphone, User, WalletCards,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  usePlanAccess,
+  type PlanSubscription,
+} from '@/lib/use-plan-access';
 import { ConfirmModal } from '@/app/components/dashboard/ConfirmModal';
 
 type Section = 'profile' | 'business' | 'preferences' | 'notifications' | 'security' | 'connections' | 'plan';
@@ -15,12 +19,6 @@ type Profile = { firstName: string; lastName: string; email: string; phone: stri
 type Business = { name: string; type: string; country: string; currency: string };
 type Preferences = { language: string; timezone: string; dateFormat: string; weekStarts: string };
 type Notifications = { transactions: boolean; lowStock: boolean; cashFlow: boolean; weeklyReport: boolean; productUpdates: boolean };
-type Subscription = {
-  id: string; plan: 'growing_merchant' | 'borderless_pro'; billing_cycle: 'monthly' | 'yearly';
-  currency: 'NGN' | 'XOF'; amount: number; status: string; starts_at: string | null;
-  ends_at: string | null; cancelled_at: string | null;
-};
-
 type Metadata = { name?: string; first_name?: string; last_name?: string; phone?: string; preferences?: Partial<Preferences>; notifications?: Partial<Notifications> };
 const DEFAULT_PREFERENCES: Preferences = { language: 'English', timezone: 'Africa/Lagos', dateFormat: 'DD/MM/YYYY', weekStarts: 'Monday' };
 const PREFERENCE_TIMEZONES = [
@@ -88,6 +86,7 @@ function dateLabel(value: string | null) {
 
 export default function SettingsPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { subscription } = usePlanAccess();
   const [section, setSection] = useState<Section>('profile');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -99,7 +98,6 @@ export default function SettingsPage() {
   const [business, setBusiness] = useState<Business>({ name: '', type: 'Retail', country: 'Nigeria', currency: 'NGN' });
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES);
   const [notifications, setNotifications] = useState<Notifications>(DEFAULT_NOTIFICATIONS);
-  const [subscription, setSubscription] = useState<Subscription | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null); setSuccess(null);
@@ -126,13 +124,6 @@ export default function SettingsPage() {
       setPreferences({ ...savedPreferences, language: 'English', timezone: PREFERENCE_TIMEZONES.includes(savedPreferences.timezone as typeof PREFERENCE_TIMEZONES[number]) ? savedPreferences.timezone : DEFAULT_PREFERENCES.timezone, dateFormat: PREFERENCE_DATE_FORMATS.includes(savedPreferences.dateFormat as typeof PREFERENCE_DATE_FORMATS[number]) ? savedPreferences.dateFormat : DEFAULT_PREFERENCES.dateFormat, weekStarts: savedPreferences.weekStarts === 'Sunday' ? 'Sunday' : 'Monday' });
       setNotifications({ ...DEFAULT_NOTIFICATIONS, ...(meta.notifications ?? {}) });
 
-      // The subscriptions table, not auth metadata, determines the paid plan.
-      const { data: activeSub, error: subError } = await supabase.from('subscriptions')
-        .select('id, plan, billing_cycle, currency, amount, status, starts_at, ends_at, cancelled_at')
-        .eq('user_id', user.id).eq('status', 'active')
-        .order('starts_at', { ascending: false }).limit(1).maybeSingle();
-      if (subError) throw subError;
-      setSubscription(activeSub as Subscription | null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load your settings.');
     } finally { setLoading(false); }
@@ -324,7 +315,7 @@ function SecurityPanel({ supabase, setError }: { supabase: ReturnType<typeof cre
 }
 function PasswordInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) { return <label className="block"><span className="mb-2 block text-xs font-medium text-gray-600">{label}</span><input type="password" autoComplete="new-password" value={value} onChange={e => onChange(e.target.value)} className="w-full border border-gray-300 bg-white px-3 py-3 text-sm focus:border-emerald-900 focus:outline-none" /></label>; }
 function ConnectionsPanel() { return <Panel eyebrow="Financial connections" title="Connected accounts" description="Manage the ways financial activity enters your Monietar workspace."><div className="border border-amber-200 bg-amber-50 p-5"><div className="flex items-start gap-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center bg-white text-amber-800"><WalletCards size={18} /></div><div><p className="text-sm font-semibold text-amber-900">Bank sync is temporarily on hold</p><p className="mt-1 text-sm leading-6 text-amber-900/80">Direct bank connections and automatic transaction syncing are not available for the current launch.</p></div></div></div><div className="mt-6"><p className="text-xs font-semibold uppercase tracking-[0.15em] text-gray-500">Available financial data sources</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><Info icon={WalletCards} label="Manual entries" value="Available" positive /><Info icon={CreditCard} label="PDF / CSV statement imports" value="Available" positive /><Info icon={Building2} label="Direct bank connection" value="On hold" /><Info icon={Lock} label="Cash Vault" value="Managed separately" /></div></div><p className="mt-6 border-t border-gray-200 pt-5 text-xs leading-5 text-gray-500">Manual entries and statement imports remain the supported ways to record financial activity. Cash Vault balances and movements are managed separately from business income and expenses.</p></Panel>; }
-function PlanPanel({ subscription }: { subscription: Subscription | null }) {
+function PlanPanel({ subscription }: { subscription: PlanSubscription | null }) {
   const plan = planFromSubscription(subscription?.plan); const starter = plan === 'retail-starter';
   const features = [ ['Product catalogue', 'Record products and basic product information.'], ['Manual stock management', 'Add and adjust physical stock quantities.'], ['Sales summaries', 'Review recorded sales activity.'], ['Cash Vault', 'Record and manage physical cash activity.'], ['Financial reports', 'Review recorded financial performance in Monietar.'] ];
   return <Panel eyebrow="Subscription" title="Plan & billing" description="Review your current Monietar plan and subscription details."><div className="border border-emerald-900 bg-emerald-900 p-6 text-white"><div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/60">Current plan</p><h2 className="mt-2 text-2xl font-semibold">{planName(plan)}</h2><p className="mt-2 text-sm text-white/70">{starter ? 'The essential Monietar workspace for getting started.' : 'Your active Monietar subscription.'}</p></div><div className="sm:text-right">{starter ? <><p className="text-2xl font-semibold">₦0</p><p className="text-xs text-white/60">Free plan</p></> : <><p className="text-2xl font-semibold">{money(Number(subscription?.amount ?? 0), subscription?.currency ?? 'NGN')}</p><p className="text-xs text-white/60">{subscription?.billing_cycle ?? 'subscription'}</p></>}</div></div></div>{subscription && <div className="mt-5 grid gap-3 border border-gray-200 p-5 sm:grid-cols-2"><Info icon={Check} label="Subscription status" value="Active" positive /><Info icon={CreditCard} label="Billing cycle" value={subscription.billing_cycle === 'yearly' ? 'Yearly' : 'Monthly'} /><Info icon={Globe2} label="Billing currency" value={subscription.currency} /><Info icon={Monitor} label="Started" value={dateLabel(subscription.starts_at)} /><div className="sm:col-span-2"><Info icon={Bell} label="Current period ends" value={dateLabel(subscription.ends_at)} /></div></div>}<div className="mt-6"><p className="mb-4 text-xs font-semibold uppercase tracking-[0.15em] text-gray-500">Workspace capabilities</p><div className="grid gap-3 sm:grid-cols-2">{features.map(([title, description]) => <div key={title} className="border border-gray-200 p-4"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center bg-emerald-50 text-emerald-800"><Check size={14} /></span><div><p className="text-sm font-medium">{title}</p><p className="mt-1 text-xs leading-5 text-gray-500">{description}</p></div></div></div>)}</div></div><div className="mt-8 border-t border-gray-200 pt-6"><div className="border border-gray-200 bg-[#f1f1f1] p-5"><p className="text-sm font-semibold">{starter ? 'Explore paid plans' : 'Need a different plan?'}</p><p className="mt-1 text-sm leading-6 text-gray-500">{starter ? 'Compare Growing Merchant and Borderless Pro to see which additional capabilities fit your business.' : 'Plan changes and billing management should be completed through the Monietar billing flow.'}</p><a href="/pricing" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:underline">Compare plans <ChevronRight size={13} /></a></div></div></Panel>;

@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 import { flutterwaveRequest } from '@/lib/payments/flutterwave';
 
 export const runtime = 'nodejs';
@@ -909,20 +910,15 @@ export async function POST(request: NextRequest) {
        * paid subscription that includes watermark-free exports.
        */
 
-      const { data: activeSubscription, error: subscriptionError } =
-        await supabaseAdmin
-          .from('subscriptions')
-          .select('id, plan, status, ends_at')
-          .eq('user_id', user.id)
-          .eq('status', 'active')
-          .in('plan', ['growing_merchant', 'borderless_pro'])
-          .gt('ends_at', new Date().toISOString())
-          .limit(1)
-          .maybeSingle();
-
-      if (subscriptionError) {
+      let hasWatermarkFreeReceipts: boolean;
+      try {
+        hasWatermarkFreeReceipts = await hasPlanFeatureForUser(
+          user.id,
+          'watermark_free_receipts',
+        );
+      } catch (subscriptionError) {
         console.error(
-          'Receipt subscription lookup failed:',
+          'Receipt plan lookup failed:',
           subscriptionError
         );
 
@@ -932,7 +928,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (activeSubscription) {
+      if (hasWatermarkFreeReceipts) {
         return jsonError(
           'Your current subscription already includes watermark-free receipt exports.',
           409

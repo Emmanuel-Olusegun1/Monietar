@@ -30,6 +30,12 @@ import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from '@/lib/dashboard-data-cache';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 /*
 |--------------------------------------------------------------------------
@@ -81,29 +87,6 @@ const PLAN_CONFIG: Record<
       'For businesses that operate across different places and track more than one currency.',
   },
 };
-
-function normalizePlan(value: unknown): Plan {
-  if (typeof value !== 'string') {
-    return 'retail-starter';
-  }
-
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replace(/[_\s]+/g, '-');
-
-  switch (normalized) {
-    case 'growing-merchant':
-      return 'growing-merchant';
-
-    case 'borderless-pro':
-      return 'borderless-pro';
-
-    case 'retail-starter':
-    default:
-      return 'retail-starter';
-  }
-}
 
 /*
 |--------------------------------------------------------------------------
@@ -220,6 +203,19 @@ type RecentSale = Pick<
   | 'sale_date'
   | 'created_at'
 >;
+
+type OverviewDataSnapshot = {
+  transactions: Transaction[];
+  previousTransactions: Transaction[];
+  recentTransactions: Transaction[];
+  recentSales: RecentSale[];
+  cashVaults: CashVault[];
+  products: Product[];
+  sales: Sale[];
+  previousSales: Sale[];
+  allTimeTransactions: Transaction[];
+  allTimeSales: Sale[];
+};
 
 type Business = {
   id: string;
@@ -1016,10 +1012,7 @@ function getGreeting() {
 
 export default function OverviewPage() {
   const supabase = useMemo(() => createClient(), []);
-
-  const [currentPlan, setCurrentPlan] = useState<Plan>(
-    'retail-starter'
-  );
+  const { plan: currentPlan } = usePlanAccess();
 
   const [selectedPeriod, setSelectedPeriod] =
     useState<PeriodKey>('this-month');
@@ -1061,6 +1054,20 @@ export default function OverviewPage() {
 
   useEffect(() => {
     let mounted = true;
+    let hadCachedData = false;
+
+    function restoreSnapshot(snapshot: OverviewDataSnapshot) {
+      setTransactions(snapshot.transactions);
+      setPreviousTransactions(snapshot.previousTransactions);
+      setRecentTransactions(snapshot.recentTransactions);
+      setRecentSales(snapshot.recentSales);
+      setCashVaults(snapshot.cashVaults);
+      setProducts(snapshot.products);
+      setSales(snapshot.sales);
+      setPreviousSales(snapshot.previousSales);
+      setAllTimeTransactions(snapshot.allTimeTransactions);
+      setAllTimeSales(snapshot.allTimeSales);
+    }
 
     async function loadOverview() {
       setLoading(true);
@@ -1090,19 +1097,24 @@ export default function OverviewPage() {
 
         const metadata = user.user_metadata || {};
 
-        const userPlan = normalizePlan(
-          metadata.subscription_plan ?? metadata.plan
-        );
-
         const displayName = getUserDisplayName(
           metadata as Record<string, unknown>,
           user.email
         );
 
         if (mounted) {
-          setCurrentPlan(userPlan);
           setUserName(displayName);
           setOnboardingUserId(user.id);
+        }
+
+        const cacheKey = `overview:${user.id}:${selectedPeriod}`;
+        const cached = getDashboardCache<OverviewDataSnapshot>(cacheKey);
+        if (cached) {
+          hadCachedData = true;
+          restoreSnapshot(cached.value);
+          setLoading(false);
+
+          if (isDashboardCacheFresh(cached)) return;
         }
 
         /*
@@ -1553,19 +1565,26 @@ export default function OverviewPage() {
             });
         };
 
-        setRecentSales(applySaleCorrections((recentSalesResult.data ?? []) as RecentSale[]));
-
-        setCashVaults(cashVaultsResult?.data ?? []);
-        setProducts(productsResult?.data ?? []);
-        setSales(applySaleCorrections(salesResult?.data ?? []));
-
-        setPreviousSales(applySaleCorrections(previousSalesResult?.data ?? []));
-
-        setAllTimeTransactions(
-          (allTimeTransactionsResult.data ?? []) as Transaction[]
-        );
-
-        setAllTimeSales(applySaleCorrections(allTimeSalesResult?.data ?? []));
+        const snapshot: OverviewDataSnapshot = {
+          transactions: (currentResult.data ?? []) as Transaction[],
+          previousTransactions: (previousResult.data ??
+            []) as Transaction[],
+          recentTransactions: (recentResult.data ?? []) as Transaction[],
+          recentSales: applySaleCorrections(
+            (recentSalesResult.data ?? []) as RecentSale[],
+          ),
+          cashVaults: cashVaultsResult?.data ?? [],
+          products: productsResult?.data ?? [],
+          sales: applySaleCorrections(salesResult?.data ?? []),
+          previousSales: applySaleCorrections(
+            previousSalesResult?.data ?? [],
+          ),
+          allTimeTransactions: (allTimeTransactionsResult.data ??
+            []) as Transaction[],
+          allTimeSales: applySaleCorrections(allTimeSalesResult?.data ?? []),
+        };
+        restoreSnapshot(snapshot);
+        setDashboardCache(cacheKey, snapshot);
       } catch (loadError) {
         console.error(
           'Failed to load dashboard overview:',
@@ -1580,16 +1599,18 @@ export default function OverviewPage() {
             : 'We could not load your business information.'
         );
 
-        setTransactions([]);
-        setPreviousTransactions([]);
-        setRecentTransactions([]);
-        setRecentSales([]);
-        setCashVaults([]);
-        setProducts([]);
-        setSales([]);
-        setPreviousSales([]);
-        setAllTimeTransactions([]);
-        setAllTimeSales([]);
+        if (!hadCachedData) {
+          setTransactions([]);
+          setPreviousTransactions([]);
+          setRecentTransactions([]);
+          setRecentSales([]);
+          setCashVaults([]);
+          setProducts([]);
+          setSales([]);
+          setPreviousSales([]);
+          setAllTimeTransactions([]);
+          setAllTimeSales([]);
+        }
       } finally {
         if (mounted) {
           setLoading(false);

@@ -37,6 +37,11 @@ import {
   YAxis,
 } from "recharts";
 import { createClient } from "@/lib/supabase/client";
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from "@/lib/dashboard-data-cache";
 import { actionableError } from "@/lib/actionable-error";
 import OfflineQueueNotice from "@/components/dashboard/OfflineQueueNotice";
 import { useOfflineQueue } from "@/lib/offline/use-offline-queue";
@@ -129,6 +134,51 @@ interface SaleCashVault {
   balance: number;
 }
 
+interface SalesPageCache {
+  businessId: string;
+  canCreateSales: boolean;
+  hasPaidPlan: boolean;
+  isBusinessOwner: boolean;
+  businessProfile: {
+    name: string;
+    email: string;
+    phone: string;
+    address: string;
+    logoUrl: string;
+  };
+  sales: Sale[];
+  products: Product[];
+  creditSales: CreditSaleRecord[];
+  saleCashVaults: SaleCashVault[];
+  saleReversals: Array<{
+    source_sale_transaction_id: string | null;
+    credit_sale_id: string | null;
+    reason: string;
+    user_id: string | null;
+    created_at: string | null;
+  }>;
+  transactionCorrections: Array<{
+    original_transaction_id: string;
+    corrected_amount: number;
+    correction_version: number;
+    reason: string;
+    user_id: string | null;
+    created_at: string | null;
+  }>;
+  creditSaleCorrections: Array<
+    [
+      string,
+      {
+        reason: string;
+        corrected_amount: number;
+        user_id: string | null;
+        created_at: string | null;
+      },
+    ]
+  >;
+  actorNames: Record<string, string>;
+}
+
 interface CartItem {
   key: string;
   productId: string;
@@ -166,14 +216,6 @@ interface SaleGroup {
   reversedByUserId: string | null;
   reversedAt: string | null;
   hasCorrection: boolean;
-}
-
-interface ProductPerformance {
-  id: string;
-  name: string;
-  units: number;
-  revenue: number;
-  currency: Currency;
 }
 
 interface BankTransferDetails {
@@ -738,6 +780,7 @@ export default function SalesPage() {
   const [receiptSale, setReceiptSale] = useState<SaleGroup | null>(null);
   const [receiptUnlocked, setReceiptUnlocked] = useState(false);
   const [hasPaidPlan, setHasPaidPlan] = useState(false);
+  const [isBusinessOwner, setIsBusinessOwner] = useState(false);
 
   const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null);
   const [receiptImageUrl, setReceiptImageUrl] = useState("");
@@ -769,7 +812,7 @@ export default function SalesPage() {
   });
 
   const loadSales = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceRefresh = false) => {
       if (!silent) setLoading(true);
       setError(null);
 
@@ -785,6 +828,8 @@ export default function SalesPage() {
         setCurrentUserId(userId);
         setBusinessId(scope.businessId);
         setCanCreateSales(scope.canCreateSales);
+        setHasPaidPlan(snapshot.hasPaidPlan === true);
+        setIsBusinessOwner(snapshot.isBusinessOwner === true);
         if (scope.businessProfile)
           setBusinessProfile(scope.businessProfile as typeof businessProfile);
         setSales(snapshot.sales ?? []);
@@ -829,6 +874,32 @@ export default function SalesPage() {
           return;
         }
 
+        const cached = getDashboardCache<SalesPageCache>(
+          `sales:${user.id}`,
+        );
+        if (cached) {
+          const snapshot = cached.value;
+          setBusinessId(snapshot.businessId);
+          setCanCreateSales(snapshot.canCreateSales);
+          setHasPaidPlan(snapshot.hasPaidPlan);
+          setIsBusinessOwner(snapshot.isBusinessOwner);
+          setBusinessProfile(snapshot.businessProfile);
+          setSales(snapshot.sales);
+          setProducts(snapshot.products);
+          setCreditSales(snapshot.creditSales);
+          setSaleCashVaults(snapshot.saleCashVaults);
+          setSaleReversals(snapshot.saleReversals);
+          setTransactionCorrections(snapshot.transactionCorrections);
+          setCreditSaleCorrectionReasons(
+            new Map(snapshot.creditSaleCorrections),
+          );
+          setActorNames(snapshot.actorNames);
+          setError(null);
+          setLoading(false);
+
+          if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+        }
+
         if (
           typeof navigator !== "undefined" &&
           !navigator.onLine &&
@@ -866,6 +937,7 @@ export default function SalesPage() {
         setBusinessId(resolvedBusinessId);
         setCanCreateSales(access.canCreateSales === true);
         setHasPaidPlan(access.hasPaidPlan === true);
+        setIsBusinessOwner(access.ownerId === user.id);
 
         try {
           const teamResponse = await fetch('/api/team', {
@@ -1282,27 +1354,22 @@ export default function SalesPage() {
 
         setCreditSales(normalizedCreditSales);
         if (saleReversalsResult.error) throw saleReversalsResult.error;
-        setSaleReversals(
-          (saleReversalsResult.data ?? []) as Array<{
-            source_sale_transaction_id: string | null;
-            credit_sale_id: string | null;
-            reason: string;
-            user_id: string | null;
-            created_at: string | null;
-          }>,
-        );
+        const normalizedSaleReversals = (saleReversalsResult.data ??
+          []) as SalesPageCache["saleReversals"];
+        setSaleReversals(normalizedSaleReversals);
         if (transactionCorrectionsResult.error)
           throw transactionCorrectionsResult.error;
-        setTransactionCorrections(
-          (transactionCorrectionsResult.data ?? []).map((row: any) => ({
+        const normalizedTransactionCorrections = (
+          transactionCorrectionsResult.data ?? []
+        ).map((row: any) => ({
             original_transaction_id: String(row.original_transaction_id),
             corrected_amount: toNumber(row.corrected_amount),
             correction_version: Number(row.correction_version ?? 1),
             reason: String(row.reason ?? ""),
             user_id: row.user_id ? String(row.user_id) : null,
             created_at: row.created_at ? String(row.created_at) : null,
-          })),
-        );
+          }));
+        setTransactionCorrections(normalizedTransactionCorrections);
         setCreditSaleCorrectionReasons(creditCorrectionReasonBySaleId);
 
         const normalizedProducts: Product[] = (
@@ -1329,27 +1396,36 @@ export default function SalesPage() {
 
         setSales(normalizedSales);
         setProducts(normalizedProducts);
-        await saveOfflineSnapshot(user.id, resolvedBusinessId, "sales-page", {
+        const pageSnapshot: SalesPageCache = {
+          businessId: resolvedBusinessId,
+          canCreateSales: access.canCreateSales === true,
+          hasPaidPlan: access.hasPaidPlan === true,
+          isBusinessOwner: access.ownerId === user.id,
+          businessProfile: {
+            name: profile.name || "Your business",
+            email: profile.email || "",
+            phone: profile.phone || "",
+            address: profile.address || "",
+            logoUrl: profile.logoUrl || "",
+          },
           sales: normalizedSales,
           products: normalizedProducts,
           creditSales: normalizedCreditSales,
           saleCashVaults: Array.from(vaultsById.values()),
-          saleReversals: saleReversalsResult.data ?? [],
-          transactionCorrections: (transactionCorrectionsResult.data ?? []).map(
-            (row: any) => ({
-              original_transaction_id: String(row.original_transaction_id),
-              corrected_amount: toNumber(row.corrected_amount),
-              correction_version: Number(row.correction_version ?? 1),
-              reason: String(row.reason ?? ""),
-              user_id: row.user_id ? String(row.user_id) : null,
-              created_at: row.created_at ? String(row.created_at) : null,
-            }),
-          ),
+          saleReversals: normalizedSaleReversals,
+          transactionCorrections: normalizedTransactionCorrections,
           creditSaleCorrections: Array.from(
             creditCorrectionReasonBySaleId.entries(),
           ),
           actorNames: actorNamesForSnapshot,
-        });
+        };
+        setDashboardCache(`sales:${user.id}`, pageSnapshot);
+        await saveOfflineSnapshot(
+          user.id,
+          resolvedBusinessId,
+          "sales-page",
+          pageSnapshot,
+        );
         setLoading(false);
       } catch (loadError) {
         console.error("Sales page load error:", loadError);
@@ -1986,7 +2062,7 @@ export default function SalesPage() {
       await offlineQueue.refresh();
       if (navigator.onLine) await syncOfflineEntries(user.id, businessId);
       await offlineQueue.refresh();
-      await loadSales(true);
+      await loadSales(true, true);
     } catch (submissionError) {
       console.error("Record sale error:", submissionError);
       setSaleFormError(
@@ -2327,34 +2403,6 @@ export default function SalesPage() {
     });
   }, [periodGroups, search, statusFilter]);
 
-  const productPerformance = useMemo(() => {
-    const grouped = new Map<string, ProductPerformance>();
-
-    completedGroups.forEach((group) => {
-      group.items.forEach((sale) => {
-        const key = sale.product_id ?? `unlinked-${sale.product_name}`;
-        const existing = grouped.get(key);
-
-        if (existing) {
-          existing.units += sale.quantity;
-          existing.revenue += sale.total_amount;
-        } else {
-          grouped.set(key, {
-            id: key,
-            name: sale.product_name,
-            units: sale.quantity,
-            revenue: sale.total_amount,
-            currency: selectedCurrency,
-          });
-        }
-      });
-    });
-
-    return Array.from(grouped.values())
-      .sort((a, b) => b.units - a.units)
-      .slice(0, 5);
-  }, [completedGroups, selectedCurrency]);
-
   const dailySales = useMemo(() => {
     const now = new Date();
     const monday = new Date(now);
@@ -2414,7 +2462,7 @@ export default function SalesPage() {
   function refreshSales() {
     setOpenSaleMenu(null);
     setRefreshing(true);
-    loadSales(true).finally(() => setRefreshing(false));
+    loadSales(true, true).finally(() => setRefreshing(false));
   }
 
   function revokeReceiptImage() {
@@ -3534,7 +3582,7 @@ export default function SalesPage() {
       if (navigator.onLine)
         await syncOfflineEntries(session.user.id, businessId);
       await offlineQueue.refresh();
-      await loadSales(true);
+      await loadSales(true, true);
     } catch (e) {
       setPaymentError(
         actionableError(e, "We could not save this payment on this phone."),
@@ -3581,7 +3629,7 @@ export default function SalesPage() {
       setSaleReversalReason("");
       setSaleReversalKey("");
       setSelectedSale(null);
-      await loadSales(true);
+      await loadSales(true, true);
     } catch (error) {
       setSaleReversalError(
         actionableError(error, "The sale was not corrected."),
@@ -4641,43 +4689,23 @@ export default function SalesPage() {
             </section>
 
             <section className="border border-gray-200 bg-white p-5">
-              <div className="mb-5">
-                <p className="text-sm font-semibold text-gray-900">
-                  Fast moving goods
-                </p>
-                <p className="mt-1 text-xs text-gray-500">
-                  Goods customers buy most in {selectedCurrency}
-                </p>
-              </div>
-
-              {productPerformance.length === 0 ? (
-                <div className="py-6 text-center">
-                  <Package size={22} className="mx-auto text-gray-300" />
-                  <p className="mt-3 text-xs text-gray-500">
-                    No goods sold yet in {selectedCurrency}.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {productPerformance.map((product, index) => (
-                    <div key={product.id} className="flex items-center gap-3">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center border border-gray-200 text-xs font-semibold text-gray-500">
-                        {index + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-gray-900">
-                          {product.name}
-                        </p>
-                        <p className="mt-0.5 text-xs text-gray-500">
-                          {formatNumber(product.units)} units
-                        </p>
-                      </div>
-                      <p className="text-xs font-medium text-gray-700">
-                        {formatCurrency(product.revenue, product.currency)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
+              <p className="text-sm font-semibold text-gray-900">
+                Inventory insights
+              </p>
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                {isBusinessOwner
+                  ? hasPaidPlan
+                    ? 'Review restock suggestions and fast/slow-moving stock over rolling 7- or 30-day periods.'
+                    : 'Restock suggestions and rolling 7- or 30-day product movement are available on paid plans.'
+                  : 'Paid inventory insights are available to the business owner.'}
+              </p>
+              {isBusinessOwner && (
+                <a
+                  href={hasPaidPlan ? '/dashboard/inventory' : '/pricing'}
+                  className="mt-4 inline-flex text-xs font-semibold text-emerald-900 hover:underline"
+                >
+                  {hasPaidPlan ? 'Open inventory insights' : 'Compare plans'}
+                </a>
               )}
             </section>
 

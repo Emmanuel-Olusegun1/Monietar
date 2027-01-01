@@ -1,8 +1,10 @@
 // app/api/chat/route.ts - USING OPENROUTER SDK WITH FINANCIAL CONTEXT
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { OpenRouter } from "@openrouter/sdk";
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
+import { createClient } from '@/lib/supabase/server';
 
 type ResponseStyle = 'simple' | 'balanced' | 'professional';
 
@@ -39,6 +41,32 @@ export async function POST(request: NextRequest) {
   console.log('🚀 Monietar AI - Powered by OpenRouter (Africa Focused)');
   
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required.' },
+        { status: 401 },
+      );
+    }
+
+    if (
+      !(await hasPlanFeatureForUser(user.id, 'ai_accounting_assistant'))
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'The AI Accounting Assistant requires Borderless Pro.',
+          upgradeRequired: true,
+        },
+        { status: 403 },
+      );
+    }
+
     const formData = await request.formData();
     const message = formData.get('message') as string;
     const context = formData.get('context') as string;

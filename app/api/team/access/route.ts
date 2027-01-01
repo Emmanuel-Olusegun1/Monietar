@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -135,41 +136,17 @@ export async function POST(request: NextRequest) {
       return jsonError('No active business was found.', 404);
     }
 
-    // 4. Verify the eligible subscription.
-    const { data: subscriptions, error: subscriptionError } =
-      await supabaseAdmin
-        .from('subscriptions')
-        .select('plan, starts_at, ends_at')
-        .eq('user_id', user.id)
-        .eq('status', 'active')
-        .in('plan', ['growing_merchant', 'borderless_pro'])
-        .order('created_at', { ascending: false })
-        .limit(10);
-
-    if (subscriptionError) {
-      console.error(
-        '[Team Access] Subscription lookup failed:',
-        subscriptionError
+    // 4. Verify the current plan through the central entitlement source.
+    let eligibleSubscription: boolean;
+    try {
+      eligibleSubscription = await hasPlanFeatureForUser(
+        user.id,
+        'team_access',
       );
-
+    } catch (subscriptionError) {
+      console.error('[Team Access] Plan lookup failed:', subscriptionError);
       return jsonError('We could not verify your subscription.', 500);
     }
-
-    const now = Date.now();
-
-    const eligibleSubscription = (subscriptions ?? []).some(
-      (subscription) => {
-        const startsAt = subscription.starts_at
-          ? new Date(subscription.starts_at).getTime()
-          : 0;
-
-        const endsAt = subscription.ends_at
-          ? new Date(subscription.ends_at).getTime()
-          : null;
-
-        return startsAt <= now && (endsAt === null || endsAt > now);
-      }
-    );
 
     if (!eligibleSubscription) {
       return jsonError(

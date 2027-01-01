@@ -20,6 +20,7 @@ import { useSidebar } from '@/context/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
 import { listUserOfflineEntries } from '@/lib/offline/store';
 import { ConfirmModal } from '@/app/components/dashboard/ConfirmModal';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Plan = 'RETAIL_STARTER' | 'GROWING_MERCHANT' | 'BORDERLESS_PRO';
 
@@ -76,18 +77,6 @@ const titles: Record<string, string> = {
   '/dashboard/help': 'Help',
   '/dashboard/notifications': 'Notifications',
 };
-
-function normalizePlan(value: unknown): Plan {
-  const v =
-    typeof value === 'string'
-      ? value.toLowerCase().trim().replace(/-/g, '_').replace(/\s+/g, '_')
-      : '';
-
-  if (v === 'growing_merchant' || v === 'pro') return 'GROWING_MERCHANT';
-  if (v === 'borderless_pro' || v === 'premium') return 'BORDERLESS_PRO';
-
-  return 'RETAIL_STARTER';
-}
 
 function getDisplayName(profile: Profile | null, email: string | null) {
   if (profile?.display_name?.trim()) return profile.display_name.trim();
@@ -320,7 +309,8 @@ export default function Header() {
   const [signOutBlockMessage, setSignOutBlockMessage] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [email, setEmail] = useState<string | null>(null);
-  const [currentPlan, setCurrentPlan] = useState<Plan>('RETAIL_STARTER');
+  const { plan: planKey } = usePlanAccess();
+  const currentPlan = planKey.toUpperCase().replace(/-/g, '_') as Plan;
   const [loadingHeaderData, setLoadingHeaderData] = useState(true);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -395,42 +385,19 @@ export default function Header() {
 
         setEmail(user.email ?? null);
 
-        const [
-          { data: profileData, error: profileError },
-          { data: subscription, error: subscriptionError },
-        ] = await Promise.all([
-          supabase
+        const { data: profileData, error: profileError } =
+          await supabase
             .from('profiles')
             .select(
               'first_name,last_name,display_name,email,avatar_url',
             )
             .eq('id', user.id)
-            .maybeSingle(),
-
-          supabase
-            .from('subscriptions')
-            .select('plan,starts_at,created_at')
-            .eq('user_id', user.id)
-            .eq('status', 'active')
-            .order('starts_at', { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-        ]);
+            .maybeSingle();
 
         if (!mounted) return;
 
         if (!profileError && profileData) {
           setProfile(profileData as Profile);
-        }
-
-        if (subscriptionError) {
-          console.error(
-            'Failed to load active subscription:',
-            subscriptionError,
-          );
-          setCurrentPlan('RETAIL_STARTER');
-        } else {
-          setCurrentPlan(normalizePlan(subscription?.plan));
         }
 
         await loadNotifications(user.id);

@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,12 @@ type EmailJob = {
   };
   attempts: number;
 };
+
+const LOW_STOCK_EMAIL_CATEGORIES = new Set([
+  'low_stock_alert',
+  'out_of_stock_alert',
+  'lowStock',
+]);
 
 function escapeHtml(value: string): string {
   return value
@@ -289,10 +296,41 @@ async function processEmailQueue(request: NextRequest) {
     claimed: jobs?.length || 0,
     sent: 0,
     failed: 0,
+    cancelled: 0,
   };
 
   for (const job of (jobs || []) as EmailJob[]) {
     try {
+      if (LOW_STOCK_EMAIL_CATEGORIES.has(job.category)) {
+        const canSend = await hasPlanFeatureForUser(
+          job.user_id,
+          'low_stock_email_alerts',
+        );
+
+        if (!canSend) {
+          const now = new Date().toISOString();
+          const { error: cancelError } = await supabase
+            .from('email_outbox')
+            .update({
+              status: 'cancelled',
+              processing_started_at: null,
+              last_error: 'Cancelled because the account has no active email-alert entitlement.',
+              updated_at: now,
+            })
+            .eq('id', job.id)
+            .eq('status', 'processing');
+
+          if (cancelError) {
+            throw new Error(
+              `Could not cancel an ineligible low-stock email: ${cancelError.message}`,
+            );
+          }
+
+          results.cancelled++;
+          continue;
+        }
+      }
+
       await sendEmail(job);
 
       const now = new Date().toISOString();

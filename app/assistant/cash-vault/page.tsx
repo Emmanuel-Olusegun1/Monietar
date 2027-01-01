@@ -821,7 +821,7 @@ export default function CashVaultPage() {
       return (b.created_at ?? '').localeCompare(a.created_at ?? '');
     });
 
-    const [entitlementResult, redemptionResult, subscriptionResult] =
+    const [entitlementResult, redemptionResult, planResponse] =
       await Promise.all([
         supabase
           .from('user_entitlements')
@@ -835,19 +835,19 @@ export default function CashVaultPage() {
           .from('cash_vault_entitlement_redemptions')
           .select('entitlement_id, quantity')
           .eq('user_id', userId),
-        supabase
-          .from('subscriptions')
-          .select('id, plan, status, starts_at, ends_at')
-          .eq('user_id', userId)
-          .eq('status', 'active')
-          .order('starts_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+        fetch('/api/plan/access', { cache: 'no-store' }),
       ]);
 
     const secondaryError =
-      entitlementResult.error || redemptionResult.error || subscriptionResult.error;
+      entitlementResult.error || redemptionResult.error;
     if (secondaryError) throw secondaryError;
+    const planAccess = (await planResponse.json()) as {
+      subscription?: Subscription | null;
+      error?: string;
+    };
+    if (!planResponse.ok) {
+      throw new Error(planAccess.error || 'Unable to verify your current plan.');
+    }
 
     setCurrentUserId(userId);
     setIsBusinessOwner(ownedBusinesses.length > 0 || ownedVaults.length > 0);
@@ -856,12 +856,7 @@ export default function CashVaultPage() {
     setEntitlements((entitlementResult.data ?? []) as Entitlement[]);
     setRedemptions((redemptionResult.data ?? []) as Redemption[]);
 
-    const currentSubscription = subscriptionResult.data as Subscription | null;
-    const subscriptionIsCurrent =
-      currentSubscription?.status === 'active' &&
-      (!currentSubscription.ends_at ||
-        new Date(currentSubscription.ends_at).getTime() > Date.now());
-    setSubscription(subscriptionIsCurrent ? currentSubscription : null);
+    setSubscription(planAccess.subscription ?? null);
 
     setSelectedVaultId((current) => {
       if (current && mappedVaults.some((vault) => vault.id === current)) {

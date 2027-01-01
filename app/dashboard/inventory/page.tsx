@@ -21,10 +21,17 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from '@/lib/dashboard-data-cache';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Currency = 'NGN' | 'XOF';
 
@@ -46,6 +53,12 @@ type StockAction = 'add' | 'adjust';
 interface ProductCategory {
   id: string;
   name: string;
+}
+
+interface InventoryCacheSnapshot {
+  activeBusinessId: string;
+  products: Product[];
+  categories: ProductCategory[];
 }
 
 interface Product {
@@ -119,6 +132,19 @@ interface ProductQueryRow {
     | ProductCategory
     | ProductCategory[]
     | null;
+}
+
+interface PaidInventoryInsight {
+  product_id: string;
+  product_name: string;
+  currency: string;
+  current_stock: number | string;
+  available_stock: number | string;
+  reorder_level: number | string;
+  sold_units: number | string;
+  average_daily_sales: number | string;
+  suggested_quantity: number | null;
+  has_sales_history: boolean;
 }
 
 const EMPTY_FORM: ProductForm = {
@@ -425,6 +451,11 @@ export default function InventoryPage() {
   const [supabase] = useState(() =>
     createClient()
   );
+  const {
+    features: planFeatures,
+    loading: planLoading,
+    error: planError,
+  } = usePlanAccess();
 
   const [products, setProducts] =
     useState<Product[]>([]);
@@ -433,6 +464,14 @@ export default function InventoryPage() {
     useState<ProductCategory[]>([]);
 
   const [activeBusinessId, setActiveBusinessId] =
+    useState<string | null>(null);
+  const [insightPeriodDays, setInsightPeriodDays] =
+    useState<7 | 30>(7);
+  const [paidInventoryInsights, setPaidInventoryInsights] =
+    useState<PaidInventoryInsight[]>([]);
+  const [paidInsightsLoading, setPaidInsightsLoading] =
+    useState(false);
+  const [paidInsightsError, setPaidInsightsError] =
     useState<string | null>(null);
 
   const [showNewCategory, setShowNewCategory] =
@@ -503,9 +542,13 @@ export default function InventoryPage() {
 
   const [stockFormError, setStockFormError] =
     useState<string | null>(null);
+  const loadRequest = useRef<Promise<void> | null>(null);
 
   const loadData = useCallback(
-    async (showLoader = true) => {
+    async (showLoader = true, forceRefresh = false) => {
+      if (loadRequest.current) return loadRequest.current;
+
+      const request = (async () => {
       setError(null);
 
       if (showLoader) {
@@ -531,6 +574,17 @@ export default function InventoryPage() {
 
         setLoading(false);
         return;
+      }
+
+      const cacheKey = `inventory:${user.id}`;
+      const cached = getDashboardCache<InventoryCacheSnapshot>(cacheKey);
+      if (cached) {
+        setActiveBusinessId(cached.value.activeBusinessId);
+        setProducts(cached.value.products);
+        setCategories(cached.value.categories);
+        setLoading(false);
+
+        if (!forceRefresh && isDashboardCacheFresh(cached)) return;
       }
 
       // Categories belong to a business, not directly to a user.
@@ -680,8 +734,23 @@ export default function InventoryPage() {
         (categoriesResult.data ??
           []) as ProductCategory[]
       );
+      setDashboardCache<InventoryCacheSnapshot>(cacheKey, {
+        activeBusinessId: activeBusiness.id,
+        products: normalizedProducts,
+        categories: (categoriesResult.data ?? []) as ProductCategory[],
+      });
 
       setLoading(false);
+      })();
+
+      loadRequest.current = request;
+      try {
+        await request;
+      } finally {
+        if (loadRequest.current === request) {
+          loadRequest.current = null;
+        }
+      }
     },
     [supabase]
   );
@@ -754,6 +823,89 @@ export default function InventoryPage() {
       ).length,
     [products]
   );
+
+  const hasPaidInventoryInsights =
+    planFeatures.inventory_restock_suggestions === true &&
+    planFeatures.inventory_movement_analytics === true;
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadPaidInventoryInsights() {
+      if (planLoading || !activeBusinessId) return;
+
+      if (planError) {
+        setPaidInsightsError(planError);
+        setPaidInsightsLoading(false);
+        return;
+      }
+
+      if (!hasPaidInventoryInsights) {
+        setPaidInventoryInsights([]);
+        setPaidInsightsError(null);
+        setPaidInsightsLoading(false);
+        return;
+      }
+
+      setPaidInsightsLoading(true);
+      setPaidInsightsError(null);
+
+      try {
+        const parameters = new URLSearchParams({
+          businessId: activeBusinessId,
+          periodDays: String(insightPeriodDays),
+        });
+        const response = await fetch(
+          `/api/inventory/insights?${parameters.toString()}`,
+          { cache: 'no-store' }
+        );
+        const result = (await response.json()) as {
+          products?: PaidInventoryInsight[];
+          error?: string;
+        };
+
+        if (!response.ok || !Array.isArray(result.products)) {
+          throw new Error(
+            result.error || 'Unable to load paid inventory insights.'
+          );
+        }
+
+        if (mounted) setPaidInventoryInsights(result.products);
+      } catch (insightsError) {
+        console.error('Paid inventory insights failed:', insightsError);
+        if (mounted) {
+          setPaidInventoryInsights([]);
+          setPaidInsightsError(
+            insightsError instanceof Error
+              ? insightsError.message
+              : 'Unable to load paid inventory insights.'
+          );
+        }
+      } finally {
+        if (mounted) setPaidInsightsLoading(false);
+      }
+    }
+
+    void loadPaidInventoryInsights();
+
+    return () => {
+      mounted = false;
+    };
+  }, [
+    activeBusinessId,
+    hasPaidInventoryInsights,
+    insightPeriodDays,
+    planError,
+    planLoading,
+  ]);
+
+  const movementProducts = paidInventoryInsights
+    .filter((product) => product.has_sales_history)
+    .sort((a, b) => toNumber(b.sold_units) - toNumber(a.sold_units));
+  const fastMovingProducts = movementProducts.slice(0, 5);
+  const slowMovingProducts = [...movementProducts]
+    .reverse()
+    .slice(0, 5);
 
   const stockValueByCurrency =
     useMemo(() => {
@@ -1582,7 +1734,7 @@ export default function InventoryPage() {
     setRefreshing(true);
 
     try {
-      await loadData(false);
+      await loadData(false, true);
     } finally {
       setRefreshing(false);
     }
@@ -1723,6 +1875,155 @@ export default function InventoryPage() {
             detail="Based on your recorded stock levels"
             icon={CircleAlert}
           />
+        </section>
+
+        <section className="mb-6 border border-gray-200 bg-white">
+          <div className="flex flex-col gap-4 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-900">
+                Paid inventory insights
+              </p>
+              <h2 className="mt-1 text-base font-semibold text-gray-950">
+                Restock and product movement
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-gray-500">
+                Use completed sales, current stock, and a rolling period to plan
+                your next order.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              {([7, 30] as const).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => setInsightPeriodDays(days)}
+                  aria-pressed={insightPeriodDays === days}
+                  className={`border px-3 py-2 text-xs font-medium ${
+                    insightPeriodDays === days
+                      ? 'border-emerald-900 bg-emerald-900 text-white'
+                      : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  {days} days
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {planLoading || paidInsightsLoading ? (
+            <div className="p-6 text-sm text-gray-500">
+              Loading inventory insights…
+            </div>
+          ) : planError || paidInsightsError ? (
+            <div className="p-6 text-sm text-red-700">
+              {planError || paidInsightsError}
+            </div>
+          ) : !hasPaidInventoryInsights ? (
+            <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-900">
+                  Upgrade to unlock inventory insights
+                </p>
+                <p className="mt-1 max-w-3xl text-xs leading-5 text-gray-500">
+                  Retail Starter keeps stock tracking, automatic stock
+                  reduction, and in-app low-stock warnings. Paid plans add
+                  email alerts, restock suggestions, and fast/slow-moving
+                  rankings.
+                </p>
+              </div>
+              <a
+                href="/pricing"
+                className="w-fit shrink-0 border border-emerald-900 px-4 py-2.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50"
+              >
+                Compare plans
+              </a>
+            </div>
+          ) : (
+            <div className="grid gap-0 xl:grid-cols-[1.2fr_1fr_1fr]">
+              <div className="border-b border-gray-200 p-5 xl:border-b-0 xl:border-r">
+                <h3 className="text-sm font-semibold text-gray-900">
+                  Restock suggestions
+                </h3>
+                {paidInventoryInsights.length === 0 ? (
+                  <p className="mt-4 text-xs text-gray-500">
+                    Add products to see restock suggestions.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-gray-100">
+                    {paidInventoryInsights.map((product) => (
+                      <div
+                        key={product.product_id}
+                        className="flex items-center justify-between gap-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-gray-900">
+                            {product.product_name}
+                          </p>
+                          <p className="mt-1 text-[11px] text-gray-500">
+                            {formatNumber(toNumber(product.available_stock))}{' '}
+                            available ·{' '}
+                            {product.has_sales_history
+                              ? `${toNumber(product.average_daily_sales).toFixed(1)} sold/day`
+                              : 'Not enough sales history'}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="text-[10px] uppercase tracking-wide text-gray-400">
+                            Suggested
+                          </p>
+                          <p className="mt-1 text-xs font-semibold text-emerald-900">
+                            {product.suggested_quantity === null
+                              ? 'Not enough sales history'
+                              : product.suggested_quantity === 0
+                                ? 'No restock needed'
+                                : `${formatNumber(product.suggested_quantity)} units`}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {[
+                { title: 'Fast-moving', products: fastMovingProducts },
+                { title: 'Slow-moving', products: slowMovingProducts },
+              ].map(({ title, products: rankedProducts }) => (
+                <div
+                  key={title}
+                  className="border-b border-gray-200 p-5 last:border-b-0 xl:border-b-0 xl:border-r last:xl:border-r-0"
+                >
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    {title} · {insightPeriodDays} days
+                  </h3>
+                  {rankedProducts.length === 0 ? (
+                    <p className="mt-4 text-xs text-gray-500">
+                      Not enough sales history
+                    </p>
+                  ) : (
+                    <ol className="mt-3 space-y-3">
+                      {rankedProducts.map((product, index) => (
+                        <li
+                          key={product.product_id}
+                          className="flex items-center justify-between gap-3 text-xs"
+                        >
+                          <span className="min-w-0 truncate text-gray-700">
+                            <span className="mr-2 text-gray-400">
+                              {index + 1}.
+                            </span>
+                            {product.product_name}
+                          </span>
+                          <span className="shrink-0 font-medium text-gray-900">
+                            {formatNumber(toNumber(product.sold_units))} sold
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Main Layout */}

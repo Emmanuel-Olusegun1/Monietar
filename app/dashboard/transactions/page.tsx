@@ -41,7 +41,13 @@ import {
 } from 'recharts';
 
 import { createClient } from '@/lib/supabase/client';
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from '@/lib/dashboard-data-cache';
 import { actionableError } from '@/lib/actionable-error';
+import { usePlanAccess } from '@/lib/use-plan-access';
 import OfflineQueueNotice from '@/components/dashboard/OfflineQueueNotice';
 import { useOfflineQueue } from '@/lib/offline/use-offline-queue';
 import { enqueueOfflineEntry, getOfflineScope, getOfflineSnapshot, saveOfflineScope, saveOfflineSnapshot, type OfflineEntry } from '@/lib/offline/store';
@@ -124,6 +130,12 @@ type AccountOption = {
   id: string;
   name: string;
   currency: Currency;
+};
+
+type TransactionsPageCache = {
+  businessId: string;
+  transactions: Transaction[];
+  accounts: AccountOption[];
 };
 
 type ChartPoint = {
@@ -440,20 +452,6 @@ function formatShortDate(
 | General Helpers
 |--------------------------------------------------------------------------
 */
-
-function normalizePlan(
-  value: unknown
-): Plan {
-  if (
-    value === 'growing-merchant' ||
-    value === 'borderless-pro' ||
-    value === 'retail-starter'
-  ) {
-    return value;
-  }
-
-  return 'retail-starter';
-}
 
 function getPlanName(
   plan: Plan
@@ -851,91 +849,6 @@ function getPeriodChartPoints(
   return points;
 }
 
-function downloadCsv(
-  transactions: Transaction[]
-) {
-  const headers = [
-    'Transaction ID',
-    'Description',
-    'Category',
-    'Type',
-    'Amount',
-    'Currency',
-    'Exchange Rate (NGN per unit)',
-    'Base Amount (NGN)',
-    'Conversion Status',
-    'Transaction Date',
-    'Recorded At (Africa/Lagos)',
-    'Account',
-    'Reference',
-    'Source',
-  ];
-
-  const rows =
-    transactions.map(
-      (transaction) => [
-        transaction.id,
-        transaction.description,
-        transaction.category,
-        transaction.type,
-        transaction.amount,
-        transaction.currency,
-        transaction.exchangeRate ?? '',
-        transaction.hasValidConversion && transaction.amountBase !== null ? transaction.amountBase : '',
-        transaction.hasValidConversion ? 'Converted' : 'Conversion not recorded',
-        transaction.date,
-        transaction.createdAt ? formatEntryTimestamp(transaction.createdAt) : '',
-        transaction.accountLabel,
-        transaction.reference,
-        transaction.source,
-      ]
-    );
-
-  const csv = [
-    headers,
-    ...rows,
-  ]
-    .map((row) =>
-      row
-        .map((value) =>
-          `"${String(
-            value ?? ''
-          ).replace(
-            /"/g,
-            '""'
-          )}"`
-        )
-        .join(',')
-    )
-    .join('\n');
-
-  const blob =
-    new Blob([csv], {
-      type: 'text/csv;charset=utf-8;',
-    });
-
-  const url =
-    URL.createObjectURL(blob);
-
-  const anchor =
-    document.createElement('a');
-
-  anchor.href = url;
-  anchor.download = `monietar-transactions-${getLagosDateString()}.csv`;
-
-  document.body.appendChild(
-    anchor
-  );
-
-  anchor.click();
-
-  document.body.removeChild(
-    anchor
-  );
-
-  URL.revokeObjectURL(url);
-}
-
 /*
 |--------------------------------------------------------------------------
 | Page
@@ -947,6 +860,8 @@ export default function TransactionsPage() {
     () => createClient(),
     []
   );
+  const { plan } = usePlanAccess();
+  const canExport = plan === 'borderless-pro';
 
   /*
   |--------------------------------------------------------------------------
@@ -1066,7 +981,7 @@ export default function TransactionsPage() {
       setReversalReason('');
       setReversalIdempotencyKey('');
       setSelectedReceipt(null);
-      await loadTransactions();
+      await loadTransactions(true);
     } catch (error) {
       setReversalError(actionableError(error, 'This entry was not corrected.'));
     } finally {
@@ -1080,17 +995,7 @@ export default function TransactionsPage() {
   |--------------------------------------------------------------------------
   */
 
-  const [
-    plan,
-    setPlan,
-  ] = useState<Plan>(
-    'retail-starter'
-  );
-
-  const [
-    canExport,
-    setCanExport,
-  ] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   /*
   |--------------------------------------------------------------------------
@@ -1329,7 +1234,7 @@ export default function TransactionsPage() {
 
   const loadTransactions =
     useCallback(
-      async () => {
+      async (forceRefresh = false) => {
         setLoading(true);
         setError(null);
 
@@ -1343,6 +1248,19 @@ export default function TransactionsPage() {
           );
           setLoading(false);
           return;
+        }
+
+        const cached = getDashboardCache<TransactionsPageCache>(
+          `transactions:${user.id}`,
+        );
+        if (cached) {
+          setBusinessId(cached.value.businessId);
+          setTransactions(cached.value.transactions);
+          setAccounts(cached.value.accounts);
+          setError(null);
+          setLoading(false);
+
+          if (!forceRefresh && isDashboardCacheFresh(cached)) return;
         }
 
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -1513,6 +1431,14 @@ export default function TransactionsPage() {
             : transaction;
         });
         setTransactions(normalizedWithCorrections);
+        setDashboardCache<TransactionsPageCache>(
+          `transactions:${user.id}`,
+          {
+            businessId: activeBusinessId,
+            transactions: normalizedWithCorrections,
+            accounts: loadedAccounts,
+          },
+        );
         await saveOfflineSnapshot(user.id, activeBusinessId, 'transactions-page', {
           transactions: normalizedWithCorrections,
           accounts: loadedAccounts,
@@ -1525,56 +1451,6 @@ export default function TransactionsPage() {
         supabase,
       ]
     );
-
-  /*
-  |--------------------------------------------------------------------------
-  | Load Plan + Automatic Usage
-  |--------------------------------------------------------------------------
-  */
-
-  useEffect(() => {
-    let mounted = true;
-
-    async function loadPlan() {
-      const {
-        data: {
-          user,
-        },
-      } =
-        await supabase.auth.getUser();
-
-      if (!mounted) {
-        return;
-      }
-
-      const nextPlan =
-        normalizePlan(
-          user?.user_metadata
-            ?.subscription_plan ??
-            user?.user_metadata
-              ?.plan
-        );
-
-      setPlan(
-        nextPlan
-      );
-
-      setCanExport(
-        nextPlan ===
-          'borderless-pro'
-      );
-
-      if (!user) {
-        return;
-      }
-    }
-
-    loadPlan();
-
-    return () => {
-      mounted = false;
-    };
-  }, [supabase]);
 
   /*
   |--------------------------------------------------------------------------
@@ -2279,7 +2155,7 @@ export default function TransactionsPage() {
     await offlineQueue.refresh();
     if (navigator.onLine) await syncOfflineEntries(user.id, activeBusinessId);
     await offlineQueue.refresh();
-    await loadTransactions();
+    await loadTransactions(true);
   }
 
   /*
@@ -2448,7 +2324,7 @@ export default function TransactionsPage() {
       setStatementPassword('');
       setStatementPasswordRequired(false);
 
-      await loadTransactions();
+      await loadTransactions(true);
     } catch (uploadError) {
       console.error('Bank statement import failed:', uploadError);
 
@@ -3156,36 +3032,64 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
   |--------------------------------------------------------------------------
   */
 
-  function handleExport() {
-    if (!canExport) {
-      return;
-    }
+  async function handleExportTransactions(
+    selected: Transaction[],
+  ) {
+    if (!canExport || exporting || selected.length === 0) return;
 
-    downloadCsv(
-      filteredTransactions
-    );
+    setExporting(true);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/transactions/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transactions: selected }),
+      });
+
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          upgradeRequired?: boolean;
+        };
+        if (result.upgradeRequired) setCanExport(false);
+        throw new Error(result.error || 'Unable to export transactions.');
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition');
+      const fileName =
+        disposition?.match(/filename="([^"]+)"/i)?.[1] ||
+        `monietar-transactions-${getLagosDateString()}.csv`;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (exportError) {
+      console.error('Transaction export failed:', exportError);
+      setError(
+        exportError instanceof Error
+          ? exportError.message
+          : 'Unable to export transactions.',
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function handleExport() {
+    void handleExportTransactions(filteredTransactions);
   }
 
   function handleExportSelected() {
-    if (!canExport) {
-      return;
-    }
-
-    const selected =
-      filteredTransactions.filter(
-        (transaction) =>
-          selectedTransactions.includes(
-            transaction.id
-          )
-      );
-
-    if (
-      selected.length === 0
-    ) {
-      return;
-    }
-
-    downloadCsv(selected);
+    const selected = filteredTransactions.filter((transaction) =>
+      selectedTransactions.includes(transaction.id),
+    );
+    void handleExportTransactions(selected);
   }
 
   const allVisibleSelected =
@@ -3373,12 +3277,14 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                 handleExport
               }
               disabled={
-                !canExport
+                !canExport || exporting
               }
               className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-3 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               title={
                 canExport
-                  ? 'Export transactions'
+                  ? exporting
+                    ? 'Preparing export'
+                    : 'Export transactions'
                   : 'Available on Borderless Pro'
               }
             >
@@ -3395,7 +3301,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
               )}
 
               <span className="hidden sm:inline">
-                Export
+                {exporting ? 'Exporting…' : 'Export'}
               </span>
             </button>
           </div>
@@ -3750,7 +3656,7 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                         handleExportSelected
                       }
                       disabled={
-                        !canExport
+                        !canExport || exporting
                       }
                       className="flex h-8 items-center justify-center gap-2 border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >

@@ -21,6 +21,11 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  getDashboardCache,
+  isDashboardCacheFresh,
+  setDashboardCache,
+} from '@/lib/dashboard-data-cache';
 
 type ReportPeriod = 'Today' | 'This week' | 'This month' | 'Last month' | 'This year' | 'All time';
 type Currency = 'NGN' | 'XOF';
@@ -54,6 +59,12 @@ type Vault = {
   purchase_status: string | null;
 };
 type Range = { start: string | null; end: string };
+type ReportsCache = {
+  transactions: Transaction[];
+  vaults: Vault[];
+  reversedSaleTransactionIds: string[];
+  correctedTransactionAmounts: Array<[string, number]>;
+};
 
 const BUSINESS_TIME_ZONE = 'Africa/Lagos';
 const CURRENCIES: Currency[] = ['NGN', 'XOF'];
@@ -175,7 +186,7 @@ export default function ReportsPage() {
   const [search, setSearch] = useState('');
   const [transactionType, setTransactionType] = useState<'all' | 'income' | 'expense'>('all');
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -184,6 +195,22 @@ export default function ReportsPage() {
       setLoading(false);
       return;
     }
+    const cacheKey = `reports:${user.id}`;
+    const cached = getDashboardCache<ReportsCache>(cacheKey);
+    if (cached) {
+      setTransactions(cached.value.transactions);
+      setVaults(cached.value.vaults);
+      setReversedSaleTransactionIds(
+        new Set(cached.value.reversedSaleTransactionIds),
+      );
+      setCorrectedTransactionAmounts(
+        new Map(cached.value.correctedTransactionAmounts),
+      );
+      setLoading(false);
+
+      if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+    }
+
     const [transactionResult, vaultResult, saleReversalResult] = await Promise.all([
       supabase.from('transactions').select('id,user_id,type,amount,category,description,date,created_at,status,currency,exchange_rate,amount_base,reference,notes,is_deleted,source,cash_vault_id')
         .eq('user_id', user.id).eq('status', 'completed').or('is_deleted.is.null,is_deleted.eq.false')
@@ -198,12 +225,14 @@ export default function ReportsPage() {
       setLoading(false);
       return;
     }
+    let loadedVaults: Vault[] = [];
     if (vaultResult.error) {
       // The business report can still work if vault data is temporarily unavailable.
       console.error('Reports Cash Vault error:', vaultResult.error);
       setVaults([]);
     } else {
-      setVaults((vaultResult.data || []) as Vault[]);
+      loadedVaults = (vaultResult.data || []) as Vault[];
+      setVaults(loadedVaults);
     }
     if (saleReversalResult.error) {
       console.error('Reports sale correction error:', saleReversalResult.error);
@@ -211,9 +240,10 @@ export default function ReportsPage() {
       setLoading(false);
       return;
     }
-    setReversedSaleTransactionIds(new Set((saleReversalResult.data ?? [])
+    const reversedSaleTransactionIds = (saleReversalResult.data ?? [])
       .map((row: { source_sale_transaction_id: string | null }) => row.source_sale_transaction_id)
-      .filter((id: string | null): id is string => Boolean(id))));
+      .filter((id: string | null): id is string => Boolean(id));
+    setReversedSaleTransactionIds(new Set(reversedSaleTransactionIds));
     const correctionResult = await supabase
       .from('transaction_reversals')
       .select('original_transaction_id, corrected_amount, correction_version')
@@ -224,10 +254,19 @@ export default function ReportsPage() {
       setLoading(false);
       return;
     }
-    setCorrectedTransactionAmounts(new Map((correctionResult.data ?? []).map((row: { original_transaction_id: string; corrected_amount: number | string; correction_version: number }) => [
+    const correctedTransactionAmounts = (correctionResult.data ?? []).map((row: { original_transaction_id: string; corrected_amount: number | string; correction_version: number }) => [
       String(row.original_transaction_id), toNumber(row.corrected_amount),
-    ])));
-    setTransactions(((transactionResult.data || []) as Transaction[]).filter(t => currencyOf(t.currency) !== null));
+    ] as [string, number]);
+    setCorrectedTransactionAmounts(new Map(correctedTransactionAmounts));
+    const loadedTransactions = ((transactionResult.data || []) as Transaction[])
+      .filter(t => currencyOf(t.currency) !== null);
+    setTransactions(loadedTransactions);
+    setDashboardCache<ReportsCache>(cacheKey, {
+      transactions: loadedTransactions,
+      vaults: loadedVaults,
+      reversedSaleTransactionIds,
+      correctedTransactionAmounts,
+    });
     setLoading(false);
   }, [supabase]);
 
@@ -353,7 +392,7 @@ export default function ReportsPage() {
 
       <div className="mb-6 flex flex-col gap-2 border border-gray-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2 text-xs text-gray-500"><Wallet size={14} className="text-emerald-900" /><span>Showing <strong className="text-gray-900">{selectedCurrency}</strong> transactions only. Sources: {moneySourceLabel}.</span></div>
-        <div className="flex items-center gap-3"><p className="text-[11px] text-gray-400">Business timezone: Africa/Lagos</p><button type="button" onClick={() => void loadData()} disabled={loading} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-900 disabled:opacity-50"><RefreshCw size={13} className={loading ? 'animate-spin' : ''} />Refresh</button></div>
+        <div className="flex items-center gap-3"><p className="text-[11px] text-gray-400">Business timezone: Africa/Lagos</p><button type="button" onClick={() => void loadData(true)} disabled={loading} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-900 disabled:opacity-50"><RefreshCw size={13} className={loading ? 'animate-spin' : ''} />Refresh</button></div>
       </div>
 
       {error && <div className="mb-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}

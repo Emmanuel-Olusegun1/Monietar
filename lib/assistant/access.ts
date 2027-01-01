@@ -1,6 +1,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { hasPlanFeatureForUser } from '@/lib/plan-access';
 
 export const ASSISTANT_MODULES = [
   'overview',
@@ -168,38 +169,19 @@ export async function getAssistantAccess(): Promise<AssistantAccessResult> {
       return denied('This business is currently unavailable.');
     }
 
-    const { data: subscriptions, error: subscriptionError } =
-      await supabaseAdmin
-        .from('subscriptions')
-        .select('plan, status, starts_at, ends_at')
-        .eq('user_id', business.owner_id)
-        .eq('status', 'active')
-        .in('plan', ['growing_merchant', 'borderless_pro'])
-        .order('created_at', { ascending: false })
-        .limit(10);
-
-    if (subscriptionError) {
+    let eligibleSubscription: boolean;
+    try {
+      eligibleSubscription = await hasPlanFeatureForUser(
+        business.owner_id,
+        'team_access',
+      );
+    } catch (subscriptionError) {
       console.error(
         'Assistant subscription lookup failed:',
         subscriptionError,
       );
-
       return denied('Unable to verify the business subscription.', 500);
     }
-
-    const now = Date.now();
-    const eligibleSubscription = (subscriptions ?? []).some(
-      (subscription) => {
-        const startsAt = subscription.starts_at
-          ? new Date(subscription.starts_at).getTime()
-          : 0;
-        const endsAt = subscription.ends_at
-          ? new Date(subscription.ends_at).getTime()
-          : null;
-
-        return startsAt <= now && (endsAt === null || endsAt > now);
-      },
-    );
 
     if (!eligibleSubscription) {
       return denied('The business team plan is not active.', 403);

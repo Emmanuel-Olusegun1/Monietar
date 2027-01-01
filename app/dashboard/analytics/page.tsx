@@ -15,18 +15,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
-  useCallback,
-  useEffect,
   useMemo,
   useState,
 } from 'react';
 
-import { createClient } from '@/lib/supabase/client';
-
-type Plan =
-  | 'retail-starter'
-  | 'growing-merchant'
-  | 'borderless-pro';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Period =
   | 'Today'
@@ -220,17 +213,6 @@ const topProducts = [
   },
 ];
 
-function normalizePlan(value: unknown): Plan {
-  if (
-    value === 'growing-merchant' ||
-    value === 'borderless-pro'
-  ) {
-    return value;
-  }
-
-  return 'retail-starter';
-}
-
 function formatCurrency(amount: number) {
   return new Intl.NumberFormat('en-NG', {
     style: 'currency',
@@ -244,54 +226,10 @@ function formatPercentage(value: number) {
 }
 
 export default function AnalyticsPage() {
-  const supabase = useMemo(
-    () => createClient(),
-    [],
-  );
-
-  const [currentPlan, setCurrentPlan] =
-    useState<Plan>('retail-starter');
-
-  const [planLoading, setPlanLoading] =
-    useState(true);
+  const { plan: currentPlan, loading: planLoading } = usePlanAccess();
 
   const [period, setPeriod] =
     useState<Period>('This month');
-
-  const loadPlan = useCallback(
-    async () => {
-      setPlanLoading(true);
-
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-
-        if (!user) {
-          setCurrentPlan('retail-starter');
-          return;
-        }
-
-        const metadataPlan =
-          user.user_metadata
-            ?.subscription_plan ??
-          user.user_metadata?.plan;
-
-        setCurrentPlan(
-          normalizePlan(metadataPlan),
-        );
-      } catch {
-        setCurrentPlan('retail-starter');
-      } finally {
-        setPlanLoading(false);
-      }
-    },
-    [supabase],
-  );
-
-  useEffect(() => {
-    void loadPlan();
-  }, [loadPlan]);
 
   const hasAnalyticsAccess =
     currentPlan === 'growing-merchant' ||
