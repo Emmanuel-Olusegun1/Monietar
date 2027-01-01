@@ -178,3 +178,13 @@ reports, and plan-based feature access.
 2. Resolve recorder names from the owner-authorized team API; keep a clear
    "Unknown team member" label and log lookup failures.
 3. Validate the Cash Vault page with editor diagnostics.
+
+## Prepared Growing Merchant Cash Vault capacity correction
+
+1. Added a Supabase migration to raise active Growing Merchant vaults to at
+   least 500,000 NGN, without reducing higher stored limits or changing active
+   Borderless Pro vaults.
+2. Cash Vault screens already display and enforce the stored `capacity_limit`,
+   so the migration corrects both the recorded limit and its displayed value.
+3. The migration has not been applied to a remote Supabase project; verify the
+   target project before applying it.
