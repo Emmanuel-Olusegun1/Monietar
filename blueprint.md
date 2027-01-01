@@ -227,4 +227,6 @@ reports, and plan-based feature access.
    while loading and keeps that fallback after an initial access-request
    failure; this affects displayed labels, not server-side entitlement checks.
 5. IDE diagnostics reported no errors in the modified dashboard/cache/plan
-   files. A CLI production build was not run.
+   files. A deployment build later exposed JSX in `lib/use-plan-access.ts`;
+   the provider was renamed to `.tsx`. The production build has not yet been
+   rerun after that fix.

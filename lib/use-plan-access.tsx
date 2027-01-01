@@ -60,7 +60,9 @@ export function PlanAccessProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const lastSuccessAt = useRef(0);
   const hasLoadedSuccessfully = useRef(false);
-  const requestInFlight = useRef<Promise<void> | null>(null);
+  const requestInFlight = useRef<Promise<void> | null>(
+    null,
+  );
 
   useEffect(() => {
     let mounted = true;
