@@ -155,3 +155,17 @@ reports, and plan-based feature access.
    assistant permissions; keep assistant-specific, business-scoped API checks.
 3. Validate the layout and permission-gated actions with TypeScript and diff
    checks.
+
+## Completed assistant sales workflow alignment
+
+1. Use one paid/credit sale flow with a multi-product cart, quantity and stock
+   validation, same-currency enforcement, and actual XOF exchange rates.
+2. Support cash/transfer split payments and require an assigned, matching Cash
+   Vault whenever cash is collected.
+3. Support total-only NGN credit sales with initial split payments, customer
+   contact details, and due dates through the existing permission-checked path.
+4. Group assistant sales history by transaction or credit sale, matching owner
+   history while keeping the view scoped to the assistant's own entries.
+5. Keep assistant sale visibility and fixed permissions unchanged, and use
+   catalog prices without granting assistants price-edit access.
+6. Validate the changed pages with editor diagnostics.

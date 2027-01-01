@@ -82,6 +82,7 @@ export async function GET() {
           id,
           product_id,
           transaction_id,
+          credit_sale_id,
           quantity,
           unit_price,
           total_amount,

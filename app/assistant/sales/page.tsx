@@ -35,6 +35,7 @@ type Sale = {
   id: string;
   product_id: string | null;
   transaction_id: string | null;
+  credit_sale_id: string | null;
   quantity: number;
   unit_price: number;
   total_amount: number;
@@ -50,6 +51,23 @@ type Sale = {
     id: string;
     name: string;
   } | null;
+};
+
+type SaleGroup = {
+  id: string;
+  transactionId: string | null;
+  creditSaleId: string | null;
+  items: Sale[];
+  productNames: string[];
+  totalAmount: number;
+  totalQuantity: number;
+  currency: string;
+  status: string;
+  saleDate: string;
+  customerName: string | null;
+  customerReference: string | null;
+  notes: string | null;
+  createdAt: string;
 };
 
 type ApiResponse = {
@@ -212,12 +230,11 @@ export default function AssistantSalesPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
 
-  const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
+  const [selectedSale, setSelectedSale] = useState<SaleGroup | null>(null);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [saleType, setSaleType] = useState<'paid' | 'credit'>('paid');
-  const [creditTotalOnly, setCreditTotalOnly] = useState(true);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerReference, setCustomerReference] = useState('');
@@ -251,9 +268,7 @@ export default function AssistantSalesPage() {
       ),
     [cartItems],
   );
-  const creditSaleTotal = creditTotalOnly
-    ? Number(creditTotal || 0)
-    : cartTotal;
+  const creditSaleTotal = Number(creditTotal || 0);
 
   const loadSales = useCallback(async (silent = false) => {
     if (silent) {
@@ -304,13 +319,57 @@ export default function AssistantSalesPage() {
     loadSales();
   }, [loadSales]);
 
+  const saleGroups = useMemo(() => {
+    const grouped = new Map<string, SaleGroup>();
+
+    for (const sale of sales) {
+      const key = sale.credit_sale_id
+        ? `credit-${sale.credit_sale_id}`
+        : sale.transaction_id ?? `legacy-${sale.id}`;
+      const existing = grouped.get(key);
+
+      if (existing) {
+        existing.items.push(sale);
+        existing.totalAmount += Number(sale.total_amount) || 0;
+        existing.totalQuantity += Number(sale.quantity) || 0;
+        const productName = sale.product?.name || 'Deleted product';
+        if (!existing.productNames.includes(productName)) {
+          existing.productNames.push(productName);
+        }
+        continue;
+      }
+
+      const productName = sale.product?.name || 'Deleted product';
+      grouped.set(key, {
+        id: key,
+        transactionId: sale.transaction_id,
+        creditSaleId: sale.credit_sale_id,
+        items: [sale],
+        productNames: [productName],
+        totalAmount: Number(sale.total_amount) || 0,
+        totalQuantity: Number(sale.quantity) || 0,
+        currency: sale.currency,
+        status: sale.status,
+        saleDate: sale.sale_date,
+        customerName: sale.customer_name,
+        customerReference: sale.customer_reference,
+        notes: sale.notes,
+        createdAt: sale.created_at,
+      });
+    }
+
+    return [...grouped.values()].sort(
+      (a, b) =>
+        new Date(b.saleDate).getTime() - new Date(a.saleDate).getTime(),
+    );
+  }, [sales]);
+
   const filteredSales = useMemo(() => {
-    let result = [...sales];
+    let result = [...saleGroups];
 
     if (statusFilter !== 'all') {
       result = result.filter(
-        (sale) =>
-          sale.status?.toLowerCase() === statusFilter
+        (sale) => sale.status?.toLowerCase() === statusFilter,
       );
     }
 
@@ -319,7 +378,7 @@ export default function AssistantSalesPage() {
 
       if (range) {
         result = result.filter((sale) => {
-          const date = new Date(sale.sale_date);
+          const date = new Date(sale.saleDate);
 
           return (
             date >= range.start &&
@@ -334,10 +393,11 @@ export default function AssistantSalesPage() {
     if (query) {
       result = result.filter((sale) => {
         const searchable = [
-          sale.product?.name,
-          sale.customer_name,
-          sale.customer_reference,
-          sale.transaction_id,
+          ...sale.productNames,
+          sale.customerName,
+          sale.customerReference,
+          sale.transactionId,
+          sale.creditSaleId,
           sale.notes,
           sale.status,
         ]
@@ -351,10 +411,10 @@ export default function AssistantSalesPage() {
 
     return result.sort(
       (a, b) =>
-        new Date(b.sale_date).getTime() -
-        new Date(a.sale_date).getTime()
+        new Date(b.saleDate).getTime() -
+        new Date(a.saleDate).getTime(),
     );
-  }, [sales, statusFilter, dateFilter, search]);
+  }, [saleGroups, statusFilter, dateFilter, search]);
 
   const totals = useMemo(() => {
     const completed = filteredSales.filter(
@@ -364,12 +424,12 @@ export default function AssistantSalesPage() {
     return {
       revenue: completed.reduce(
         (sum, sale) =>
-          sum + (Number(sale.total_amount) || 0),
+          sum + sale.totalAmount,
         0
       ),
       units: completed.reduce(
         (sum, sale) =>
-          sum + (Number(sale.quantity) || 0),
+          sum + sale.totalQuantity,
         0
       ),
       count: filteredSales.length,
@@ -599,7 +659,6 @@ export default function AssistantSalesPage() {
     const name = customerName.trim();
     const cash = Number(cashAmount);
     const transfer = Number(transferAmount);
-    const totalOnly = creditTotalOnly;
 
     if (
       !businessId ||
@@ -612,21 +671,10 @@ export default function AssistantSalesPage() {
       transfer < 0 ||
       cash + transfer > total ||
       (cash > 0 && !cashVaultId) ||
-      (!totalOnly && (cartItems.length === 0 || cartCurrency !== 'NGN')) ||
-      (!totalOnly && cartItems.some((item) => {
-        const amount = Number(item.quantity);
-        return (
-          !Number.isFinite(amount) ||
-          amount <= 0 ||
-          (!item.isService &&
-            (!Number.isInteger(amount) ||
-              amount > Number(item.availableStock ?? 0)))
-        );
-      })) ||
       (creditDueDate && creditDueDate < saleDate)
     ) {
       setRecordError(
-        'Enter valid customer and sale details. Credit sales require NGN products and an initial payment no greater than the total.',
+        'Enter valid customer and sale details. Initial payments cannot exceed the total.',
       );
       return;
     }
@@ -647,56 +695,29 @@ export default function AssistantSalesPage() {
         businessDate: saleDate,
         status: 'waiting',
         payload: {
-          total_only: totalOnly,
+          total_only: true,
           total_amount: total,
-          currency: totalOnly ? 'NGN' : cartCurrency,
+          currency: 'NGN',
           customer_name: name,
           customer_phone: customerPhone.trim() || null,
           due_date: creditDueDate || null,
           notes: null,
-          items: totalOnly
-            ? []
-            : cartItems.map((item) => ({
-                product_id: item.productId,
-                product_name: item.productName,
-                quantity: Number(item.quantity),
-                unit_price: item.unitPrice,
-              })),
+          items: [],
           cash_amount: cash,
           transfer_amount: transfer,
-          rpc_args: totalOnly
-            ? {
-                p_business_id: businessId,
-                p_total_amount: total,
-                p_currency: 'NGN',
-                p_customer_name: name,
-                p_customer_phone: customerPhone.trim() || null,
-                p_sale_date: saleDate,
-                p_due_date: creditDueDate || null,
-                p_initial_cash_amount: cash,
-                p_initial_transfer_amount: transfer,
-                p_cash_vault_id: cash > 0 ? cashVaultId : null,
-                p_notes: null,
-              }
-            : {
-                p_items: cartItems.map((item) => ({
-                  product_id: item.productId,
-                  product_name: item.productName,
-                  quantity: Number(item.quantity),
-                  unit_price: item.unitPrice,
-                })),
-                p_currency: cartCurrency,
-                p_customer_name: name,
-                p_customer_phone: customerPhone.trim() || null,
-                p_sale_date: saleDate,
-                p_due_date: creditDueDate || null,
-                p_initial_paid: 0,
-                p_cash_vault_id: cash > 0 ? cashVaultId : null,
-                p_notes: null,
-                p_initial_cash_amount: cash,
-                p_initial_transfer_amount: transfer,
-                p_account_id: null,
-              },
+          rpc_args: {
+            p_business_id: businessId,
+            p_total_amount: total,
+            p_currency: 'NGN',
+            p_customer_name: name,
+            p_customer_phone: customerPhone.trim() || null,
+            p_sale_date: saleDate,
+            p_due_date: creditDueDate || null,
+            p_initial_cash_amount: cash,
+            p_initial_transfer_amount: transfer,
+            p_cash_vault_id: cash > 0 ? cashVaultId : null,
+            p_notes: null,
+          },
         },
         syncedAt: null,
         error: null,
@@ -708,7 +729,6 @@ export default function AssistantSalesPage() {
       setCustomerPhone('');
       setCreditTotal('');
       setCreditDueDate('');
-      setCreditTotalOnly(true);
       setCashAmount('0');
       setTransferAmount('0');
       setCashVaultId('');
@@ -898,7 +918,7 @@ export default function AssistantSalesPage() {
               Record a sale
             </h2>
             <p className="mt-1 text-xs text-gray-500">
-              Add products, confirm payment, and save to your sales history.
+              Add products, record payment or balance due, and save the sale.
             </p>
           </div>
           <div className="flex gap-1 border border-gray-200 bg-gray-50 p-1">
@@ -938,21 +958,12 @@ export default function AssistantSalesPage() {
         {saleType === 'credit' && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-emerald-100 bg-emerald-50/50 p-3">
             <p className="text-xs text-gray-600">
-              Credit sales and balances are recorded in NGN.
+              Credit sales are recorded as a total in NGN.
             </p>
-            <label className="flex items-center gap-2 text-xs font-medium text-gray-700">
-              <input
-                type="checkbox"
-                checked={creditTotalOnly}
-                onChange={(event) => setCreditTotalOnly(event.target.checked)}
-                className="h-4 w-4 accent-emerald-800"
-              />
-              Enter total only
-            </label>
           </div>
         )}
 
-        {saleType === 'paid' || !creditTotalOnly ? (
+        {saleType === 'paid' ? (
           <>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px_auto]">
               <label className="text-xs text-gray-600">
@@ -1204,14 +1215,12 @@ export default function AssistantSalesPage() {
           </div>
           <div className="w-full text-left sm:w-auto sm:text-right">
             <p className="text-xs text-gray-500">
-              {saleType === 'credit' ? 'Sale total' : 'Total due'}
+              Sale total
             </p>
             <p className="mt-1 text-xl font-semibold text-gray-900">
               {formatMoney(
                 saleType === 'credit' ? creditSaleTotal : cartTotal,
-                saleType === 'credit' && creditTotalOnly
-                  ? 'NGN'
-                  : cartCurrency,
+                saleType === 'credit' ? 'NGN' : cartCurrency,
               )}
             </p>
           </div>
@@ -1219,7 +1228,10 @@ export default function AssistantSalesPage() {
 
         <button
           type="submit"
-          disabled={recording || products.length === 0}
+          disabled={
+            recording ||
+            (saleType === 'paid' && products.length === 0)
+          }
           className="mt-5 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
         >
           {recording ? (
@@ -1600,15 +1612,16 @@ export default function AssistantSalesPage() {
 
                           <div className="min-w-0">
                             <p className="max-w-[220px] truncate text-xs font-semibold text-gray-800">
-                              {sale.product?.name || 'Deleted product'}
+                              {sale.productNames.join(', ')}
                             </p>
 
                             <p className="mt-1 text-[10px] text-gray-400">
-                              {formatMoney(
-                                Number(sale.unit_price) || 0,
-                                sale.currency || 'NGN'
-                              )}{' '}
-                              per unit
+                              {sale.items.length === 1
+                                ? `${formatMoney(
+                                    Number(sale.items[0].unit_price) || 0,
+                                    sale.currency || 'NGN',
+                                  )} per unit`
+                                : `${sale.items.length} products`}
                             </p>
                           </div>
                         </div>
@@ -1616,25 +1629,25 @@ export default function AssistantSalesPage() {
 
                       <td className="px-5 py-4">
                         <p className="text-xs text-gray-700">
-                          {sale.customer_name || 'Walk-in customer'}
+                          {sale.customerName || 'Walk-in customer'}
                         </p>
 
-                        {sale.customer_reference && (
+                        {sale.customerReference && (
                           <p className="mt-1 text-[10px] text-gray-400">
-                            {sale.customer_reference}
+                            {sale.customerReference}
                           </p>
                         )}
                       </td>
 
                       <td className="px-5 py-4">
                         <span className="text-xs text-gray-600">
-                          {formatDate(sale.sale_date)}
+                          {formatDate(sale.saleDate)}
                         </span>
                       </td>
 
                       <td className="px-5 py-4">
                         <span className="text-xs font-medium text-gray-700">
-                          {Number(sale.quantity).toLocaleString()}
+                          {sale.totalQuantity.toLocaleString()}
                         </span>
                       </td>
 
@@ -1654,7 +1667,7 @@ export default function AssistantSalesPage() {
 
                       <td className="px-5 py-4 text-right text-xs font-semibold tabular-nums text-gray-900">
                         {formatMoney(
-                          Number(sale.total_amount) || 0,
+                          sale.totalAmount,
                           sale.currency || 'NGN'
                         )}
                       </td>
@@ -1683,7 +1696,7 @@ export default function AssistantSalesPage() {
                   page * PAGE_SIZE,
                   filteredSales.length
                 )}{' '}
-                of {filteredSales.length}
+                of                 {filteredSales.length}
               </p>
 
               <div className="flex items-center gap-2">
@@ -1765,7 +1778,7 @@ export default function AssistantSalesPage() {
 
                 <p className="mt-1 text-2xl font-semibold tracking-tight text-gray-900">
                   {formatMoney(
-                    Number(selectedSale.total_amount) || 0,
+                    selectedSale.totalAmount,
                     selectedSale.currency || 'NGN'
                   )}
                 </p>
@@ -1775,30 +1788,33 @@ export default function AssistantSalesPage() {
                 {[
                   {
                     label: 'Product',
-                    value: selectedSale.product?.name || 'Deleted product',
+                    value: selectedSale.productNames.join(', '),
                   },
                   {
                     label: 'Customer',
-                    value: selectedSale.customer_name || 'Walk-in customer',
+                    value: selectedSale.customerName || 'Walk-in customer',
                   },
                   {
                     label: 'Customer reference',
-                    value: selectedSale.customer_reference || '—',
+                    value: selectedSale.customerReference || '—',
                   },
                   {
                     label: 'Quantity',
-                    value: Number(selectedSale.quantity).toLocaleString(),
+                    value: selectedSale.totalQuantity.toLocaleString(),
                   },
                   {
                     label: 'Unit price',
-                    value: formatMoney(
-                      Number(selectedSale.unit_price) || 0,
-                      selectedSale.currency || 'NGN'
-                    ),
+                    value:
+                      selectedSale.items.length === 1
+                        ? formatMoney(
+                            Number(selectedSale.items[0].unit_price) || 0,
+                            selectedSale.currency || 'NGN',
+                          )
+                        : 'Varies by product',
                   },
                   {
                     label: 'Sale date',
-                    value: formatDate(selectedSale.sale_date),
+                    value: formatDate(selectedSale.saleDate),
                   },
                   {
                     label: 'Status',
@@ -1806,11 +1822,14 @@ export default function AssistantSalesPage() {
                   },
                   {
                     label: 'Transaction ID',
-                    value: selectedSale.transaction_id || '—',
+                    value:
+                      selectedSale.transactionId ??
+                      selectedSale.creditSaleId ??
+                      '—',
                   },
                   {
                     label: 'Recorded',
-                    value: formatDateTime(selectedSale.created_at),
+                    value: formatDateTime(selectedSale.createdAt),
                   },
                 ].map((item) => (
                   <div
