@@ -689,7 +689,6 @@ export default function AssistantDashboardShell({
               </div>
             </div>
           </div>
-          </div>
         </header>
 
         <main className="min-w-0 pt-[72px]">
