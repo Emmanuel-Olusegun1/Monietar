@@ -575,11 +575,17 @@ function VaultMetric({
 function MovementRow({
   transaction,
   currentUserId,
+  actorNames,
 }: {
   transaction: Transaction;
   currentUserId: string;
+  actorNames: Record<string, string>;
 }) {
   const isIncome = transaction.type === 'income';
+  const recorderName =
+    transaction.user_id === currentUserId
+      ? 'you'
+      : actorNames[transaction.user_id] || 'Unknown team member';
 
   return (
     <div className="flex min-w-0 items-start justify-between gap-2 border-b border-gray-100 py-4 last:border-b-0 sm:gap-4">
@@ -607,10 +613,10 @@ function MovementRow({
             <span>•</span>
             <span>{formatTransactionDate(transaction)}</span>
             <span>•</span>
-            <span className="max-w-full break-words" title={transaction.user_id}>
+            <span className="max-w-full break-words" title={recorderName}>
               {transaction.user_id === currentUserId
                 ? 'Recorded by you'
-                : `Recorded by team member (${transaction.user_id.slice(0, 8)})`}
+                : `Recorded by ${recorderName}`}
             </span>
           </div>
         </div>
@@ -645,6 +651,7 @@ export default function CashVaultPage() {
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [currentUserId, setCurrentUserId] = useState('');
+  const [actorNames, setActorNames] = useState<Record<string, string>>({});
   const [isBusinessOwner, setIsBusinessOwner] = useState(false);
 
   const [selectedVaultId, setSelectedVaultId] = useState('');
@@ -819,6 +826,46 @@ export default function CashVaultPage() {
       return (b.created_at ?? '').localeCompare(a.created_at ?? '');
     });
 
+    let resolvedActorNames: Record<string, string> = {};
+    const hasOtherActors = mergedTransactions.some(
+      (transaction) => transaction.user_id !== userId,
+    );
+    if (hasOtherActors && ownedBusinesses.length > 0) {
+      try {
+        const response = await fetch('/api/team', { cache: 'no-store' });
+        const result = (await response.json()) as {
+          actors?: Array<{ user_id?: unknown; name?: unknown }>;
+          message?: string;
+        };
+
+        if (!response.ok || !Array.isArray(result.actors)) {
+          throw new Error(
+            result.message || 'Could not resolve transaction recorders.',
+          );
+        }
+
+        resolvedActorNames = Object.fromEntries(
+          result.actors
+            .filter(
+              (
+                actor,
+              ): actor is { user_id: string; name: string } =>
+                typeof actor.user_id === 'string' &&
+                typeof actor.name === 'string',
+            )
+            .map((actor) => [
+              actor.user_id,
+              actor.name.trim() || 'Unknown team member',
+            ]),
+        );
+      } catch (actorError) {
+        console.error(
+          '[Cash Vault] Transaction recorder lookup failed:',
+          actorError,
+        );
+      }
+    }
+
     const [entitlementResult, redemptionResult, subscriptionResult] =
       await Promise.all([
         supabase
@@ -848,6 +895,7 @@ export default function CashVaultPage() {
     if (secondaryError) throw secondaryError;
 
     setCurrentUserId(userId);
+    setActorNames(resolvedActorNames);
     setIsBusinessOwner(ownedBusinesses.length > 0 || ownedVaults.length > 0);
     setTransactions(mergedTransactions);
     setVaults(mappedVaults);
@@ -2600,6 +2648,7 @@ async function submitCardAuthorization() {
                         key={transaction.id}
                         transaction={transaction}
                         currentUserId={currentUserId}
+                        actorNames={actorNames}
                       />
                     ))
                   )}

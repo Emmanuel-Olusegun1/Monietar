@@ -170,3 +170,11 @@ reports, and plan-based feature access.
 5. Keep assistant sale visibility and fixed permissions unchanged, and use
    catalog prices without granting assistants price-edit access.
 6. Validate the changed pages with editor diagnostics.
+
+## Completed team transaction attribution display
+
+1. Show team members' names in Cash Vault movement activity instead of exposing
+   a truncated user ID.
+2. Resolve recorder names from the owner-authorized team API; keep a clear
+   "Unknown team member" label and log lookup failures.
+3. Validate the Cash Vault page with editor diagnostics.
