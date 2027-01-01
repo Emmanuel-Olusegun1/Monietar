@@ -27,6 +27,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -50,8 +51,15 @@ import { actionableError } from '@/lib/actionable-error';
 import { usePlanAccess } from '@/lib/use-plan-access';
 import OfflineQueueNotice from '@/components/dashboard/OfflineQueueNotice';
 import { useOfflineQueue } from '@/lib/offline/use-offline-queue';
-import { enqueueOfflineEntry, getOfflineScope, getOfflineSnapshot, saveOfflineScope, saveOfflineSnapshot, type OfflineEntry } from '@/lib/offline/store';
-import { syncOfflineEntries } from '@/lib/offline/sync';
+import {
+  enqueueOfflineEntry,
+  getOfflineScope,
+  getOfflineSnapshot,
+  saveOfflineScope,
+  saveOfflineSnapshot,
+  type OfflineEntry,
+  type OfflineStatus,
+} from '@/lib/offline/store';
 
 /*
 |--------------------------------------------------------------------------
@@ -860,14 +868,45 @@ export default function TransactionsPage() {
     () => createClient(),
     []
   );
-  const { plan } = usePlanAccess();
+  const { plan, features } = usePlanAccess();
   const [exportAccessRevoked, setExportAccessRevoked] = useState(false);
+  const [exportQuotaResetAt, setExportQuotaResetAt] = useState<number | null>(
+    null,
+  );
+  const hasExportEntitlement =
+    features.financial_statement_exports === true;
   const canExport =
-    plan === 'borderless-pro' && !exportAccessRevoked;
+    hasExportEntitlement && !exportAccessRevoked;
+  const exportQuotaReached =
+    exportQuotaResetAt !== null && exportQuotaResetAt > Date.now();
+  const exportTitle = exportQuotaReached
+    ? 'Growing Merchant weekly export limit reached. Resets Monday.'
+    : plan === 'borderless-pro'
+      ? 'Unlimited exports with Borderless Pro'
+      : canExport
+        ? 'Growing Merchant includes 5 exports per Monday–Sunday week'
+        : 'Available on Growing Merchant and Borderless Pro';
 
   useEffect(() => {
     setExportAccessRevoked(false);
-  }, [plan]);
+    setExportQuotaResetAt(null);
+  }, [hasExportEntitlement, plan]);
+
+  useEffect(() => {
+    if (exportQuotaResetAt === null) return;
+
+    const delay = exportQuotaResetAt - Date.now();
+    if (delay <= 0) {
+      setExportQuotaResetAt(null);
+      return;
+    }
+
+    const timeout = window.setTimeout(
+      () => setExportQuotaResetAt(null),
+      delay,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [exportQuotaResetAt]);
 
   /*
   |--------------------------------------------------------------------------
@@ -885,6 +924,11 @@ export default function TransactionsPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [businessId, setBusinessId] = useState<string | null>(null);
   const offlineQueue = useOfflineQueue(currentUserId, businessId);
+  const observedOfflineStatuses = useRef(
+    new Map<string, OfflineStatus>(),
+  );
+  const syncCompletedEntries = useRef(false);
+  const queueWasSyncing = useRef(false);
 
   const [
     accounts,
@@ -1240,8 +1284,8 @@ export default function TransactionsPage() {
 
   const loadTransactions =
     useCallback(
-      async (forceRefresh = false) => {
-        setLoading(true);
+      async (forceRefresh = false, silent = false) => {
+        if (!silent) setLoading(true);
         setError(null);
 
         const { data: { session } } = await supabase.auth.getSession();
@@ -1259,6 +1303,7 @@ export default function TransactionsPage() {
         const cached = getDashboardCache<TransactionsPageCache>(
           `transactions:${user.id}`,
         );
+        let hasSavedData = Boolean(cached);
         if (cached) {
           setBusinessId(cached.value.businessId);
           setTransactions(cached.value.transactions);
@@ -1269,19 +1314,26 @@ export default function TransactionsPage() {
           if (!forceRefresh && isDashboardCacheFresh(cached)) return;
         }
 
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          const scope = await getOfflineScope(user.id);
-          const snapshot = scope?.businessId
-            ? await getOfflineSnapshot<{ transactions: Transaction[]; accounts: AccountOption[] }>(user.id, scope.businessId, 'transactions-page')
+        if (!cached) {
+          const savedScope = await getOfflineScope(user.id);
+          const savedSnapshot = savedScope?.businessId
+            ? await getOfflineSnapshot<{
+                transactions: Transaction[];
+                accounts: AccountOption[];
+              }>(user.id, savedScope.businessId, 'transactions-page')
             : null;
-          if (scope?.businessId && snapshot) {
-            setBusinessId(scope.businessId);
-            setTransactions(snapshot.transactions ?? []);
-            setAccounts(snapshot.accounts ?? []);
+          if (savedScope?.businessId && savedSnapshot) {
+            hasSavedData = true;
+            setBusinessId(savedScope.businessId);
+            setTransactions(savedSnapshot.transactions ?? []);
+            setAccounts(savedSnapshot.accounts ?? []);
             setError(null);
             setLoading(false);
-            return;
           }
+        }
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          if (hasSavedData) return;
           setError('Open this page while connected once so Monietar can save your business details for offline use.');
           setTransactions([]);
           setLoading(false);
@@ -1467,6 +1519,31 @@ export default function TransactionsPage() {
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions]);
+
+  useEffect(() => {
+    for (const entry of offlineQueue.entries) {
+      const previousStatus = observedOfflineStatuses.current.get(entry.id);
+      if (previousStatus && previousStatus !== 'synced' && entry.status === 'synced') {
+        syncCompletedEntries.current = true;
+      }
+      observedOfflineStatuses.current.set(entry.id, entry.status);
+    }
+  }, [offlineQueue.entries]);
+
+  useEffect(() => {
+    if (offlineQueue.syncing) {
+      queueWasSyncing.current = true;
+      return;
+    }
+
+    if (queueWasSyncing.current) {
+      queueWasSyncing.current = false;
+      if (syncCompletedEntries.current) {
+        syncCompletedEntries.current = false;
+        void loadTransactions(true, true);
+      }
+    }
+  }, [loadTransactions, offlineQueue.syncing]);
 
   /*
   |--------------------------------------------------------------------------
@@ -2159,9 +2236,6 @@ export default function TransactionsPage() {
       false
     );
     await offlineQueue.refresh();
-    if (navigator.onLine) await syncOfflineEntries(user.id, activeBusinessId);
-    await offlineQueue.refresh();
-    await loadTransactions(true);
   }
 
   /*
@@ -3041,7 +3115,14 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
   async function handleExportTransactions(
     selected: Transaction[],
   ) {
-    if (!canExport || exporting || selected.length === 0) return;
+    if (
+      !canExport ||
+      exportQuotaReached ||
+      exporting ||
+      selected.length === 0
+    ) {
+      return;
+    }
 
     setExporting(true);
     setError(null);
@@ -3057,8 +3138,14 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
         const result = (await response.json().catch(() => ({}))) as {
           error?: string;
           upgradeRequired?: boolean;
+          quotaReached?: boolean;
+          resetAt?: string | null;
         };
         if (result.upgradeRequired) setExportAccessRevoked(true);
+        if (result.quotaReached && result.resetAt) {
+          const resetAt = Date.parse(result.resetAt);
+          if (Number.isFinite(resetAt)) setExportQuotaResetAt(resetAt);
+        }
         throw new Error(result.error || 'Unable to export transactions.');
       }
 
@@ -3283,18 +3370,12 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                 handleExport
               }
               disabled={
-                !canExport || exporting
+                !canExport || exportQuotaReached || exporting
               }
               className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-3 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-              title={
-                canExport
-                  ? exporting
-                    ? 'Preparing export'
-                    : 'Export transactions'
-                  : 'Available on Borderless Pro'
-              }
+              title={exportTitle}
             >
-              {canExport ? (
+              {canExport && !exportQuotaReached ? (
                 <Download
                   size={15}
                   strokeWidth={1.7}
@@ -3662,11 +3743,12 @@ logo.src = 'https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboa
                         handleExportSelected
                       }
                       disabled={
-                        !canExport || exporting
+                        !canExport || exportQuotaReached || exporting
                       }
+                      title={exportTitle}
                       className="flex h-8 items-center justify-center gap-2 border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {canExport ? (
+                      {canExport && !exportQuotaReached ? (
                         <Download
                           size={
                             13

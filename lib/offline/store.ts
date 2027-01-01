@@ -36,6 +36,7 @@ const ENTRY_STORE = 'entries';
 const SCOPE_STORE = 'scopes_v2';
 const LEGACY_SCOPE_STORE = 'scopes';
 const SNAPSHOT_STORE = 'snapshots';
+const USER_SNAPSHOT_SCOPE = '__user__';
 const QUEUE_EVENT = 'monietar:offline-queue-changed';
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -360,6 +361,21 @@ export async function getOfflineSnapshot<T>(
   } finally {
     db.close();
   }
+}
+
+export async function saveUserOfflineSnapshot<T>(
+  userId: string,
+  name: string,
+  value: T
+): Promise<void> {
+  return saveOfflineSnapshot(userId, USER_SNAPSHOT_SCOPE, name, value);
+}
+
+export async function getUserOfflineSnapshot<T>(
+  userId: string,
+  name: string
+): Promise<T | null> {
+  return getOfflineSnapshot(userId, USER_SNAPSHOT_SCOPE, name);
 }
 
 export async function enqueueOfflineEntry(

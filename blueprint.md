@@ -241,3 +241,21 @@ reports, and plan-based feature access.
 2. Reset the local denial when the provider reports a different plan, so a
    newly eligible plan can export without a page reload.
 3. IDE diagnostics report no errors in the Transactions page.
+
+## Instant operational data and export quotas
+
+1. Persist user-scoped Overview, Inventory, Reports, and Cash Vault snapshots
+   in IndexedDB, and restore Sales and Transactions snapshots while online as
+   well as offline. Pages show saved data before starting background refreshes.
+2. Sales and manual transactions are saved to the existing local queue first.
+   Their forms no longer wait for network synchronization or a full data reload;
+   one silent refresh reconciles a completed sync batch.
+3. Cash Vault restores saved snapshots and applies confirmed movements locally
+   without reloading all Cash Vault data. The offline queue notice is hidden
+   when entries are synced and appears for offline queued work or failures.
+4. Growing Merchant receives five transaction CSV exports per Monday–Sunday
+   week in Africa/Lagos; Borderless Pro remains unlimited. A database-backed
+   atomic quota check enforces the limit, and both pricing views state it.
+5. The quota change requires applying
+   `20270101030000_growing_merchant_export_quota.sql` after the central plan
+   entitlement migration. The migration has not been applied remotely.

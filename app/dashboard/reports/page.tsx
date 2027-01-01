@@ -26,6 +26,10 @@ import {
   isDashboardCacheFresh,
   setDashboardCache,
 } from '@/lib/dashboard-data-cache';
+import {
+  getUserOfflineSnapshot,
+  saveUserOfflineSnapshot,
+} from '@/lib/offline/store';
 
 type ReportPeriod = 'Today' | 'This week' | 'This month' | 'Last month' | 'This year' | 'All time';
 type Currency = 'NGN' | 'XOF';
@@ -189,28 +193,40 @@ export default function ReportsPage() {
   const loadData = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const { data: { session }, error: authError } = await supabase.auth.getSession();
+    const user = session?.user ?? null;
     if (authError || !user) {
       setError('Unable to load your account. Please refresh and try again.');
       setLoading(false);
       return;
     }
     const cacheKey = `reports:${user.id}`;
-    const cached = getDashboardCache<ReportsCache>(cacheKey);
-    if (cached) {
-      setTransactions(cached.value.transactions);
-      setVaults(cached.value.vaults);
+    const restoreSnapshot = (snapshot: ReportsCache) => {
+      setTransactions(snapshot.transactions);
+      setVaults(snapshot.vaults);
       setReversedSaleTransactionIds(
-        new Set(cached.value.reversedSaleTransactionIds),
+        new Set(snapshot.reversedSaleTransactionIds),
       );
       setCorrectedTransactionAmounts(
-        new Map(cached.value.correctedTransactionAmounts),
+        new Map(snapshot.correctedTransactionAmounts),
       );
       setLoading(false);
-
+    };
+    const cached = getDashboardCache<ReportsCache>(cacheKey);
+    if (cached) {
+      restoreSnapshot(cached.value);
       if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+    } else {
+      try {
+        const savedSnapshot = await getUserOfflineSnapshot<ReportsCache>(
+          user.id,
+          'reports-page',
+        );
+        if (savedSnapshot) restoreSnapshot(savedSnapshot);
+      } catch (cacheError) {
+        console.error('Could not restore saved Reports data:', cacheError);
+      }
     }
-
     const [transactionResult, vaultResult, saleReversalResult] = await Promise.all([
       supabase.from('transactions').select('id,user_id,type,amount,category,description,date,created_at,status,currency,exchange_rate,amount_base,reference,notes,is_deleted,source,cash_vault_id')
         .eq('user_id', user.id).eq('status', 'completed').or('is_deleted.is.null,is_deleted.eq.false')
@@ -261,12 +277,18 @@ export default function ReportsPage() {
     const loadedTransactions = ((transactionResult.data || []) as Transaction[])
       .filter(t => currencyOf(t.currency) !== null);
     setTransactions(loadedTransactions);
-    setDashboardCache<ReportsCache>(cacheKey, {
+    const snapshot: ReportsCache = {
       transactions: loadedTransactions,
       vaults: loadedVaults,
       reversedSaleTransactionIds,
       correctedTransactionAmounts,
-    });
+    };
+    setDashboardCache<ReportsCache>(cacheKey, snapshot);
+    void saveUserOfflineSnapshot(user.id, 'reports-page', snapshot).catch(
+      (cacheError) => {
+        console.error('Could not save Reports data for fast startup:', cacheError);
+      },
+    );
     setLoading(false);
   }, [supabase]);
 

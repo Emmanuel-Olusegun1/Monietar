@@ -4,7 +4,6 @@
 import { useMemo } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
   CloudOff,
   Loader2,
   RefreshCw,
@@ -49,16 +48,7 @@ export default function OfflineQueueNotice({
     [unsynced]
   );
 
-  const latestSynced = useMemo(
-    () =>
-      entries
-        .filter((entry) => entry.status === 'synced')
-        .slice(-2)
-        .reverse(),
-    [entries]
-  );
-
-  if (unsynced.length === 0 && latestSynced.length === 0) {
+  if (unsynced.length === 0 || (isOnline && failedCount === 0)) {
     return null;
   }
 
@@ -78,9 +68,7 @@ export default function OfflineQueueNotice({
           <p className="text-sm font-semibold text-amber-950">
             {failedCount > 0
               ? `${failedCount} ${failedCount === 1 ? 'entry needs' : 'entries need'} attention`
-              : unsynced.length > 0
-                ? `${unsynced.length} ${unsynced.length === 1 ? 'entry is' : 'entries are'} waiting to sync`
-                : 'Your recent entries are synced'}
+              : `${unsynced.length} ${unsynced.length === 1 ? 'entry is' : 'entries are'} waiting to sync`}
           </p>
 
           <p className="mt-1 text-xs leading-5 text-amber-900/80">
@@ -110,17 +98,12 @@ export default function OfflineQueueNotice({
       </div>
 
       <ul className="mt-3 space-y-2">
-        {[...unsynced, ...latestSynced].slice(0, 5).map((entry) => (
+        {unsynced.slice(0, 5).map((entry) => (
           <li
             key={entry.id}
             className="flex min-w-0 items-start gap-2 border-t border-amber-200/80 pt-2 text-xs text-amber-950"
           >
-            {entry.status === 'synced' ? (
-              <CheckCircle2
-                size={14}
-                className="mt-0.5 shrink-0 text-emerald-700"
-              />
-            ) : entry.status === 'failed' ? (
+            {entry.status === 'failed' ? (
               <AlertCircle
                 size={14}
                 className="mt-0.5 shrink-0 text-red-700"
@@ -136,13 +119,11 @@ export default function OfflineQueueNotice({
               <span className="font-medium">{label(entry)}</span>
 
               <span className="ml-2">
-                {entry.status === 'synced'
-                  ? 'Synced'
-                  : entry.status === 'failed'
-                    ? 'Failed — needs attention'
-                    : entry.status === 'syncing'
-                      ? 'Sending'
-                      : 'Waiting to sync'}
+                {entry.status === 'failed'
+                  ? 'Failed — needs attention'
+                  : entry.status === 'syncing'
+                    ? 'Sending'
+                    : 'Waiting to sync'}
               </span>
 
               {entry.error && (
@@ -164,12 +145,6 @@ export default function OfflineQueueNotice({
                 {new Date(entry.recordedAt).toLocaleString('en-NG')}
               </span>
 
-              {entry.syncedAt && (
-                <span className="mt-0.5 block text-[11px] text-emerald-800">
-                  Synced{' '}
-                  {new Date(entry.syncedAt).toLocaleString('en-NG')}
-                </span>
-              )}
             </span>
           </li>
         ))}

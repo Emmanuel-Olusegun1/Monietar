@@ -31,6 +31,10 @@ import {
   isDashboardCacheFresh,
   setDashboardCache,
 } from '@/lib/dashboard-data-cache';
+import {
+  getUserOfflineSnapshot,
+  saveUserOfflineSnapshot,
+} from '@/lib/offline/store';
 import { usePlanAccess } from '@/lib/use-plan-access';
 
 type Currency = 'NGN' | 'XOF';
@@ -556,9 +560,10 @@ export default function InventoryPage() {
       }
 
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
 
       if (authError || !user) {
         console.error(
@@ -585,6 +590,22 @@ export default function InventoryPage() {
         setLoading(false);
 
         if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+      } else {
+        try {
+          const savedSnapshot =
+            await getUserOfflineSnapshot<InventoryCacheSnapshot>(
+              user.id,
+              'inventory-page',
+            );
+          if (savedSnapshot) {
+            setActiveBusinessId(savedSnapshot.activeBusinessId);
+            setProducts(savedSnapshot.products);
+            setCategories(savedSnapshot.categories);
+            setLoading(false);
+          }
+        } catch (cacheError) {
+          console.error('Could not restore saved Inventory data:', cacheError);
+        }
       }
 
       // Categories belong to a business, not directly to a user.
@@ -734,10 +755,18 @@ export default function InventoryPage() {
         (categoriesResult.data ??
           []) as ProductCategory[]
       );
-      setDashboardCache<InventoryCacheSnapshot>(cacheKey, {
+      const snapshot: InventoryCacheSnapshot = {
         activeBusinessId: activeBusiness.id,
         products: normalizedProducts,
         categories: (categoriesResult.data ?? []) as ProductCategory[],
+      };
+      setDashboardCache<InventoryCacheSnapshot>(cacheKey, snapshot);
+      void saveUserOfflineSnapshot(
+        user.id,
+        'inventory-page',
+        snapshot,
+      ).catch((cacheError) => {
+        console.error('Could not save Inventory data for fast startup:', cacheError);
       });
 
       setLoading(false);

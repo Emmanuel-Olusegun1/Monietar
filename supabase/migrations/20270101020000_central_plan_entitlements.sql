@@ -25,7 +25,7 @@ VALUES
   ('unlimited_cash_vault_capacity', 'borderless_pro'),
   ('dual_currency_ledger', 'borderless_pro'),
   ('exchange_rate_history', 'borderless_pro'),
-  ('financial_statement_exports', 'borderless_pro'),
+  ('financial_statement_exports', 'growing_merchant'),
   ('ai_accounting_assistant', 'borderless_pro'),
   ('ai_voice_reports', 'borderless_pro')
 ON CONFLICT (feature_key) DO UPDATE

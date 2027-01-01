@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { hasPlanFeatureForUser } from '@/lib/plan-access';
 import { createClient } from '@/lib/supabase/server';
+import { supabaseAdmin } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -97,7 +98,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         {
-          error: 'Transaction exports require Borderless Pro.',
+          error: 'Transaction exports require Growing Merchant or Borderless Pro.',
           upgradeRequired: true,
         },
         { status: 403 },
@@ -116,6 +117,41 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Select between 1 and 5,000 transactions to export.' },
         { status: 400 },
+      );
+    }
+
+    const { data: quotaData, error: quotaError } = await supabaseAdmin.rpc(
+      'consume_transaction_export_quota',
+      { p_user_id: user.id },
+    );
+    if (quotaError) throw quotaError;
+    if (!isRecord(quotaData) || typeof quotaData.allowed !== 'boolean') {
+      throw new Error('Export quota returned an invalid response.');
+    }
+    if (!quotaData.allowed) {
+      if (quotaData.quotaReached === true) {
+        return NextResponse.json(
+          {
+            error:
+              'You reached the Growing Merchant limit of 5 exports this week. Your exports reset on Monday.',
+            quotaReached: true,
+            resetAt:
+              typeof quotaData.reset_at === 'string'
+                ? quotaData.reset_at
+                : null,
+            used: quotaData.used,
+            limit: quotaData.limit,
+          },
+          { status: 429 },
+        );
+      }
+
+      return NextResponse.json(
+        {
+          error: 'Transaction exports require an eligible paid plan.',
+          upgradeRequired: true,
+        },
+        { status: 403 },
       );
     }
 
@@ -167,13 +203,23 @@ export async function POST(request: NextRequest) {
       timeZone: 'Africa/Lagos',
     }).format(new Date());
 
+    const responseHeaders: Record<string, string> = {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="monietar-transactions-${date}.csv"`,
+      'Cache-Control': 'private, no-store',
+    };
+    if (typeof quotaData.remaining === 'number') {
+      responseHeaders['X-Export-Quota-Remaining'] = String(
+        quotaData.remaining,
+      );
+      responseHeaders['X-Export-Quota-Reset-At'] = String(
+        quotaData.reset_at ?? '',
+      );
+    }
+
     return new NextResponse(`\uFEFF${csv}`, {
       status: 200,
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="monietar-transactions-${date}.csv"`,
-        'Cache-Control': 'private, no-store',
-      },
+      headers: responseHeaders,
     });
   } catch (error) {
     console.error('Transaction export failed:', error);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   LockKeyhole,
@@ -52,8 +52,8 @@ import {
   saveOfflineScope,
   saveOfflineSnapshot,
   type OfflineEntry,
+  type OfflineStatus,
 } from "@/lib/offline/store";
-import { syncOfflineEntries } from "@/lib/offline/sync";
 
 type SaleStatus = "Completed" | "Pending" | "Cancelled" | string;
 type Currency = "NGN" | "XOF";
@@ -714,6 +714,11 @@ export default function SalesPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [canCreateSales, setCanCreateSales] = useState(false);
   const offlineQueue = useOfflineQueue(currentUserId, businessId);
+  const observedOfflineStatuses = useRef(
+    new Map<string, OfflineStatus>(),
+  );
+  const syncCompletedEntries = useRef(false);
+  const queueWasSyncing = useRef(false);
 
   const [businessProfile, setBusinessProfile] = useState({
     name: "Your business",
@@ -860,6 +865,7 @@ export default function SalesPage() {
         return true;
       };
 
+      let hasRestoredData = false;
       try {
         let actorNamesForSnapshot: Record<string, string> = {};
         const {
@@ -879,6 +885,7 @@ export default function SalesPage() {
         );
         if (cached) {
           const snapshot = cached.value;
+          hasRestoredData = true;
           setBusinessId(snapshot.businessId);
           setCanCreateSales(snapshot.canCreateSales);
           setHasPaidPlan(snapshot.hasPaidPlan);
@@ -900,12 +907,17 @@ export default function SalesPage() {
           if (!forceRefresh && isDashboardCacheFresh(cached)) return;
         }
 
+        const restoredSnapshot = cached
+          ? true
+          : await restoreOffline(user.id);
+        hasRestoredData = hasRestoredData || restoredSnapshot;
         if (
           typeof navigator !== "undefined" &&
           !navigator.onLine &&
-          (await restoreOffline(user.id))
-        )
+          restoredSnapshot
+        ) {
           return;
+        }
 
         // Resolve the active business and the signed-in user's Sales permissions.
         // This endpoint supports both business owners and accepted team members.
@@ -1429,6 +1441,13 @@ export default function SalesPage() {
         setLoading(false);
       } catch (loadError) {
         console.error("Sales page load error:", loadError);
+        if (hasRestoredData) {
+          setError(
+            actionableError(loadError, "Showing saved sales; refresh failed."),
+          );
+          setLoading(false);
+          return;
+        }
         const {
           data: { session },
         } = await supabase.auth.getSession();
@@ -1445,6 +1464,31 @@ export default function SalesPage() {
   useEffect(() => {
     loadSales();
   }, [loadSales]);
+
+  useEffect(() => {
+    for (const entry of offlineQueue.entries) {
+      const previousStatus = observedOfflineStatuses.current.get(entry.id);
+      if (previousStatus && previousStatus !== "synced" && entry.status === "synced") {
+        syncCompletedEntries.current = true;
+      }
+      observedOfflineStatuses.current.set(entry.id, entry.status);
+    }
+  }, [offlineQueue.entries]);
+
+  useEffect(() => {
+    if (offlineQueue.syncing) {
+      queueWasSyncing.current = true;
+      return;
+    }
+
+    if (queueWasSyncing.current) {
+      queueWasSyncing.current = false;
+      if (syncCompletedEntries.current) {
+        syncCompletedEntries.current = false;
+        void loadSales(true, true);
+      }
+    }
+  }, [loadSales, offlineQueue.syncing]);
 
   const pendingOfflineEntries = useMemo(
     () => offlineQueue.entries.filter((entry) => entry.status !== "synced"),
@@ -2060,9 +2104,6 @@ export default function SalesPage() {
       setShowRecordSale(false);
       resetSaleForm();
       await offlineQueue.refresh();
-      if (navigator.onLine) await syncOfflineEntries(user.id, businessId);
-      await offlineQueue.refresh();
-      await loadSales(true, true);
     } catch (submissionError) {
       console.error("Record sale error:", submissionError);
       setSaleFormError(
@@ -3579,10 +3620,6 @@ export default function SalesPage() {
       await enqueueOfflineEntry(entry);
       setPaymentTarget(null);
       await offlineQueue.refresh();
-      if (navigator.onLine)
-        await syncOfflineEntries(session.user.id, businessId);
-      await offlineQueue.refresh();
-      await loadSales(true, true);
     } catch (e) {
       setPaymentError(
         actionableError(e, "We could not save this payment on this phone."),

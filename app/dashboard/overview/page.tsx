@@ -35,6 +35,10 @@ import {
   isDashboardCacheFresh,
   setDashboardCache,
 } from '@/lib/dashboard-data-cache';
+import {
+  getUserOfflineSnapshot,
+  saveUserOfflineSnapshot,
+} from '@/lib/offline/store';
 import { usePlanAccess } from '@/lib/use-plan-access';
 
 /*
@@ -1115,6 +1119,21 @@ export default function OverviewPage() {
           setLoading(false);
 
           if (isDashboardCacheFresh(cached)) return;
+        } else {
+          try {
+            const savedSnapshot =
+              await getUserOfflineSnapshot<OverviewDataSnapshot>(
+                user.id,
+                `overview:${selectedPeriod}`,
+              );
+            if (savedSnapshot) {
+              hadCachedData = true;
+              restoreSnapshot(savedSnapshot);
+              setLoading(false);
+            }
+          } catch (cacheError) {
+            console.error('Could not restore saved Overview data:', cacheError);
+          }
         }
 
         /*
@@ -1585,6 +1604,13 @@ export default function OverviewPage() {
         };
         restoreSnapshot(snapshot);
         setDashboardCache(cacheKey, snapshot);
+        void saveUserOfflineSnapshot(
+          user.id,
+          `overview:${selectedPeriod}`,
+          snapshot,
+        ).catch((cacheError) => {
+          console.error('Could not save Overview data for fast startup:', cacheError);
+        });
       } catch (loadError) {
         console.error(
           'Failed to load dashboard overview:',

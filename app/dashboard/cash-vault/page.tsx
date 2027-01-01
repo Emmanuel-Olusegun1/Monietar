@@ -36,6 +36,10 @@ import {
 } from '@/lib/dashboard-data-cache';
 import { actionableError } from '@/lib/actionable-error';
 import { usePlanAccess } from '@/lib/use-plan-access';
+import {
+  getUserOfflineSnapshot,
+  saveUserOfflineSnapshot,
+} from '@/lib/offline/store';
 
 type TransactionType = 'income' | 'expense';
 type Currency = 'NGN' | 'XOF';
@@ -705,25 +709,42 @@ export default function CashVaultPage() {
     useState<BankTransferDetails | null>(null);
   const [bankTransferReady, setBankTransferReady] = useState(false);
 
+  const restoreCachedData = (
+    userId: string,
+    snapshot: CashVaultPageCache,
+  ) => {
+    setCurrentUserId(userId);
+    setActorNames(snapshot.actorNames);
+    setIsBusinessOwner(snapshot.isBusinessOwner);
+    setTransactions(snapshot.transactions);
+    setVaults(snapshot.vaults);
+    setEntitlements(snapshot.entitlements);
+    setRedemptions(snapshot.redemptions);
+    setSelectedVaultId((current) =>
+      current && snapshot.vaults.some((vault) => vault.id === current)
+        ? current
+        : snapshot.selectedVaultId,
+    );
+    setLoading(false);
+  };
+
   const refreshData = async (userId: string, forceRefresh = true) => {
     const cacheKey = `cash-vault:${userId}`;
     const cached = getDashboardCache<CashVaultPageCache>(cacheKey);
     if (cached) {
-      setCurrentUserId(userId);
-      setActorNames(cached.value.actorNames);
-      setIsBusinessOwner(cached.value.isBusinessOwner);
-      setTransactions(cached.value.transactions);
-      setVaults(cached.value.vaults);
-      setEntitlements(cached.value.entitlements);
-      setRedemptions(cached.value.redemptions);
-      setSelectedVaultId((current) =>
-        current && cached.value.vaults.some((vault) => vault.id === current)
-          ? current
-          : cached.value.selectedVaultId,
-      );
-      setLoading(false);
+      restoreCachedData(userId, cached.value);
 
       if (!forceRefresh && isDashboardCacheFresh(cached)) return;
+    } else {
+      try {
+        const snapshot = await getUserOfflineSnapshot<CashVaultPageCache>(
+          userId,
+          'cash-vault-page',
+        );
+        if (snapshot) restoreCachedData(userId, snapshot);
+      } catch (cacheError) {
+        console.error('Could not restore saved Cash Vault data:', cacheError);
+      }
     }
 
     const [vaultResult, businessResult, accessResult] = await Promise.all([
@@ -926,7 +947,7 @@ export default function CashVaultPage() {
         ? selectedVaultId
         : mappedVaults[0]?.id ?? '';
     setSelectedVaultId(resolvedSelectedVaultId);
-    setDashboardCache<CashVaultPageCache>(cacheKey, {
+    const snapshot: CashVaultPageCache = {
       transactions: mergedTransactions,
       vaults: mappedVaults,
       entitlements: (entitlementResult.data ?? []) as Entitlement[],
@@ -934,7 +955,13 @@ export default function CashVaultPage() {
       actorNames: resolvedActorNames,
       isBusinessOwner: ownedBusinesses.length > 0 || ownedVaults.length > 0,
       selectedVaultId: resolvedSelectedVaultId,
-    });
+    };
+    setDashboardCache<CashVaultPageCache>(cacheKey, snapshot);
+    void saveUserOfflineSnapshot(userId, 'cash-vault-page', snapshot).catch(
+      (cacheError) => {
+        console.error('Could not save Cash Vault data for fast startup:', cacheError);
+      },
+    );
   };
 
   useEffect(() => {
@@ -945,9 +972,10 @@ export default function CashVaultPage() {
       setError(null);
 
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
 
       if (authError || !user) {
         if (mounted) {
@@ -1177,23 +1205,45 @@ export default function CashVaultPage() {
         throw new Error('The cash movement could not be completed.');
       }
 
-      setTransactions((current) => [
-        data.transaction as Transaction,
-        ...current,
-      ]);
-
-      setVaults((current) =>
-        current.map((vault) =>
-          vault.id === activeVault.id
-            ? {
-                ...vault,
-                ...(data.vault as Partial<CashVault>),
-                business_id: vault.business_id,
-                is_owned_by_user: vault.is_owned_by_user,
-              }
-            : vault
-        )
+      const savedTransaction = data.transaction as Transaction;
+      const updatedTransactions = [
+        savedTransaction,
+        ...transactions.filter(
+          (transaction) => transaction.id !== savedTransaction.id,
+        ),
+      ];
+      const updatedVaults = vaults.map((vault) =>
+        vault.id === activeVault.id
+          ? {
+              ...vault,
+              ...(data.vault as Partial<CashVault>),
+              business_id: vault.business_id,
+              is_owned_by_user: vault.is_owned_by_user,
+            }
+          : vault,
       );
+      setTransactions(updatedTransactions);
+      setVaults(updatedVaults);
+
+      if (currentUserId) {
+        const nextSnapshot: CashVaultPageCache = {
+          transactions: updatedTransactions,
+          vaults: updatedVaults,
+          entitlements,
+          redemptions,
+          actorNames,
+          isBusinessOwner,
+          selectedVaultId,
+        };
+        setDashboardCache(`cash-vault:${currentUserId}`, nextSnapshot);
+        void saveUserOfflineSnapshot(
+          currentUserId,
+          'cash-vault-page',
+          nextSnapshot,
+        ).catch((cacheError) => {
+          console.error('Could not save updated Cash Vault data:', cacheError);
+        });
+      }
 
       setCashModalOpen(false);
       setCashAmount('');
