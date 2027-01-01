@@ -130,3 +130,11 @@ reports, and plan-based feature access.
 5. Add an additive Supabase migration only after checking existing deployed
    schema compatibility. Validate direct API/RPC access, tenant isolation,
    membership/plan revocation, offline attribution, and owner audit visibility.
+
+## Completed team page loading fix
+
+1. When the team API reports that no active business exists, provision or
+   reactivate the owner's business through the existing business endpoint and
+   retry loading team data.
+2. Keep other team API errors visible without triggering business provisioning.
+3. Validate the team page change with TypeScript and diff checks.

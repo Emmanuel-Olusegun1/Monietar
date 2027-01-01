@@ -201,10 +201,30 @@ export default function TeamManagementPage() {
     setError(null);
 
     try {
-      const response = await fetch('/api/team', {
+      let response = await fetch('/api/team', {
         method: 'GET',
         cache: 'no-store',
       });
+
+      if (response.status === 404) {
+        const provisionResponse = await fetch('/api/business/provision', {
+          method: 'POST',
+          cache: 'no-store',
+        });
+        const provisionResult = await provisionResponse.json();
+
+        if (!provisionResponse.ok) {
+          throw new Error(
+            provisionResult.error ||
+              'We could not load your business information.',
+          );
+        }
+
+        response = await fetch('/api/team', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+      }
 
       const result = await response.json();
 
