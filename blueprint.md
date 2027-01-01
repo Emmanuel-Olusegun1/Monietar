@@ -138,3 +138,11 @@ reports, and plan-based feature access.
    retry loading team data.
 2. Keep other team API errors visible without triggering business provisioning.
 3. Validate the team page change with TypeScript and diff checks.
+
+## Completed team access migration compatibility fix
+
+1. Preserve existing PostgreSQL argument defaults when replacing
+   `has_business_module_permission`, using its catalog definition rather than
+   assuming defaults or dropping the function.
+2. Validate the migration text and repository diff; apply the migration to the
+   Supabase project configured for this app.

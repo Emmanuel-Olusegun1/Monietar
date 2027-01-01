@@ -4,68 +4,84 @@ ALTER TABLE public.business_members
   ADD COLUMN IF NOT EXISTS disabled_at timestamptz,
   ADD COLUMN IF NOT EXISTS removed_at timestamptz;
 
-CREATE OR REPLACE FUNCTION public.has_business_module_permission(
-  p_business_id uuid,
-  p_module text,
-  p_action text
-)
-RETURNS boolean
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path TO 'public', 'pg_temp'
-AS $function$
+DO $permission_function$
 DECLARE
-  v_actor uuid := auth.uid();
-  v_owner_id uuid;
+  v_arguments text;
 BEGIN
-  IF v_actor IS NULL OR p_business_id IS NULL THEN
-    RETURN false;
+  v_arguments := pg_get_function_arguments(
+    to_regprocedure(
+      'public.has_business_module_permission(uuid,text,text)'
+    )
+  );
+
+  IF v_arguments IS NULL THEN
+    v_arguments :=
+      'p_business_id uuid, p_module text, p_action text';
   END IF;
 
-  SELECT b.owner_id
-  INTO v_owner_id
-  FROM public.businesses b
-  WHERE b.id = p_business_id;
+  EXECUTE format($ddl$
+    CREATE OR REPLACE FUNCTION
+      public.has_business_module_permission(%s)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $function$
+    DECLARE
+      v_actor uuid := auth.uid();
+      v_owner_id uuid;
+    BEGIN
+      IF v_actor IS NULL OR p_business_id IS NULL THEN
+        RETURN false;
+      END IF;
 
-  IF v_owner_id IS NULL THEN
-    RETURN false;
-  END IF;
+      SELECT b.owner_id
+      INTO v_owner_id
+      FROM public.businesses b
+      WHERE b.id = p_business_id;
 
-  IF v_actor = v_owner_id THEN
-    RETURN true;
-  END IF;
+      IF v_owner_id IS NULL THEN
+        RETURN false;
+      END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.business_members bm
-    WHERE bm.business_id = p_business_id
-      AND bm.user_id = v_actor
-      AND bm.is_owner IS FALSE
-      AND bm.accepted_at IS NOT NULL
-      AND bm.disabled_at IS NULL
-      AND bm.removed_at IS NULL
-  ) THEN
-    RETURN false;
-  END IF;
+      IF v_actor = v_owner_id THEN
+        RETURN true;
+      END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.businesses b
-    JOIN public.subscriptions s ON s.user_id = b.owner_id
-    WHERE b.id = p_business_id
-      AND b.is_active IS TRUE
-      AND s.status = 'active'
-      AND s.plan IN ('growing_merchant', 'borderless_pro')
-      AND (s.starts_at IS NULL OR s.starts_at <= now())
-      AND (s.ends_at IS NULL OR s.ends_at > now())
-  ) THEN
-    RETURN false;
-  END IF;
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.business_members bm
+        WHERE bm.business_id = p_business_id
+          AND bm.user_id = v_actor
+          AND bm.is_owner IS FALSE
+          AND bm.accepted_at IS NOT NULL
+          AND bm.disabled_at IS NULL
+          AND bm.removed_at IS NULL
+      ) THEN
+        RETURN false;
+      END IF;
 
-  RETURN p_module = 'sales' AND p_action = 'create';
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.businesses b
+        JOIN public.subscriptions s ON s.user_id = b.owner_id
+        WHERE b.id = p_business_id
+          AND b.is_active IS TRUE
+          AND s.status = 'active'
+          AND s.plan IN ('growing_merchant', 'borderless_pro')
+          AND (s.starts_at IS NULL OR s.starts_at <= now())
+          AND (s.ends_at IS NULL OR s.ends_at > now())
+      ) THEN
+        RETURN false;
+      END IF;
+
+      RETURN p_module = 'sales' AND p_action = 'create';
+    END;
+    $function$;
+  $ddl$, v_arguments);
 END;
-$function$;
+$permission_function$;
 
 REVOKE ALL ON FUNCTION public.has_business_module_permission(uuid, text, text)
   FROM PUBLIC, anon;

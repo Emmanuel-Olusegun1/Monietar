@@ -1005,7 +1005,7 @@ export default function AssistantInventoryPage() {
 
   if (!loading && !permissions.can_view && !error) {
     return (
-      <div className="min-h-[70vh] bg-[#f7f7f5] px-5 py-12">
+      <div className="min-h-[70vh] bg-[#f1f1f1] px-5 py-12">
         <div className="mx-auto max-w-lg border border-gray-200 bg-white p-8 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center bg-amber-50 text-amber-700">
             <CircleAlert size={22} />
@@ -1025,7 +1025,7 @@ export default function AssistantInventoryPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7f7f5] text-gray-900">
+    <div className="min-h-screen bg-[#f1f1f1] text-gray-900">
       <div className="mx-auto max-w-[1600px] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
         <div className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
@@ -1039,8 +1039,7 @@ export default function AssistantInventoryPage() {
             </h1>
 
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-500">
-              View products, monitor stock levels and keep the
-              catalogue up to date.
+              View products and monitor available stock levels.
             </p>
           </div>
 

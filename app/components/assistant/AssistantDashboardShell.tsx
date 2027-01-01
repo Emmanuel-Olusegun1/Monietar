@@ -19,9 +19,9 @@ import {
   LogOut,
   Menu,
   Package,
+  Plus,
   Receipt,
   Wallet,
-  X,
 } from 'lucide-react';
 
 import {
@@ -30,19 +30,23 @@ import {
 } from 'next/navigation';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import type { ReactNode } from 'react';
 
 import { createClient } from '@/lib/supabase/client';
+import { listUserOfflineEntries } from '@/lib/offline/store';
+import { ConfirmModal } from '@/app/components/dashboard/ConfirmModal';
+import { useSidebar } from '@/context/SidebarContext';
 
 import type {
   AssistantAccessContext,
   AssistantModule,
 } from '@/lib/assistant/access';
 
-type Permission = {
-  module: AssistantModule;
-  can_view: boolean;
-};
+type Permission = Pick<
+  AssistantAccessContext['permissions'][number],
+  'module' | 'can_view' | 'can_create'
+>;
 
 type NavigationItem = {
   label: string;
@@ -59,16 +63,16 @@ const NAVIGATION: NavigationItem[] = [
     icon: LayoutDashboard,
   },
   {
+    label: 'Transactions',
+    href: '/assistant/transactions',
+    module: 'transactions',
+    icon: Activity,
+  },
+  {
     label: 'Cash Vault',
     href: '/assistant/cash-vault',
     module: 'cash_vault',
     icon: Wallet,
-  },
-  {
-    label: 'Inventory',
-    href: '/assistant/inventory',
-    module: 'inventory',
-    icon: Package,
   },
   {
     label: 'Sales',
@@ -77,10 +81,10 @@ const NAVIGATION: NavigationItem[] = [
     icon: Receipt,
   },
   {
-    label: 'Transactions',
-    href: '/assistant/transactions',
-    module: 'transactions',
-    icon: Activity,
+    label: 'Inventory',
+    href: '/assistant/inventory',
+    module: 'inventory',
+    icon: Package,
   },
   {
     label: 'Reports',
@@ -88,6 +92,16 @@ const NAVIGATION: NavigationItem[] = [
     module: 'reports',
     icon: BarChart3,
   },
+];
+
+const NAVIGATION_GROUPS: {
+  title: string;
+  modules: AssistantModule[];
+}[] = [
+  { title: 'MAIN', modules: ['overview'] },
+  { title: 'FINANCE', modules: ['transactions', 'cash_vault'] },
+  { title: 'BUSINESS', modules: ['sales', 'inventory'] },
+  { title: 'INSIGHTS', modules: ['reports'] },
 ];
 
 function getDisplayName(
@@ -131,12 +145,19 @@ export default function AssistantDashboardShell({
 
   const pathname = usePathname();
   const router = useRouter();
+  const {
+    collapsed,
+    setCollapsed,
+    mobileOpen,
+    setMobileOpen,
+  } = useSidebar();
 
   const [permissions, setPermissions] = useState<Permission[]>(
     () =>
       initialAccess.permissions.map((permission) => ({
         module: permission.module,
         can_view: permission.can_view,
+        can_create: permission.can_create,
       }))
   );
 
@@ -148,9 +169,12 @@ export default function AssistantDashboardShell({
   const [email, setEmail] = useState('');
 
   const [loading, setLoading] = useState(true);
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutBlockMessage, setSignOutBlockMessage] = useState<
+    string | null
+  >(null);
   const [accessError, setAccessError] = useState('');
 
   const loadAccess = useCallback(async () => {
@@ -189,6 +213,7 @@ export default function AssistantDashboardShell({
         initialAccess.permissions.map((permission) => ({
           module: permission.module,
           can_view: permission.can_view,
+          can_create: permission.can_create,
         }));
 
       setPermissions(loadedPermissions);
@@ -254,28 +279,103 @@ export default function AssistantDashboardShell({
   }, [pathname]);
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
+    if (signingOut) return;
 
-    router.replace('/auth/signin');
-    router.refresh();
+    setSigningOut(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+
+      if (session?.user) {
+        const entries = await listUserOfflineEntries(session.user.id);
+        const pending = entries.filter(
+          (entry) => entry.status !== 'synced',
+        ).length;
+
+        if (pending > 0) {
+          setSignOutBlockMessage(
+            `${pending} ${pending === 1 ? 'entry is' : 'entries are'} still waiting to sync. Connect to the internet and sync them before signing out.`,
+          );
+          return;
+        }
+      }
+
+      const { error: signOutError } = await supabase.auth.signOut();
+
+      if (signOutError) throw signOutError;
+
+      router.replace('/auth/signin');
+      router.refresh();
+    } catch (error) {
+      console.error('Could not safely sign out:', error);
+      setSignOutBlockMessage(
+        'We could not verify your offline entries. Please try again when your saved entries can be checked.',
+      );
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const openSignOutConfirmation = async () => {
+    setSignOutBlockMessage(null);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+
+      if (session?.user) {
+        const entries = await listUserOfflineEntries(session.user.id);
+        const pending = entries.filter(
+          (entry) => entry.status !== 'synced',
+        ).length;
+
+        if (pending > 0) {
+          setSignOutBlockMessage(
+            `${pending} ${pending === 1 ? 'entry is' : 'entries are'} still waiting to sync. Connect to the internet and sync them before signing out.`,
+          );
+        }
+      }
+    } catch (error) {
+      console.error('Could not check entries waiting to sync:', error);
+      setSignOutBlockMessage(
+        'We could not verify your offline entries. Signing out is disabled until the queue can be checked.',
+      );
+    }
+
+    setShowSignOutConfirm(true);
   };
 
   const visibleNavigation = NAVIGATION.filter((item) =>
     permissions.some(
       (permission) =>
         permission.module === item.module &&
-        permission.can_view
-    )
+        permission.can_view,
+    ),
   );
+  const visibleGroups = NAVIGATION_GROUPS.map((group) => ({
+    ...group,
+    items: group.modules
+      .map((module) =>
+        visibleNavigation.find((item) => item.module === module),
+      )
+      .filter(
+        (item): item is NavigationItem => Boolean(item),
+      ),
+  })).filter((group) => group.items.length > 0);
   const homeHref = visibleNavigation[0]?.href ?? '/auth/signin';
-
-  const sidebarWidth = collapsed
-    ? 'lg:w-[76px]'
-    : 'lg:w-[260px]';
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
+      <div className="flex min-h-screen items-center justify-center bg-[#f1f1f1]">
         <div className="text-center">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-gray-200 border-t-emerald-800" />
 
@@ -289,7 +389,7 @@ export default function AssistantDashboardShell({
 
   if (accessError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+      <div className="flex min-h-screen items-center justify-center bg-[#f1f1f1] px-4">
         <div className="w-full max-w-md border border-gray-200 bg-white p-7">
           <div className="flex h-10 w-10 items-center justify-center bg-red-50 text-red-700">
             <ClipboardList size={19} />
@@ -305,7 +405,7 @@ export default function AssistantDashboardShell({
 
           <button
             type="button"
-            onClick={handleSignOut}
+            onClick={() => void openSignOutConfirmation()}
             className="mt-6 flex w-full items-center justify-center gap-2 bg-emerald-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-emerald-800"
           >
             <LogOut size={15} />
@@ -317,121 +417,117 @@ export default function AssistantDashboardShell({
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#f1f1f1]">
       {mobileOpen && (
         <button
           type="button"
           aria-label="Close navigation"
           onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/30 lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-gray-200 bg-white transition-all duration-200 ${
-          sidebarWidth
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-gray-200 bg-[#f1f1f1] transition-all duration-300 ${
+          collapsed ? 'w-[76px]' : 'w-[270px]'
         } ${
-          mobileOpen
-            ? 'translate-x-0'
-            : '-translate-x-full lg:translate-x-0'
-        } ${
-          collapsed ? 'lg:w-[76px]' : 'lg:w-[260px]'
-        }`}
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        } lg:translate-x-0`}
       >
-        <div className="flex h-[64px] items-center justify-between border-b border-gray-100 px-5">
+        <div
+          className={`border-b border-gray-200 transition-all duration-300 ${
+            collapsed ? 'px-3 py-5' : 'px-5 py-5'
+          }`}
+        >
           <Link
             href={homeHref}
-            className="flex min-w-0 items-center gap-2.5"
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-emerald-900 text-white">
-              <Activity size={17} />
-            </div>
-
-            {!collapsed && (
-              <div className="min-w-0">
-                <p className="text-base font-semibold tracking-tight text-gray-900">
-                  Monietar
-                </p>
-
-                <p className="text-[9px] uppercase tracking-[0.14em] text-emerald-800">
-                  Assistant workspace
-                </p>
-              </div>
-            )}
-          </Link>
-
-          <button
-            type="button"
             onClick={() => setMobileOpen(false)}
-            className="text-gray-400 hover:text-gray-700 lg:hidden"
-            aria-label="Close sidebar"
+            className="flex items-center justify-center"
           >
-            <X size={19} />
-          </button>
+            <Image
+              src="https://res.cloudinary.com/dzibfknxq/image/upload/v1768783064/Artboard_23_hn5kno.png"
+              alt="Monietar"
+              width={122}
+              height={42}
+              priority
+              className="shrink-0"
+            />
+          </Link>
         </div>
 
-        <div className="border-b border-gray-100 px-4 py-4">
-          {!collapsed && (
-            <>
-              <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-                Workspace
-              </p>
+        <nav
+          className={`flex-1 overflow-y-auto py-6 transition-all ${
+            collapsed ? 'px-2' : 'px-4'
+          }`}
+        >
+          {visibleGroups.map((group) => (
+            <div key={group.title} className="mb-7 last:mb-0">
+              {!collapsed && (
+                <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-400">
+                  {group.title}
+                </p>
+              )}
 
-              <p className="mt-1 truncate text-sm font-semibold text-gray-800">
-                {businessName}
-              </p>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active =
+                    pathname === item.href ||
+                    pathname.startsWith(`${item.href}/`);
 
-              <p className="mt-1 text-[10px] text-gray-400">
-                Shared business account
-              </p>
-            </>
-          )}
-        </div>
-
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
-          {!collapsed && (
-            <p className="mb-3 px-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-gray-400">
-              Main menu
-            </p>
-          )}
-
-          {visibleNavigation.map((item) => {
-            const Icon = item.icon;
-
-            const active =
-              pathname === item.href ||
-              pathname.startsWith(`${item.href}/`);
-
-            return (
-              <Link
-                key={item.module}
-                href={item.href}
-                title={collapsed ? item.label : undefined}
-                className={`flex items-center gap-3 px-3 py-3 text-sm transition ${
-                  active
-                    ? 'bg-emerald-50 font-medium text-emerald-900'
-                    : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900'
-                }`}
-              >
-                <Icon size={17} strokeWidth={1.8} />
-
-                {!collapsed && <span>{item.label}</span>}
-
-                {active && !collapsed && (
-                  <span className="ml-auto h-1.5 w-1.5 bg-emerald-800" />
-                )}
-              </Link>
-            );
-          })}
+                  return (
+                    <Link
+                      key={item.module}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      onClick={() => setMobileOpen(false)}
+                      className={`group flex min-h-[42px] items-center border transition-colors duration-150 ${
+                        collapsed
+                          ? 'justify-center px-0'
+                          : 'justify-between px-3'
+                      } ${
+                        active
+                          ? 'border-emerald-900 bg-emerald-900 text-white'
+                          : 'border-transparent text-gray-600 hover:border-gray-200 hover:bg-white hover:text-gray-900'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center ${
+                          collapsed ? '' : 'gap-3'
+                        }`}
+                      >
+                        <Icon
+                          size={18}
+                          strokeWidth={active ? 2 : 1.7}
+                          className="shrink-0"
+                        />
+                        {!collapsed && (
+                          <span
+                            className={`text-[13px] ${
+                              active ? 'font-medium' : 'font-normal'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                        )}
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        <div className="border-t border-gray-100 p-3">
+        <div
+          className={`border-t border-gray-200 transition-all ${
+            collapsed ? 'p-3' : 'p-4'
+          }`}
+        >
           <button
             type="button"
-            onClick={() =>
-              setCollapsed((current) => !current)
-            }
-            className="hidden w-full items-center justify-center gap-2 px-3 py-3 text-xs text-gray-400 transition hover:bg-gray-50 hover:text-gray-700 lg:flex"
+            onClick={() => setCollapsed((current) => !current)}
+            className="hidden w-full items-center justify-center gap-2 px-3 py-3 text-xs text-gray-400 transition hover:bg-white hover:text-gray-700 lg:flex"
           >
             {collapsed ? (
               <ChevronRight size={16} />
@@ -443,19 +539,23 @@ export default function AssistantDashboardShell({
             )}
           </button>
 
-          <div className="mt-1 flex items-center gap-3 px-3 py-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-semibold text-emerald-900">
+          <div
+            className={`mt-3 flex items-center ${
+              collapsed ? 'justify-center' : 'gap-3 px-2 py-2'
+            }`}
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-900 text-xs font-semibold text-white">
               {assistantName.charAt(0).toUpperCase()}
             </div>
 
             {!collapsed && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-gray-800">
+                <p className="truncate text-[13px] font-medium text-gray-900">
                   {assistantName}
                 </p>
 
-                <p className="truncate text-[10px] text-gray-400">
-                  Assistant
+                <p className="mt-0.5 truncate text-[11px] text-gray-400">
+                  Team assistant · {businessName}
                 </p>
               </div>
             )}
@@ -464,55 +564,78 @@ export default function AssistantDashboardShell({
       </aside>
 
       <div
-        className={`min-h-screen transition-all duration-200 ${
-          collapsed ? 'lg:ml-[76px]' : 'lg:ml-[260px]'
+        className={`min-h-screen transition-[margin-left] duration-300 ease-in-out ${
+          collapsed ? 'lg:ml-[76px]' : 'lg:ml-[270px]'
         }`}
       >
-        <header className="sticky top-0 z-30 flex h-[64px] items-center justify-between border-b border-gray-200 bg-white px-4 sm:px-6">
+        <header className="fixed inset-x-0 top-0 z-40 w-full border-b border-gray-200 bg-[#f1f1f1]/95 backdrop-blur">
+          <div className="flex h-[72px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="text-gray-500 hover:text-gray-900 lg:hidden"
               aria-label="Open navigation"
+              className="flex h-10 w-10 shrink-0 items-center justify-center border border-gray-200 bg-white text-gray-700 transition-colors hover:bg-gray-50 lg:hidden"
             >
-              <Menu size={21} />
+              <Menu size={19} strokeWidth={1.8} />
             </button>
 
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-gray-900">
+              <h1 className="truncate text-lg font-semibold tracking-tight text-gray-900 sm:text-xl">
                 {NAVIGATION.find(
                   (item) =>
                     pathname === item.href ||
                     pathname.startsWith(`${item.href}/`)
                 )?.label || 'Assistant workspace'}
-              </p>
+              </h1>
 
-              <p className="hidden truncate text-[10px] text-gray-400 sm:block">
-                {businessName}
+              <p className="hidden text-xs text-gray-400 sm:block">
+                {businessName} · A clearer view of your business.
               </p>
             </div>
           </div>
 
-          <div className="relative">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {permissions.some(
+              (permission) =>
+                permission.module === 'sales' &&
+                permission.can_create,
+            ) && (
+              <button
+                type="button"
+                onClick={() => router.push('/assistant/sales')}
+                className="inline-flex h-10 items-center justify-center gap-2 bg-emerald-900 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-800 sm:px-4"
+                title="Record a sale"
+              >
+                <Plus size={15} strokeWidth={1.9} />
+                <span className="hidden sm:inline">Record sale</span>
+              </button>
+            )}
+
+            <div className="relative">
             <button
               type="button"
               onClick={() =>
                 setMenuOpen((current) => !current)
               }
-              className="flex items-center gap-2 border border-gray-200 px-2.5 py-2 transition hover:bg-gray-50"
+              className="flex h-10 items-center gap-2 border border-gray-200 bg-white px-2 transition-colors hover:bg-gray-50 sm:px-3"
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100 text-xs font-semibold text-emerald-900">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-900 text-[10px] font-semibold text-white">
                 {assistantName.charAt(0).toUpperCase()}
               </div>
 
-              <span className="hidden max-w-[130px] truncate text-xs font-medium text-gray-700 sm:block">
-                {assistantName}
-              </span>
+              <div className="hidden min-w-0 text-left lg:block">
+                <p className="max-w-[120px] truncate text-xs font-medium text-gray-900">
+                  {assistantName}
+                </p>
+                <p className="text-[10px] text-gray-400">Assistant</p>
+              </div>
 
               <ChevronDown
                 size={14}
-                className="text-gray-400"
+                className={`hidden text-gray-400 transition-transform lg:block ${
+                  menuOpen ? 'rotate-180' : ''
+                }`}
               />
             </button>
 
@@ -542,22 +665,54 @@ export default function AssistantDashboardShell({
 
                   <button
                     type="button"
-                    onClick={handleSignOut}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-xs text-red-600 transition hover:bg-red-50"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void openSignOutConfirmation();
+                    }}
+                    disabled={signingOut}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-[13px] text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                   >
                     <LogOut size={15} />
-                    Sign out
+                    {signingOut ? 'Signing out...' : 'Sign out'}
                   </button>
                 </div>
               </>
             )}
+            </div>
+          </div>
           </div>
         </header>
 
-        <main className="min-w-0">
+        <main className="min-w-0 pt-[72px]">
           {children}
         </main>
       </div>
+
+      <ConfirmModal
+        open={showSignOutConfirm}
+        title={
+          signOutBlockMessage
+            ? 'Sign out is unavailable'
+            : 'Sign out of Monietar?'
+        }
+        description={
+          signOutBlockMessage ??
+          'You will need to sign in again to access your dashboard.'
+        }
+        confirmLabel={signOutBlockMessage ? 'Close' : 'Sign out'}
+        loading={signingOut}
+        onCancel={() => {
+          if (!signingOut) setShowSignOutConfirm(false);
+        }}
+        onConfirm={() => {
+          if (signOutBlockMessage) {
+            setShowSignOutConfirm(false);
+            return;
+          }
+
+          void handleSignOut();
+        }}
+      />
     </div>
   );
 }

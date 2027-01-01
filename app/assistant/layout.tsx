@@ -5,6 +5,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getAssistantAccess } from '@/lib/assistant/access';
 
 import AssistantDashboardShell from '@/components/assistant/AssistantDashboardShell';
+import { SidebarProvider } from '@/context/SidebarContext';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +29,12 @@ export default async function AssistantLayout({
   }
 
   return (
-    <AssistantDashboardShell
-      initialAccess={result.context}
-    >
-      {children}
-    </AssistantDashboardShell>
+    <SidebarProvider>
+      <AssistantDashboardShell
+        initialAccess={result.context}
+      >
+        {children}
+      </AssistantDashboardShell>
+    </SidebarProvider>
   );
 }
