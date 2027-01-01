@@ -146,3 +146,12 @@ reports, and plan-based feature access.
    assuming defaults or dropping the function.
 2. Validate the migration text and repository diff; apply the migration to the
    Supabase project configured for this app.
+
+## Completed assistant dashboard alignment
+
+1. Match the owner dashboard's grouped navigation, sidebar, header, and sign-out
+   confirmation flow in the assistant workspace.
+2. Continue to show only modules and actions allowed by the current fixed
+   assistant permissions; keep assistant-specific, business-scoped API checks.
+3. Validate the layout and permission-gated actions with TypeScript and diff
+   checks.

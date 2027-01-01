@@ -27,6 +27,7 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  Trash2,
   X,
 } from 'lucide-react';
 
@@ -71,6 +72,16 @@ type Product = {
   currency: string;
   available_stock: number | null;
   is_service: boolean;
+};
+
+type CartItem = {
+  productId: string;
+  productName: string;
+  quantity: string;
+  unitPrice: number;
+  currency: string;
+  isService: boolean;
+  availableStock: number | null;
 };
 
 type CashVault = {
@@ -204,12 +215,17 @@ export default function AssistantSalesPage() {
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [quantity, setQuantity] = useState('1');
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [saleType, setSaleType] = useState<'paid' | 'credit'>('paid');
+  const [creditTotalOnly, setCreditTotalOnly] = useState(true);
   const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [customerReference, setCustomerReference] = useState('');
   const [saleDate, setSaleDate] = useState(
     new Date().toISOString().slice(0, 10),
   );
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer'>('cash');
+  const [cashAmount, setCashAmount] = useState('0');
+  const [transferAmount, setTransferAmount] = useState('0');
   const [cashVaultId, setCashVaultId] = useState('');
   const [exchangeRate, setExchangeRate] = useState('1');
   const [creditTotal, setCreditTotal] = useState('');
@@ -221,6 +237,23 @@ export default function AssistantSalesPage() {
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentVaultId, setPaymentVaultId] = useState('');
   const [paymentMethodForDebt, setPaymentMethodForDebt] = useState<'cash' | 'transfer'>('cash');
+
+  const selectedProduct = products.find(
+    (product) => product.id === selectedProductId,
+  );
+  const cartCurrency = cartItems[0]?.currency ?? 'NGN';
+  const cartTotal = useMemo(
+    () =>
+      cartItems.reduce(
+        (total, item) =>
+          total + Number(item.quantity || 0) * item.unitPrice,
+        0,
+      ),
+    [cartItems],
+  );
+  const creditSaleTotal = creditTotalOnly
+    ? Number(creditTotal || 0)
+    : cartTotal;
 
   const loadSales = useCallback(async (silent = false) => {
     if (silent) {
@@ -389,27 +422,119 @@ export default function AssistantSalesPage() {
     );
   }
 
-  async function submitPaidSale(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const product = products.find((item) => item.id === selectedProductId);
-    const amount = Number(quantity);
-
-    if (!product || !businessId || !Number.isFinite(amount) || amount <= 0) {
-      setRecordError('Choose a product and enter a valid quantity.');
+  function addSelectedProduct() {
+    if (!selectedProduct) {
+      setRecordError('Choose a product to add to the sale.');
       return;
     }
 
-    if (!product.is_service && amount > Number(product.available_stock ?? 0)) {
+    const amount = Number(quantity);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setRecordError('Enter a valid quantity.');
+      return;
+    }
+    if (!selectedProduct.is_service && !Number.isInteger(amount)) {
+      setRecordError('Product quantities must be whole numbers.');
+      return;
+    }
+    if (
+      cartItems.length > 0 &&
+      selectedProduct.currency !== cartCurrency
+    ) {
+      setRecordError('Products in one sale must use the same currency.');
+      return;
+    }
+
+    const currentQuantity = Number(
+      cartItems.find((item) => item.productId === selectedProduct.id)
+        ?.quantity ?? 0,
+    );
+    const nextQuantity = currentQuantity + amount;
+    if (
+      !selectedProduct.is_service &&
+      nextQuantity > Number(selectedProduct.available_stock ?? 0)
+    ) {
       setRecordError('There is not enough available stock for this sale.');
       return;
     }
 
-    if (paymentMethod === 'cash' && !cashVaultId) {
+    setCartItems((current) => {
+      const existingItem = current.find(
+        (item) => item.productId === selectedProduct.id,
+      );
+      if (existingItem) {
+        return current.map((item) =>
+          item.productId === selectedProduct.id
+            ? { ...item, quantity: String(nextQuantity) }
+            : item,
+        );
+      }
+
+      return [
+        ...current,
+        {
+          productId: selectedProduct.id,
+          productName: selectedProduct.name,
+          quantity: String(amount),
+          unitPrice: Number(selectedProduct.selling_price),
+          currency: selectedProduct.currency,
+          isService: selectedProduct.is_service,
+          availableStock: selectedProduct.available_stock,
+        },
+      ];
+    });
+    if (selectedProduct.currency === 'XOF' && exchangeRate === '1') {
+      setExchangeRate('');
+    } else if (selectedProduct.currency === 'NGN') {
+      setExchangeRate('1');
+    }
+    setRecordError('');
+    setQuantity('1');
+  }
+
+  async function submitPaidSale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cash = Number(cashAmount);
+    const transfer = Number(transferAmount);
+
+    if (!businessId || cartItems.length === 0) {
+      setRecordError('Add at least one product to the sale.');
+      return;
+    }
+
+    if (
+      cartItems.some((item) => {
+        const amount = Number(item.quantity);
+        return (
+          !Number.isFinite(amount) ||
+          amount <= 0 ||
+          (!item.isService &&
+            (!Number.isInteger(amount) ||
+              amount > Number(item.availableStock ?? 0)))
+        );
+      })
+    ) {
+      setRecordError('Check the quantities and available stock in the sale.');
+      return;
+    }
+
+    if (
+      !Number.isFinite(cash) ||
+      !Number.isFinite(transfer) ||
+      cash < 0 ||
+      transfer < 0 ||
+      Math.abs(cash + transfer - cartTotal) > 0.01
+    ) {
+      setRecordError('Cash and transfer amounts must add up to the sale total.');
+      return;
+    }
+
+    if (cash > 0 && !cashVaultId) {
       setRecordError('Choose an assigned Cash Vault for the cash payment.');
       return;
     }
     const rate =
-      product.currency === 'NGN' ? 1 : Number(exchangeRate);
+      cartCurrency === 'NGN' ? 1 : Number(exchangeRate);
     if (!Number.isFinite(rate) || rate <= 0) {
       setRecordError('Enter the actual NGN-per-XOF exchange rate.');
       return;
@@ -421,7 +546,6 @@ export default function AssistantSalesPage() {
 
     try {
       const userId = await currentUserId();
-      const total = Number((amount * Number(product.selling_price)).toFixed(2));
       const entry: OfflineEntry = {
         id: crypto.randomUUID(),
         userId,
@@ -431,22 +555,20 @@ export default function AssistantSalesPage() {
         businessDate: saleDate,
         status: 'waiting',
         payload: {
-          items: [
-            {
-              product_id: product.id,
-              product_name: product.name,
-              quantity: amount,
-              unit_price: Number(product.selling_price),
-            },
-          ],
-          currency: product.currency,
+          items: cartItems.map((item) => ({
+            product_id: item.productId,
+            product_name: item.productName,
+            quantity: Number(item.quantity),
+            unit_price: item.unitPrice,
+          })),
+          currency: cartCurrency,
           exchange_rate: rate,
           customer_name: customerName.trim() || null,
           customer_reference: customerReference.trim() || null,
           notes: null,
-          cash_amount: paymentMethod === 'cash' ? total : 0,
-          transfer_amount: paymentMethod === 'transfer' ? total : 0,
-          cash_vault_id: paymentMethod === 'cash' ? cashVaultId : null,
+          cash_amount: cash,
+          transfer_amount: transfer,
+          cash_vault_id: cash > 0 ? cashVaultId : null,
           recorded_offline: !navigator.onLine,
         },
         syncedAt: null,
@@ -454,10 +576,14 @@ export default function AssistantSalesPage() {
       };
 
       await queueAndSync(entry);
+      setCartItems([]);
       setCustomerName('');
       setCustomerReference('');
       setQuantity('1');
+      setCashAmount('0');
+      setTransferAmount('0');
       setCashVaultId('');
+      setExchangeRate('1');
     } catch (error) {
       setRecordError(
         error instanceof Error ? error.message : 'The sale could not be saved.',
@@ -469,17 +595,39 @@ export default function AssistantSalesPage() {
 
   async function submitCreditSale(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const total = Number(creditTotal);
+    const total = creditSaleTotal;
     const name = customerName.trim();
+    const cash = Number(cashAmount);
+    const transfer = Number(transferAmount);
+    const totalOnly = creditTotalOnly;
 
     if (
       !businessId ||
       !Number.isFinite(total) ||
       total <= 0 ||
       !name ||
+      !Number.isFinite(cash) ||
+      !Number.isFinite(transfer) ||
+      cash < 0 ||
+      transfer < 0 ||
+      cash + transfer > total ||
+      (cash > 0 && !cashVaultId) ||
+      (!totalOnly && (cartItems.length === 0 || cartCurrency !== 'NGN')) ||
+      (!totalOnly && cartItems.some((item) => {
+        const amount = Number(item.quantity);
+        return (
+          !Number.isFinite(amount) ||
+          amount <= 0 ||
+          (!item.isService &&
+            (!Number.isInteger(amount) ||
+              amount > Number(item.availableStock ?? 0)))
+        );
+      })) ||
       (creditDueDate && creditDueDate < saleDate)
     ) {
-      setRecordError('Enter a customer, valid amount, and valid due date.');
+      setRecordError(
+        'Enter valid customer and sale details. Credit sales require NGN products and an initial payment no greater than the total.',
+      );
       return;
     }
 
@@ -499,37 +647,71 @@ export default function AssistantSalesPage() {
         businessDate: saleDate,
         status: 'waiting',
         payload: {
-          total_only: true,
+          total_only: totalOnly,
           total_amount: total,
-          currency: 'NGN',
+          currency: totalOnly ? 'NGN' : cartCurrency,
           customer_name: name,
-          customer_phone: null,
+          customer_phone: customerPhone.trim() || null,
           due_date: creditDueDate || null,
           notes: null,
-          cash_amount: 0,
-          transfer_amount: 0,
-          rpc_args: {
-            p_business_id: businessId,
-            p_total_amount: total,
-            p_currency: 'NGN',
-            p_customer_name: name,
-            p_customer_phone: null,
-            p_sale_date: saleDate,
-            p_due_date: creditDueDate || null,
-            p_initial_cash_amount: 0,
-            p_initial_transfer_amount: 0,
-            p_cash_vault_id: null,
-            p_notes: null,
-          },
+          items: totalOnly
+            ? []
+            : cartItems.map((item) => ({
+                product_id: item.productId,
+                product_name: item.productName,
+                quantity: Number(item.quantity),
+                unit_price: item.unitPrice,
+              })),
+          cash_amount: cash,
+          transfer_amount: transfer,
+          rpc_args: totalOnly
+            ? {
+                p_business_id: businessId,
+                p_total_amount: total,
+                p_currency: 'NGN',
+                p_customer_name: name,
+                p_customer_phone: customerPhone.trim() || null,
+                p_sale_date: saleDate,
+                p_due_date: creditDueDate || null,
+                p_initial_cash_amount: cash,
+                p_initial_transfer_amount: transfer,
+                p_cash_vault_id: cash > 0 ? cashVaultId : null,
+                p_notes: null,
+              }
+            : {
+                p_items: cartItems.map((item) => ({
+                  product_id: item.productId,
+                  product_name: item.productName,
+                  quantity: Number(item.quantity),
+                  unit_price: item.unitPrice,
+                })),
+                p_currency: cartCurrency,
+                p_customer_name: name,
+                p_customer_phone: customerPhone.trim() || null,
+                p_sale_date: saleDate,
+                p_due_date: creditDueDate || null,
+                p_initial_paid: 0,
+                p_cash_vault_id: cash > 0 ? cashVaultId : null,
+                p_notes: null,
+                p_initial_cash_amount: cash,
+                p_initial_transfer_amount: transfer,
+                p_account_id: null,
+              },
         },
         syncedAt: null,
         error: null,
       };
 
       await queueAndSync(entry);
+      setCartItems([]);
       setCustomerName('');
+      setCustomerPhone('');
       setCreditTotal('');
       setCreditDueDate('');
+      setCreditTotalOnly(true);
+      setCashAmount('0');
+      setTransferAmount('0');
+      setCashVaultId('');
     } catch (error) {
       setRecordError(
         error instanceof Error
@@ -706,67 +888,245 @@ export default function AssistantSalesPage() {
         </div>
       )}
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-2">
-        <form
-          onSubmit={submitPaidSale}
-          className="border border-gray-200 bg-white p-5"
-        >
-          <div className="mb-4 flex items-center gap-2">
-            <Plus size={17} className="text-emerald-900" />
+      <form
+        onSubmit={saleType === 'paid' ? submitPaidSale : submitCreditSale}
+        className="mt-6 border border-gray-200 bg-white p-5"
+      >
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
             <h2 className="text-sm font-semibold text-gray-900">
-              Record a paid sale
+              Record a sale
             </h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Add products, confirm payment, and save to your sales history.
+            </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs text-gray-600 sm:col-span-2">
-              Product
-              <select
-                required
-                value={selectedProductId}
-                onChange={(event) => setSelectedProductId(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+          <div className="flex gap-1 border border-gray-200 bg-gray-50 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSaleType('paid');
+                setRecordError('');
+              }}
+              aria-pressed={saleType === 'paid'}
+              className={`px-3 py-2 text-xs font-medium ${
+                saleType === 'paid'
+                  ? 'bg-white text-emerald-900 shadow-sm'
+                  : 'text-gray-600'
+              }`}
+            >
+              Paid sale
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSaleType('credit');
+                setRecordError('');
+              }}
+              aria-pressed={saleType === 'credit'}
+              className={`px-3 py-2 text-xs font-medium ${
+                saleType === 'credit'
+                  ? 'bg-white text-emerald-900 shadow-sm'
+                  : 'text-gray-600'
+              }`}
+            >
+              Credit sale
+            </button>
+          </div>
+        </div>
+
+        {saleType === 'credit' && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-emerald-100 bg-emerald-50/50 p-3">
+            <p className="text-xs text-gray-600">
+              Credit sales and balances are recorded in NGN.
+            </p>
+            <label className="flex items-center gap-2 text-xs font-medium text-gray-700">
+              <input
+                type="checkbox"
+                checked={creditTotalOnly}
+                onChange={(event) => setCreditTotalOnly(event.target.checked)}
+                className="h-4 w-4 accent-emerald-800"
+              />
+              Enter total only
+            </label>
+          </div>
+        )}
+
+        {saleType === 'paid' || !creditTotalOnly ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px_auto]">
+              <label className="text-xs text-gray-600">
+                Product
+                <select
+                  value={selectedProductId}
+                  onChange={(event) => setSelectedProductId(event.target.value)}
+                  className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
+                >
+                  <option value="">Choose a product</option>
+                  {products.map((product) => (
+                    <option
+                      key={product.id}
+                      value={product.id}
+                      disabled={
+                        cartItems.length > 0 &&
+                        product.currency !== cartCurrency
+                      }
+                    >
+                      {product.name} · {product.currency}{' '}
+                      {Number(product.selling_price).toLocaleString()} ·{' '}
+                      {product.is_service
+                        ? 'service'
+                        : `stock ${product.available_stock ?? 0}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-gray-600">
+                Quantity
+                <input
+                  min={selectedProduct?.is_service ? '0.01' : '1'}
+                  step={selectedProduct?.is_service ? 'any' : '1'}
+                  type="number"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                  className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={addSelectedProduct}
+                disabled={!selectedProduct || recording}
+                className="mt-5 inline-flex h-10 items-center justify-center gap-2 border border-emerald-800 px-4 text-sm font-medium text-emerald-900 disabled:opacity-50 sm:mt-5"
               >
-                <option value="">Choose a product</option>
-                {products.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.name} · {product.currency}{' '}
-                    {Number(product.selling_price).toLocaleString()} · stock{' '}
-                    {product.is_service ? 'service' : product.available_stock ?? 0}
-                  </option>
+                <Plus size={15} />
+                Add product
+              </button>
+            </div>
+
+            {cartItems.length > 0 && (
+              <div className="mt-4 divide-y divide-gray-100 border border-gray-200">
+                {cartItems.map((item) => (
+                  <div
+                    key={item.productId}
+                    className="grid gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_100px_120px_36px] sm:items-center"
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">
+                        {item.productName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {formatMoney(item.unitPrice, item.currency)} each
+                        {!item.isService &&
+                          ` · ${item.availableStock ?? 0} in stock`}
+                      </p>
+                    </div>
+                    <label className="text-xs text-gray-600">
+                      Quantity
+                      <input
+                        min={item.isService ? '0.01' : '1'}
+                        step={item.isService ? 'any' : '1'}
+                        type="number"
+                        value={item.quantity}
+                        onChange={(event) =>
+                          setCartItems((current) =>
+                            current.map((cartItem) =>
+                              cartItem.productId === item.productId
+                                ? {
+                                    ...cartItem,
+                                    quantity: event.target.value,
+                                  }
+                                : cartItem,
+                            ),
+                          )
+                        }
+                        className="mt-1 h-9 w-full border border-gray-200 px-2 text-sm"
+                      />
+                    </label>
+                    <p className="text-sm font-semibold text-gray-900 sm:text-right">
+                      {formatMoney(
+                        Number(item.quantity || 0) * item.unitPrice,
+                        item.currency,
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.productName}`}
+                      onClick={() =>
+                        setCartItems((current) =>
+                          current.filter(
+                            (cartItem) =>
+                              cartItem.productId !== item.productId,
+                          ),
+                        )
+                      }
+                      className="inline-flex h-9 w-9 items-center justify-center text-gray-500 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 ))}
-              </select>
-            </label>
-            <label className="text-xs text-gray-600">
-              Quantity
-              <input
-                required
-                min="0.01"
-                step="0.01"
-                type="number"
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-            <label className="text-xs text-gray-600">
-              Sale date
-              <input
-                required
-                type="date"
-                value={saleDate}
-                onChange={(event) => setSaleDate(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-            <label className="text-xs text-gray-600">
-              Customer (optional)
-              <input
-                value={customerName}
-                onChange={(event) => setCustomerName(event.target.value)}
-                maxLength={150}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
+              </div>
+            )}
+          </>
+        ) : (
+          <label className="block max-w-sm text-xs text-gray-600">
+            Total owed (NGN)
+            <input
+              required
+              min="0.01"
+              step="0.01"
+              type="number"
+              value={creditTotal}
+              onChange={(event) => setCreditTotal(event.target.value)}
+              className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+            />
+          </label>
+        )}
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-xs text-gray-600">
+            Sale date
+            <input
+              required
+              type="date"
+              value={saleDate}
+              onChange={(event) => setSaleDate(event.target.value)}
+              className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+            />
+          </label>
+          <label className="text-xs text-gray-600">
+            Customer {saleType === 'credit' ? 'name' : '(optional)'}
+            <input
+              required={saleType === 'credit'}
+              value={customerName}
+              onChange={(event) => setCustomerName(event.target.value)}
+              maxLength={150}
+              className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+            />
+          </label>
+          {saleType === 'credit' ? (
+            <>
+              <label className="text-xs text-gray-600">
+                Phone (optional)
+                <input
+                  value={customerPhone}
+                  onChange={(event) => setCustomerPhone(event.target.value)}
+                  maxLength={40}
+                  className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+                />
+              </label>
+              <label className="text-xs text-gray-600">
+                Due date (optional)
+                <input
+                  type="date"
+                  min={saleDate}
+                  value={creditDueDate}
+                  onChange={(event) => setCreditDueDate(event.target.value)}
+                  className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+                />
+              </label>
+            </>
+          ) : (
             <label className="text-xs text-gray-600">
               Reference (optional)
               <input
@@ -776,35 +1136,49 @@ export default function AssistantSalesPage() {
                 className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
               />
             </label>
-            {products.find((product) => product.id === selectedProductId)?.currency === 'XOF' && (
-              <label className="text-xs text-gray-600">
-                NGN per 1 XOF
-                <input
-                  required
-                  min="0.000001"
-                  step="any"
-                  type="number"
-                  value={exchangeRate}
-                  onChange={(event) => setExchangeRate(event.target.value)}
-                  className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-                />
-              </label>
-            )}
+          )}
+          {saleType === 'paid' && cartCurrency === 'XOF' && (
             <label className="text-xs text-gray-600">
-              Payment method
-              <select
-                value={paymentMethod}
-                onChange={(event) =>
-                  setPaymentMethod(event.target.value as 'cash' | 'transfer')
-                }
-                className="mt-1 h-10 w-full border border-gray-200 bg-white px-3 text-sm"
-              >
-                <option value="cash">Cash</option>
-                <option value="transfer">Transfer</option>
-              </select>
+              NGN per 1 XOF
+              <input
+                required
+                min="0.000001"
+                step="any"
+                type="number"
+                value={exchangeRate}
+                onChange={(event) => setExchangeRate(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
             </label>
-            {paymentMethod === 'cash' && (
-              <label className="text-xs text-gray-600">
+          )}
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-4 border-t border-gray-100 pt-4">
+          <div className="grid w-full gap-3 sm:grid-cols-2 lg:max-w-xl">
+            <label className="text-xs text-gray-600">
+              Cash {saleType === 'credit' ? 'received' : 'payment'}
+              <input
+                min="0"
+                step="0.01"
+                type="number"
+                value={cashAmount}
+                onChange={(event) => setCashAmount(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            <label className="text-xs text-gray-600">
+              Transfer {saleType === 'credit' ? 'received' : 'payment'}
+              <input
+                min="0"
+                step="0.01"
+                type="number"
+                value={transferAmount}
+                onChange={(event) => setTransferAmount(event.target.value)}
+                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
+              />
+            </label>
+            {Number(cashAmount) > 0 && (
+              <label className="text-xs text-gray-600 sm:col-span-2">
                 Assigned Cash Vault
                 <select
                   required
@@ -816,9 +1190,8 @@ export default function AssistantSalesPage() {
                   {vaults
                     .filter(
                       (vault) =>
-                        !selectedProductId ||
                         vault.currency ===
-                          products.find((product) => product.id === selectedProductId)?.currency,
+                        (saleType === 'credit' ? 'NGN' : cartCurrency),
                     )
                     .map((vault) => (
                       <option key={vault.id} value={vault.id}>
@@ -829,81 +1202,34 @@ export default function AssistantSalesPage() {
               </label>
             )}
           </div>
-          <button
-            type="submit"
-            disabled={recording || products.length === 0}
-            className="mt-4 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {recording ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-            Save sale
-          </button>
-        </form>
-
-        <form
-          onSubmit={submitCreditSale}
-          className="border border-gray-200 bg-white p-5"
-        >
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold text-gray-900">
-              Record a customer who owes
-            </h2>
-            <p className="mt-1 text-xs text-gray-500">
-              Credit sales are recorded in NGN. The outstanding balance appears below.
+          <div className="w-full text-left sm:w-auto sm:text-right">
+            <p className="text-xs text-gray-500">
+              {saleType === 'credit' ? 'Sale total' : 'Total due'}
+            </p>
+            <p className="mt-1 text-xl font-semibold text-gray-900">
+              {formatMoney(
+                saleType === 'credit' ? creditSaleTotal : cartTotal,
+                saleType === 'credit' && creditTotalOnly
+                  ? 'NGN'
+                  : cartCurrency,
+              )}
             </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs text-gray-600 sm:col-span-2">
-              Customer name
-              <input
-                required
-                value={customerName}
-                onChange={(event) => setCustomerName(event.target.value)}
-                maxLength={150}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-            <label className="text-xs text-gray-600">
-              Total owed (NGN)
-              <input
-                required
-                min="0.01"
-                step="0.01"
-                type="number"
-                value={creditTotal}
-                onChange={(event) => setCreditTotal(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-            <label className="text-xs text-gray-600">
-              Sale date
-              <input
-                required
-                type="date"
-                value={saleDate}
-                onChange={(event) => setSaleDate(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-            <label className="text-xs text-gray-600">
-              Due date (optional)
-              <input
-                type="date"
-                value={creditDueDate}
-                onChange={(event) => setCreditDueDate(event.target.value)}
-                className="mt-1 h-10 w-full border border-gray-200 px-3 text-sm"
-              />
-            </label>
-          </div>
-          <button
-            type="submit"
-            disabled={recording}
-            className="mt-4 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {recording ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-            Save credit sale
-          </button>
-        </form>
-      </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={recording || products.length === 0}
+          className="mt-5 inline-flex h-10 items-center gap-2 bg-emerald-900 px-4 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {recording ? (
+            <Loader2 size={15} className="animate-spin" />
+          ) : (
+            <Plus size={15} />
+          )}
+          {saleType === 'credit' ? 'Save credit sale' : 'Save sale'}
+        </button>
+      </form>
 
       {/* Summary */}
       <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
