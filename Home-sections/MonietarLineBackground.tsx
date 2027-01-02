@@ -17,11 +17,11 @@ const AFRICA: Point[] = [
 const LAGOS: Point = [3.4, 6.5];
 const CITIES: Point[] = [[-17.4, 14.7], [31.2, 30], [36.8, -1.3], [28, -26.2]];
 
-// Shown on large screens, orbiting the globe
-const COUNTRIES = [
-    'Nigeria', 'Ghana', 'Senegal', 'Côte d’Ivoire', 'Morocco', 'Egypt',
-    'Cameroon', 'Ethiopia', 'Kenya', 'Rwanda', 'Tanzania', 'South Africa',
-];
+// Names that orbit the globe on large screens
+const AFRICAN_COUNTRIES = 'Algeria|Angola|Benin|Botswana|Burkina Faso|Burundi|Cabo Verde|Cameroon|Central African Republic|Chad|Comoros|Congo|DR Congo|Côte d’Ivoire|Djibouti|Egypt|Equatorial Guinea|Eritrea|Eswatini|Ethiopia|Gabon|Gambia|Ghana|Guinea|Guinea-Bissau|Kenya|Lesotho|Liberia|Libya|Madagascar|Malawi|Mali|Mauritania|Mauritius|Morocco|Mozambique|Namibia|Niger|Nigeria|Rwanda|São Tomé and Príncipe|Senegal|Seychelles|Sierra Leone|Somalia|South Africa|South Sudan|Sudan|Tanzania|Togo|Tunisia|Uganda|Zambia|Zimbabwe'.split('|');
+const NIGERIAN_STATES = 'Abia|Adamawa|Akwa Ibom|Anambra|Bauchi|Bayelsa|Benue|Borno|Cross River|Delta|Ebonyi|Edo|Ekiti|Enugu|Gombe|Imo|Jigawa|Kaduna|Kano|Katsina|Kebbi|Kogi|Kwara|Lagos|Nasarawa|Niger|Ogun|Ondo|Osun|Oyo|Plateau|Rivers|Sokoto|Taraba|Yobe|Zamfara|Abuja'.split('|');
+const PLACES = NIGERIAN_STATES; // or AFRICAN_COUNTRIES
+const VISIBLE = 12; // names on the ring at one time
 
 const SPEED = 8; // degrees per second
 const TILT = (12 * Math.PI) / 180;
@@ -60,6 +60,15 @@ export default function RotatingGlobeBackground() {
 
         const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         let frame = 0;
+
+        // Shuffle, then take turns so every name gets shown
+        const queue = [...PLACES];
+        for (let i = queue.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [queue[i], queue[j]] = [queue[j], queue[i]];
+        }
+        const ring = queue.splice(0, VISIBLE);
+        const swapped = ring.map(() => false);
 
         const draw = (time: number) => {
             const seconds = still ? 0 : time / 1000;
@@ -126,11 +135,19 @@ export default function RotatingGlobeBackground() {
                 ctx.fillStyle = EMERALD;
                 ctx.strokeStyle = '#f1f1f1'; // halo so names stay readable over lines
                 ctx.lineWidth = 4;
-                COUNTRIES.forEach((name, i) => {
-                    const at = project([(i * 360) / COUNTRIES.length, -28, 1.18]);
+                ring.forEach((name, i) => {
+                    const at = project([(i * 360) / VISIBLE, -28, 1.18]);
                     ctx.globalAlpha = at.z > 0 ? 1 : 0.2;
                     ctx.strokeText(name, at.x, at.y);
                     ctx.fillText(name, at.x, at.y);
+
+                    // Change the name while it is directly behind the globe
+                    const behind = at.z < -0.8;
+                    if (behind && !swapped[i]) {
+                        queue.push(ring[i]);
+                        ring[i] = queue.shift()!;
+                    }
+                    swapped[i] = behind;
                 });
             }
 
