@@ -1,39 +1,139 @@
-// Subtle line art: globe, Africa and cash flow in Monietar's emerald.
+'use client';
 
-// Simplified outline of Africa, sized to sit inside the globe
-const AFRICA =
-    'M120 22L210 12L290 75L430 68L500 165L570 265L690 262L600 390L575 430L585 510L535 560L500 670L380 728L350 670L300 540L315 470L270 340L190 320L100 336L50 295L10 233L15 180L85 70Z';
+import { useEffect, useRef } from 'react';
 
-export default function MonietarLineBackground() {
+type Point = [number, number]; // [longitude, latitude]
+
+const AFRICA: Point[] = [
+    [-6, 35.8], [3, 36.8], [10, 37.2], [11, 33.5], [19, 30.5], [25, 31.8],
+    [32, 31.2], [34, 27], [37, 21], [39.5, 15.5], [43, 12], [51, 11.8],
+    [48, 5], [42, -1], [39, -6], [40.5, -11], [40, -16], [35, -20],
+    [35.5, -24], [32, -29], [27, -34], [20, -34.8], [17, -29], [14, -22],
+    [12, -16], [13.5, -9], [9, -1], [9.5, 4], [6, 4.3], [1, 6], [-4, 5.2],
+    [-8, 4.4], [-13, 8.5], [-17, 14.7], [-16.5, 20], [-13, 27.5], [-9.5, 31], [-6, 35.8],
+];
+
+// Money routes from Lagos
+const LAGOS: Point = [3.4, 6.5];
+const CITIES: Point[] = [[-17.4, 14.7], [31.2, 30], [36.8, -1.3], [28, -26.2]];
+
+const SPEED = 8; // degrees per second
+const TILT = (12 * Math.PI) / 180;
+const EMERALD = '#064e3b';
+
+// Points between a and b; lift raises the middle off the surface
+const between = (a: Point, b: Point, steps: number, lift = 0) =>
+    Array.from({ length: steps + 1 }, (_, i) => {
+        const s = i / steps;
+        return [
+            a[0] + (b[0] - a[0]) * s,
+            a[1] + (b[1] - a[1]) * s,
+            1 + lift * Math.sin(Math.PI * s),
+        ];
+    });
+
+const COAST = AFRICA.slice(1).flatMap((p, i) => between(AFRICA[i], p, 6));
+const ROUTES = CITIES.map((city) => between(LAGOS, city, 40, 0.18));
+const GRID = [
+    ...Array.from({ length: 12 }, (_, i) =>
+        Array.from({ length: 37 }, (_, j) => [i * 30, -90 + j * 5, 1])
+    ),
+    ...[-60, -30, 0, 30, 60].map((lat) =>
+        Array.from({ length: 73 }, (_, j) => [j * 5, lat, 1])
+    ),
+];
+
+export default function RotatingGlobeBackground() {
+    const ref = useRef<HTMLCanvasElement>(null);
+
+    useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let frame = 0;
+
+        const draw = (time: number) => {
+            const seconds = still ? 0 : time / 1000;
+            const size = canvas.clientWidth;
+            const ratio = window.devicePixelRatio || 1;
+            if (canvas.width !== Math.round(size * ratio)) {
+                canvas.width = canvas.height = Math.round(size * ratio);
+            }
+            ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+            ctx.clearRect(0, 0, size, size);
+
+            const radius = size * 0.4;
+            const centre = size / 2;
+            // Start with Africa facing the viewer
+            const spin = -18 + seconds * SPEED;
+
+            // Turn a place on Earth into a screen position and depth
+            const project = ([lon, lat, height = 1]: number[]) => {
+                const l = ((lon + spin) * Math.PI) / 180;
+                const p = (lat * Math.PI) / 180;
+                const x = Math.cos(p) * Math.sin(l);
+                const y = Math.sin(p);
+                const z = Math.cos(p) * Math.cos(l);
+                return {
+                    x: centre + x * radius * height,
+                    y: centre - (y * Math.cos(TILT) - z * Math.sin(TILT)) * radius * height,
+                    z: y * Math.sin(TILT) + z * Math.cos(TILT),
+                };
+            };
+
+            // The far side is drawn fainter, which gives the 3D depth
+            const line = (points: number[][], width: number, front: number, back: number) => {
+                const path = points.map(project);
+                ctx.strokeStyle = EMERALD;
+                ctx.lineWidth = width;
+                for (let i = 1; i < path.length; i++) {
+                    ctx.globalAlpha = path[i].z > 0 ? front : back;
+                    ctx.beginPath();
+                    ctx.moveTo(path[i - 1].x, path[i - 1].y);
+                    ctx.lineTo(path[i].x, path[i].y);
+                    ctx.stroke();
+                }
+            };
+
+            GRID.forEach((points) => line(points, 1, 0.3, 0.1));
+            line(COAST, 3, 1, 0.18);
+
+            ROUTES.forEach((route, i) => {
+                line(route, 1.5, 0.8, 0.1);
+                const dot = project(route[Math.floor((seconds * 12 + i * 10) % route.length)]);
+                if (dot.z > 0) {
+                    ctx.globalAlpha = 1;
+                    ctx.fillStyle = '#d97706';
+                    ctx.beginPath();
+                    ctx.arc(dot.x, dot.y, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+
+            if (!still) frame = requestAnimationFrame(draw);
+        };
+
+        frame = requestAnimationFrame(draw);
+        const onResize = () => {
+            if (still) frame = requestAnimationFrame(draw);
+        };
+        window.addEventListener('resize', onResize);
+
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener('resize', onResize);
+        };
+    }, []);
+
     return (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            <svg
-                viewBox="0 0 800 800"
-                className="absolute -right-32 top-1/2 h-[95%] -translate-y-1/2 opacity-20 sm:-right-20 sm:opacity-30 lg:right-0"
-                fill="none"
-                stroke="#064e3b"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-            >
-                {/* Globe */}
-                <circle cx="400" cy="400" r="360" />
-                {[90, 190, 290].map((rx) => (
-                    <ellipse key={rx} cx="400" cy="400" rx={rx} ry="360" opacity="0.35" />
-                ))}
-                <path d="M74 248H726M40 400H760M74 552H726" opacity="0.35" />
-
-                {/* Africa */}
-                <path d={AFRICA} transform="translate(170 132) scale(0.7)" strokeWidth="4" />
-
-                {/* Cash-flow lines */}
-                <path d="M0 590C150 640 230 500 340 520S500 450 560 360S690 250 800 190" strokeWidth="3" />
-                <path d="M0 620C160 680 260 540 370 560S540 500 610 410S720 320 800 280" strokeDasharray="4 10" />
-
-                {/* Points along the flow */}
-                {[[340, 520], [560, 360]].map(([x, y]) => (
-                    <circle key={x} cx={x} cy={y} r="9" fill="#064e3b" />
-                ))}
-            </svg>
+            <canvas
+                ref={ref}
+                className="absolute -right-40 top-1/2 aspect-square w-[520px] -translate-y-1/2 opacity-25 sm:-right-24 sm:w-[700px] sm:opacity-40 lg:right-0 lg:w-[820px]"
+            />
         </div>
     );
 }
