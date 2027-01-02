@@ -1,8 +1,7 @@
-
 'use client';
 
 import { motion } from 'framer-motion';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Poppins } from 'next/font/google';
 import { Loader2, AlertCircle } from 'lucide-react';
 
@@ -11,11 +10,36 @@ const PoppinsFont = Poppins({
     weight: ['400', '500', '600', '700', '800'],
 });
 
+// Rotating headline: [language, first line, second line]
+const HEADLINES = [
+    ['en', 'Did you make', 'money today?'],
+    ['pcm', 'You don make', 'gain today?'],
+    ['yo', 'Ṣé o ti', 'jèrè lónìí?'],
+    ['ha', 'Shin ka samu', 'riba yau?'],
+    ['ig', 'Ị nwetara', 'uru taa?'],
+];
+
 export default function Hero() {
     const [email, setEmail] = useState('');
     const [subscribed, setSubscribed] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [index, setIndex] = useState(0);
+    const [paused, setPaused] = useState(false);
+
+    useEffect(() => {
+        if (
+            paused ||
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+            return;
+        }
+        const timer = setInterval(
+            () => setIndex((i) => (i + 1) % HEADLINES.length),
+            4000
+        );
+        return () => clearInterval(timer);
+    }, [paused]);
 
     const handleEmailSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -95,11 +119,30 @@ export default function Hero() {
                         transition={{ duration: 0.9, delay: 0.15 }}
                         className="max-w-[1200px]"
                     >
-                        <h1 className="text-[clamp(3rem,8vw,8rem)] font-bold leading-[0.92] tracking-[-0.055em]">
-                           Your Business Sales, Profits, and Cash Flow.
-                            <br />
-                           <span className="text-emerald-900">All in One  Place.
-                         </span>
+                        <h1
+                            onClick={() => setPaused((p) => !p)}
+                            className="text-[clamp(3rem,8vw,8rem)] font-bold leading-[0.92] tracking-[-0.055em]"
+                        >
+                            <span className="sr-only">
+                                Did you make money today?
+                            </span>
+                            <span aria-hidden="true" className="grid">
+                                {HEADLINES.map(([lang, first, second], i) => (
+                                    <span
+                                        key={lang}
+                                        lang={lang}
+                                        className={`col-start-1 row-start-1 transition-opacity duration-500 ${
+                                            i === index ? 'opacity-100' : 'opacity-0'
+                                        }`}
+                                    >
+                                        {first}
+                                        <br />
+                                        <span className="text-emerald-900">
+                                            {second}
+                                        </span>
+                                    </span>
+                                ))}
+                            </span>
                         </h1>
                     </motion.div>
 
