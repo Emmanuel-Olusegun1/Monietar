@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import FeatureVisual from './FeatureVisual';
 
 const groups = [
   {
@@ -54,12 +55,12 @@ function Group({ group }: { group: (typeof groups)[number] }) {
       ref={ref}
       className="grid gap-6 border-b border-gray-200 py-14 lg:grid-cols-[1fr_3fr] lg:gap-10 lg:py-20"
     >
-      <motion.h3
-        style={{ y: reduceMotion ? 0 : titleY }}
-        className="text-2xl font-semibold tracking-[-0.035em] text-emerald-900 sm:text-3xl"
-      >
-        {group.title}
-      </motion.h3>
+      <motion.div style={{ y: reduceMotion ? 0 : titleY }}>
+        <h3 className="text-2xl font-semibold tracking-[-0.035em] text-emerald-900 sm:text-3xl">
+          {group.title}
+        </h3>
+        <FeatureVisual title={group.title} />
+      </motion.div>
 
       <motion.dl
         style={{ y: reduceMotion ? 0 : itemsY }}
@@ -113,4 +114,3 @@ export default function Feature() {
     </section>
   );
 }
-
