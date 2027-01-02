@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import { Poppins } from 'next/font/google';
 import { Loader2, AlertCircle } from 'lucide-react';
+import MonietarLineBackground from './MonietarLineBackground';
 
 const PoppinsFont = Poppins({
     subsets: ['latin'],
@@ -79,7 +80,9 @@ export default function Hero() {
         <main
             className={`relative min-h-[calc(100vh-80px)] overflow-hidden bg-[#f1f1f1] text-gray-900 ${PoppinsFont.className}`}
         >
-            <div className="mx-auto flex min-h-[calc(100vh-80px)] w-full max-w-[1440px] flex-col px-5 sm:px-8 lg:px-12">
+            <MonietarLineBackground />
+
+            <div className="relative z-10 mx-auto flex min-h-[calc(100vh-80px)] w-full max-w-[1440px] flex-col px-5 sm:px-8 lg:px-12">
 
                 {/* Top editorial line */}
                 <motion.div
