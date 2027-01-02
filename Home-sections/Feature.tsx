@@ -51,24 +51,22 @@ function Group({ group }: { group: (typeof groups)[number] }) {
   const itemsY = useTransform(scrollYProgress, [0, 1], [20, -20]);
 
   return (
-    <div
-      ref={ref}
-      className="grid gap-6 border-b border-gray-200 py-14 lg:grid-cols-[1fr_3fr] lg:gap-10 lg:py-20"
-    >
-      <motion.div style={{ y: reduceMotion ? 0 : titleY }}>
-        <h3 className="text-2xl font-semibold tracking-[-0.035em] text-emerald-900 sm:text-3xl">
-          {group.title}
-        </h3>
-        <FeatureVisual title={group.title} />
-      </motion.div>
+    <div ref={ref} className="border-b border-gray-200 py-14 lg:py-20">
+      <motion.h3
+        style={{ y: reduceMotion ? 0 : titleY }}
+        className="mb-8 text-2xl font-semibold tracking-[-0.035em] text-emerald-900 sm:text-3xl"
+      >
+        {group.title}
+      </motion.h3>
 
       <motion.dl
         style={{ y: reduceMotion ? 0 : itemsY }}
-        className="grid gap-6 sm:grid-cols-3 sm:gap-8"
+        className="grid gap-8 md:grid-cols-3"
       >
         {group.items.map(([name, desc]) => (
-          <div key={name} className="border-t border-gray-200 pt-4">
-            <dt className="text-lg font-medium leading-snug tracking-[-0.015em] text-gray-900">
+          <div key={name}>
+            <FeatureVisual name={name} />
+            <dt className="mt-4 text-lg font-medium leading-snug tracking-[-0.015em] text-gray-900">
               {name}
             </dt>
             <dd className="mt-2 text-sm leading-5 text-gray-500">{desc}</dd>

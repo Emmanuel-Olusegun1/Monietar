@@ -98,7 +98,7 @@ export default function RotatingGlobeBackground() {
                 }
             };
 
-            GRID.forEach((points) => line(points, 1, 0.3, 0.1));
+            GRID.forEach((points) => line(points, 1, 0.4, 0.14));
             line(COAST, 3, 1, 0.18);
 
             ROUTES.forEach((route, i) => {
@@ -132,7 +132,7 @@ export default function RotatingGlobeBackground() {
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <canvas
                 ref={ref}
-                className="absolute -right-40 top-1/2 aspect-square w-[520px] -translate-y-1/2 opacity-25 sm:-right-24 sm:w-[700px] sm:opacity-40 lg:right-0 lg:w-[820px]"
+                className="absolute left-1/2 top-[42%] aspect-square w-[115vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 opacity-45 sm:left-auto sm:right-[-96px] sm:top-1/2 sm:w-[700px] sm:max-w-none sm:translate-x-0 sm:opacity-60 lg:right-0 lg:w-[820px] lg:opacity-70"
             />
         </div>
     );
