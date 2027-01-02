@@ -17,6 +17,12 @@ const AFRICA: Point[] = [
 const LAGOS: Point = [3.4, 6.5];
 const CITIES: Point[] = [[-17.4, 14.7], [31.2, 30], [36.8, -1.3], [28, -26.2]];
 
+// Shown on large screens, orbiting the globe
+const COUNTRIES = [
+    'Nigeria', 'Ghana', 'Senegal', 'Côte d’Ivoire', 'Morocco', 'Egypt',
+    'Cameroon', 'Ethiopia', 'Kenya', 'Rwanda', 'Tanzania', 'South Africa',
+];
+
 const SPEED = 8; // degrees per second
 const TILT = (12 * Math.PI) / 180;
 const EMERALD = '#064e3b';
@@ -112,6 +118,21 @@ export default function RotatingGlobeBackground() {
                     ctx.fill();
                 }
             });
+
+            if (window.innerWidth >= 1024) {
+                ctx.font = '600 15px system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = EMERALD;
+                ctx.strokeStyle = '#f1f1f1'; // halo so names stay readable over lines
+                ctx.lineWidth = 4;
+                COUNTRIES.forEach((name, i) => {
+                    const at = project([(i * 360) / COUNTRIES.length, -28, 1.18]);
+                    ctx.globalAlpha = at.z > 0 ? 1 : 0.2;
+                    ctx.strokeText(name, at.x, at.y);
+                    ctx.fillText(name, at.x, at.y);
+                });
+            }
 
             if (!still) frame = requestAnimationFrame(draw);
         };
