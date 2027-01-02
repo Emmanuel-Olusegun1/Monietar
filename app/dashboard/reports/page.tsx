@@ -30,6 +30,7 @@ import {
   getUserOfflineSnapshot,
   saveUserOfflineSnapshot,
 } from '@/lib/offline/store';
+import { usePlanAccess } from '@/lib/use-plan-access';
 
 type ReportPeriod = 'Today' | 'This week' | 'This month' | 'Last month' | 'This year' | 'All time';
 type Currency = 'NGN' | 'XOF';
@@ -178,6 +179,8 @@ function LockedExport({ title, description }: { title: string; description: stri
 
 export default function ReportsPage() {
   const supabase = useMemo(() => createClient(), []);
+  const { features: planFeatures } = usePlanAccess();
+  const hasLiveProfitLoss = planFeatures.live_profit_loss === true;
   const [selectedPeriod, setSelectedPeriod] = useState<ReportPeriod>('This month');
   const [selectedCurrency, setSelectedCurrency] = useState<Currency>('NGN');
   const [periodOpen, setPeriodOpen] = useState(false);
@@ -425,12 +428,24 @@ export default function ReportsPage() {
 
       {(loading || hasCurrencyActivity) && <>
         <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric label="Money in" value={loading ? '—' : formatCurrency(currentIncome, selectedCurrency)} detail={`${currentTransactions.filter(isIncome).length} recorded income transactions`} icon={TrendingUp} trend={priorRange ? formatPercent(incomeChange) : undefined} positive={incomeChange === null ? undefined : incomeChange >= 0} />
-          <Metric label="Money out" value={loading ? '—' : formatCurrency(currentExpenses, selectedCurrency)} detail={`${currentTransactions.filter(isExpense).length} recorded expense transactions`} icon={TrendingDown} trend={priorRange ? formatPercent(expenseChange) : undefined} positive={expenseChange === null ? undefined : expenseChange <= 0} />
-          <Metric label="Net operating result" value={loading ? '—' : formatCurrency(netResult, selectedCurrency)} detail="Recorded income minus recorded expenses" icon={PieChart} trend={margin === null ? undefined : `${Math.round(margin)}% margin`} positive={netResult >= 0} />
-          <Metric label="Net margin" value={loading ? '—' : margin === null ? '—' : `${margin.toFixed(1)}%`} detail={currentIncome > 0 ? 'Net result as a share of income' : 'Recorded income is needed to calculate margin'} icon={Wallet} />
+          <div className="col-span-full">
+            <h2 className="text-base font-semibold text-gray-950">Profit &amp; Loss statement</h2>
+            <p className="mt-1 text-xs text-gray-500">
+              {hasLiveProfitLoss
+                ? `Detailed analysis of your recorded ${selectedCurrency} activity.`
+                : `Basic ${selectedCurrency} income, expenses, and net operating result for ${selectedPeriod.toLowerCase()}.`}
+            </p>
+          </div>
+          <Metric label="Money in" value={loading ? '—' : formatCurrency(currentIncome, selectedCurrency)} detail={`${currentTransactions.filter(isIncome).length} recorded income transactions`} icon={TrendingUp} trend={hasLiveProfitLoss && priorRange ? formatPercent(incomeChange) : undefined} positive={incomeChange === null ? undefined : incomeChange >= 0} />
+          <Metric label="Money out" value={loading ? '—' : formatCurrency(currentExpenses, selectedCurrency)} detail={`${currentTransactions.filter(isExpense).length} recorded expense transactions`} icon={TrendingDown} trend={hasLiveProfitLoss && priorRange ? formatPercent(expenseChange) : undefined} positive={expenseChange === null ? undefined : expenseChange <= 0} />
+          <Metric label="Net operating result" value={loading ? '—' : formatCurrency(netResult, selectedCurrency)} detail="Recorded income minus recorded expenses" icon={PieChart} trend={hasLiveProfitLoss && margin !== null ? `${Math.round(margin)}% margin` : undefined} positive={netResult >= 0} />
+          {hasLiveProfitLoss && (
+            <Metric label="Net margin" value={loading ? '—' : margin === null ? '—' : `${margin.toFixed(1)}%`} detail={currentIncome > 0 ? 'Net result as a share of income' : 'Recorded income is needed to calculate margin'} icon={Wallet} />
+          )}
         </section>
 
+        {hasLiveProfitLoss ? (
+          <>
         <section className="mb-6 border border-gray-200 bg-white">
           <div className="border-b border-gray-200 p-5"><div className="flex items-center gap-2"><Lightbulb size={17} className="text-emerald-900" /><h2 className="text-base font-semibold text-gray-950">Business insights</h2><span className="border border-emerald-100 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-800">Included</span></div><p className="mt-1 text-xs text-gray-500">Observations based on your recorded {selectedCurrency} activity for {selectedPeriod.toLowerCase()}.</p></div>
           <div className="grid gap-0 md:grid-cols-3">{loading ? <p className="p-5 text-sm text-gray-400">Analysing your activity...</p> : insights.length ? insights.map((item, i) => <div key={item.title} className={`p-5 ${i ? 'border-t border-gray-100 md:border-l md:border-t-0' : ''}`}><div className="mb-3 flex h-9 w-9 items-center justify-center border border-gray-200 bg-[#f8f8f8]"><item.icon size={17} className="text-emerald-900" /></div><h3 className="text-sm font-semibold text-gray-900">{item.title}</h3><p className="mt-1 text-xs leading-5 text-gray-500">{item.body}</p></div>) : <p className="p-5 text-sm text-gray-500">Add more completed transactions to unlock useful observations here.</p>}</div>
@@ -444,6 +459,25 @@ export default function ReportsPage() {
           </section>
           <section className="border border-gray-200 bg-white"><div className="border-b border-gray-200 p-5"><h2 className="text-base font-semibold text-gray-950">Spending breakdown</h2><p className="mt-1 text-xs text-gray-500">Where your {selectedCurrency} expenses went during {selectedPeriod.toLowerCase()}.</p></div><div className="p-5">{loading ? <p className="py-10 text-center text-sm text-gray-400">Loading spending...</p> : expenseBreakdown.length ? <div className="space-y-5">{expenseBreakdown.map(item => <div key={item.category}><div className="mb-2 flex items-center justify-between gap-3"><span className="text-sm text-gray-700">{item.category}</span><span className="text-sm font-medium text-gray-900">{formatCurrency(item.amount, selectedCurrency)}</span></div><div className="h-2 bg-gray-100"><div className="h-full bg-emerald-900" style={{ width: `${Math.max(item.percentage, 2)}%` }} /></div><p className="mt-1 text-right text-[11px] text-gray-400">{item.percentage.toFixed(1)}% of spending</p></div>)}</div> : <div className="py-10 text-center"><p className="text-sm font-medium text-gray-700">No spending recorded</p><p className="mt-1 text-xs text-gray-400">Expense categories will appear when you record expenses.</p></div>}</div></section>
         </div>
+          </>
+        ) : (
+          <section className="mb-6 border border-emerald-100 bg-emerald-50 p-5">
+            <h2 className="text-sm font-semibold text-emerald-950">
+              Unlock detailed Profit &amp; Loss insights
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-emerald-900">
+              Growing Merchant and Borderless Pro include net margin,
+              period comparisons, income and expense trends, spending
+              breakdowns, and detailed business insights.
+            </p>
+            <a
+              href="/pricing"
+              className="mt-3 inline-flex text-sm font-semibold text-emerald-950 underline underline-offset-4"
+            >
+              Compare plans
+            </a>
+          </section>
+        )}
 
         <div className="mt-6 grid gap-6 xl:grid-cols-2">
           <section className="border border-gray-200 bg-white"><div className="border-b border-gray-200 p-5"><div className="flex items-center gap-2"><Receipt size={17} className="text-emerald-900" /><h2 className="text-base font-semibold text-gray-950">Sales performance</h2></div><p className="mt-1 text-xs text-gray-500">Income recorded under the Sales category for the selected period.</p></div><div className="grid grid-cols-3 divide-x divide-gray-100 p-5"><div className="pr-3"><p className="text-xs text-gray-500">Sales revenue</p><p className="mt-1 break-words text-lg font-semibold text-gray-950">{loading ? '—' : formatCompact(salesSummary.total, selectedCurrency)}</p></div><div className="px-3"><p className="text-xs text-gray-500">Sales records</p><p className="mt-1 text-lg font-semibold text-gray-950">{loading ? '—' : salesSummary.count.toLocaleString()}</p></div><div className="pl-3"><p className="text-xs text-gray-500">Average sale</p><p className="mt-1 break-words text-lg font-semibold text-gray-950">{loading ? '—' : formatCompact(salesSummary.average, selectedCurrency)}</p></div></div><p className="border-t border-gray-100 px-5 py-3 text-[11px] text-gray-400">Sales insights depend on sales transactions being recorded with the Sales category. This is not a product-level inventory report.</p></section>

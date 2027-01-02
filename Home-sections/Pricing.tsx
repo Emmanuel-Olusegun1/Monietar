@@ -126,9 +126,9 @@ const plans: Record<PlanKey, Plan> = {
       'Unlimited bank statement imports (PDF/CSV)',
       'Unlimited manual bookkeeping entries',
       'Basic Profit & Loss (P&L) dashboard views',
-      '1 Independent Physical Cash Vault with 100,000 units of capacity',
-      'Additional Cash Vaults available through PAYG',
-      'Additional capacity upgrades available through PAYG',
+      '1 included Cash Vault with 100,000 units of capacity',
+      'Up to 3 Cash Vaults total with paid add-ons',
+      'Increase a vault up to 300,000 units through PAYG',
       'Basic local product catalog & sales summaries',
       'Stock tracking, automatic stock reduction, and in-app low-stock warnings',
       'Standard customer care email support',
@@ -148,8 +148,10 @@ const plans: Record<PlanKey, Plan> = {
     originalPrice: { NGN: 7000, XOF: 5600 },
     features: [
       'Everything in Retail Starter, plus:',
-      '500,000 units of Cash Vault capacity per vault',
+      '2 included Cash Vaults with 500,000 units of capacity each',
+      'Additional Cash Vaults available through PAYG',
       'Team access for shop assistants to help manage daily business activity, even when you are away',
+      'Owner end-of-day business summary delivered in-app at a time you choose',
       'Live, instant Profit & Loss (P&L) dashboard views',
       'Low-stock alerts by email',
       'Restock suggestions using recent sales and available stock',
@@ -173,7 +175,8 @@ const plans: Record<PlanKey, Plan> = {
     originalPrice: { NGN: 30000, XOF: 17000 },
     features: [
       'Everything in Growing Merchant, plus:',
-      'Unlimited Cash Vault capacity per vault',
+      '3 included Cash Vaults with unlimited capacity each',
+      'Additional Cash Vaults available through PAYG',
       'Unlimited monthly transactions across all channels',
       'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
       'NGN ⇄ CFA currency tracking with parallel-market reference rates',
@@ -1722,10 +1725,11 @@ export default function Pricing() {
               </h3>
 
               <p className="mt-3 text-sm leading-6 text-gray-500">
-                Every Retail Starter account comes with one independent physical
-                Cash Vault. Growing Merchant increases the standard capacity,
-                while Borderless Pro removes the capacity ceiling. Additional
-                vaults are available separately.
+                Retail Starter includes one Cash Vault and allows up to three
+                total with paid add-ons. Growing Merchant includes two
+                500,000-unit vaults, and Borderless Pro includes three
+                unlimited-capacity vaults. Additional vaults are available
+                separately.
               </p>
             </div>
 
@@ -1767,8 +1771,8 @@ export default function Pricing() {
                   </p>
 
                   <p className="mt-1 text-xs leading-5 text-gray-500">
-                    Starter users can increase the balance capacity of a vault
-                    in additional blocks of 10,000 units of its selected currency.
+                    Retail Starter users can increase a vault from 100,000 up to
+                    300,000 units in additional blocks of 10,000 units.
                   </p>
 
                   <div className="mt-4 flex items-baseline gap-2">
@@ -1794,7 +1798,7 @@ export default function Pricing() {
                 </p>
 
                 <p className="mt-1 text-xs text-gray-500">
-                  Units per vault
+                  Units per vault · up to 3 total
                 </p>
               </div>
 
@@ -1808,7 +1812,7 @@ export default function Pricing() {
                 </p>
 
                 <p className="mt-1 text-xs text-gray-500">
-                  Units per vault
+                  Units per vault · 2 included
                 </p>
               </div>
 
@@ -1822,7 +1826,7 @@ export default function Pricing() {
                 </p>
 
                 <p className="mt-1 text-xs text-gray-500">
-                  Capacity per vault
+                  Capacity per vault · 3 included
                 </p>
               </div>
             </div>
@@ -1865,10 +1869,10 @@ export default function Pricing() {
 
             <p className="mt-5 text-[10px] leading-5 text-gray-400">
               PAYG charges are separate from subscription fees and are
-              denominated in Nigerian Naira. Capacity is measured in the
-              individual vault's selected currency. Growing Merchant and
-              Borderless Pro capacity allowances are included in their respective
-              subscriptions.
+              denominated in Nigerian Naira. Capacity is measured in each
+              vault's selected currency. Retail Starter capacity upgrades stop
+              at 300,000 units per vault; Growing Merchant and Borderless Pro
+              receive their listed capacity with the subscription.
             </p>
           </motion.div>
 

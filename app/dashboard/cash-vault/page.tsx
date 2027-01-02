@@ -78,6 +78,7 @@ type CashVault = {
   capacity: number | string;
   capacity_limit: number | string | null;
   is_included: boolean;
+  accepts_new_entries: boolean;
   purchase_status: string;
   purchase_amount: number | string;
   created_at: string | null;
@@ -93,6 +94,7 @@ type Entitlement = {
   entitlement_key: string;
   quantity: number | string;
   expires_at: string | null;
+  metadata?: Record<string, unknown> | null;
 };
 
 type Redemption = {
@@ -747,6 +749,11 @@ export default function CashVaultPage() {
       }
     }
 
+    const { error: planSyncError } = await supabase.rpc(
+      'sync_my_cash_vault_plan',
+    );
+    if (planSyncError) throw planSyncError;
+
     const [vaultResult, businessResult, accessResult] = await Promise.all([
       supabase
         .from('cash_vaults')
@@ -759,6 +766,7 @@ export default function CashVaultPage() {
           capacity,
           capacity_limit,
           is_included,
+          accepts_new_entries,
           purchase_status,
           purchase_amount,
           created_at,
@@ -918,7 +926,7 @@ export default function CashVaultPage() {
     const [entitlementResult, redemptionResult] = await Promise.all([
         supabase
           .from('user_entitlements')
-          .select('id, entitlement_key, quantity, expires_at')
+            .select('id, entitlement_key, quantity, expires_at, metadata')
           .eq('user_id', userId)
           .in('entitlement_key', [
             'additional_cash_vaults',
@@ -1020,6 +1028,26 @@ export default function CashVaultPage() {
   const currentBalance = toNumber(activeVault?.balance);
 
   const planName = getPlanLabel(subscription?.plan);
+  const currentPlan = subscription?.plan ?? 'retail_starter';
+  const isRetailStarter = currentPlan === 'retail_starter';
+  const ownedVaults = vaults.filter((vault) => vault.is_owned_by_user);
+  const includedVaultLimit =
+    currentPlan === 'borderless_pro'
+      ? 3
+      : currentPlan === 'growing_merchant'
+        ? 2
+        : 1;
+  const includedVaultCount = ownedVaults.filter(
+    (vault) => vault.is_included,
+  ).length;
+  const hasIncludedVaultSlotAvailable =
+    includedVaultCount < includedVaultLimit;
+  const canAddVault =
+    hasIncludedVaultSlotAvailable ||
+    !isRetailStarter ||
+    ownedVaults.length < 3;
+  const activeVaultAcceptsNewEntries =
+    activeVault?.accepts_new_entries !== false;
 
   const activeVaultCapacity =
     activeVault?.capacity_limit === null
@@ -1051,13 +1079,20 @@ export default function CashVaultPage() {
     return totals;
   }, [redemptions]);
 
-  const availableEntitlementQuantity = (key: string) => {
+  const availableEntitlementQuantity = (
+    key: string,
+    cashVaultId?: string | null,
+  ) => {
     return entitlements
       .filter(
         (entitlement) =>
           entitlement.entitlement_key === key &&
           (!entitlement.expires_at ||
-            new Date(entitlement.expires_at).getTime() > Date.now())
+            new Date(entitlement.expires_at).getTime() > Date.now()) &&
+          (key !== 'cash_vault_capacity_units' ||
+            !cashVaultId ||
+            typeof entitlement.metadata?.cash_vault_id !== 'string' ||
+            entitlement.metadata.cash_vault_id === cashVaultId)
       )
       .reduce((total, entitlement) => {
         const used = redeemedByEntitlement.get(entitlement.id) ?? 0;
@@ -1071,11 +1106,27 @@ export default function CashVaultPage() {
   );
 
   const availableCapacityUnits = availableEntitlementQuantity(
-    'cash_vault_capacity_units'
+    'cash_vault_capacity_units',
+    activeVault?.id,
   );
 
   const capacityStepsAvailable = Math.floor(
     availableCapacityUnits / CAPACITY_INCREMENT
+  );
+  const retailCapacityHeadroom = isRetailStarter
+    ? Math.max(300_000 - (activeVaultCapacity ?? STARTER_VAULT_CAPACITY), 0)
+    : 0;
+  const capacityUnitsAllowedByPlan = isRetailStarter
+    ? Math.max(
+        Math.min(availableCapacityUnits, retailCapacityHeadroom),
+        retailCapacityHeadroom - availableCapacityUnits,
+        0,
+      )
+    : currentPlan === 'growing_merchant'
+      ? availableCapacityUnits
+      : 0;
+  const capacityStepsAllowed = Math.floor(
+    capacityUnitsAllowedByPlan / CAPACITY_INCREMENT,
   );
 
   const capacityUpgradeAmount = capacitySteps * CAPACITY_INCREMENT;
@@ -1141,6 +1192,13 @@ export default function CashVaultPage() {
   const lastActivity = recentTransactions[0] ?? null;
 
   function openCashModal(type: TransactionType) {
+    if (type === 'income' && !activeVaultAcceptsNewEntries) {
+      setError(
+        'This Cash Vault cannot accept new money on your current plan. Choose an eligible vault or upgrade your plan.',
+      );
+      return;
+    }
+
     setCashType(type);
     setCashAmount('');
     setCashDescription('');
@@ -1155,6 +1213,13 @@ export default function CashVaultPage() {
 
     if (!activeVault) {
       setError('Select an assigned Cash Vault before recording a cash movement.');
+      return;
+    }
+
+    if (cashType === 'income' && !activeVaultAcceptsNewEntries) {
+      setError(
+        'This Cash Vault cannot accept new money on your current plan. Choose an eligible vault or upgrade your plan.',
+      );
       return;
     }
 
@@ -1267,7 +1332,21 @@ export default function CashVaultPage() {
       return;
     }
 
-    if (vaults.length > 0 && availableAdditionalVaults < 1) {
+    if (
+      !hasIncludedVaultSlotAvailable &&
+      isRetailStarter &&
+      ownedVaults.length >= 3
+    ) {
+      setError(
+        'Retail Starter supports up to three Cash Vaults. Upgrade your plan to create more.',
+      );
+      return;
+    }
+
+    if (
+      !hasIncludedVaultSlotAvailable &&
+      availableAdditionalVaults < 1
+    ) {
       setError(
         'You do not have an unused additional Cash Vault entitlement. Complete a purchase first.'
       );
@@ -1283,7 +1362,9 @@ export default function CashVaultPage() {
         {
           p_name:
             vaultName.trim() ||
-            (vaults.length === 0 ? 'Main Cash Vault' : 'Additional Cash Vault'),
+            (ownedVaults.length === 0
+              ? 'Main Cash Vault'
+              : 'Additional Cash Vault'),
           p_currency: vaultCurrency,
         }
       );
@@ -1324,6 +1405,15 @@ export default function CashVaultPage() {
 
     if (units > availableCapacityUnits) {
       setError('You do not have enough unused capacity entitlement.');
+      return;
+    }
+
+    if (units > capacityUnitsAllowedByPlan) {
+      setError(
+        isRetailStarter
+          ? 'Retail Starter Cash Vaults can hold up to 300,000 units.'
+          : 'Your current plan does not allow additional Cash Vault capacity.',
+      );
       return;
     }
 
@@ -1381,6 +1471,25 @@ export default function CashVaultPage() {
       setError('Only the business owner can purchase Cash Vault features.');
       return;
     }
+    if (type === 'vault' && isRetailStarter && ownedVaults.length >= 3) {
+      setError(
+        'Retail Starter supports up to three Cash Vaults. Upgrade your plan to create more.',
+      );
+      return;
+    }
+    if (type === 'capacity') {
+      if (capacityStepsAllowed < 1) {
+        setError(
+          isRetailStarter
+            ? 'This Cash Vault is already at the 300,000-unit Retail Starter limit.'
+            : 'Your plan already includes its capacity limit, and no purchased capacity is available to apply.',
+        );
+        return;
+      }
+      setCapacitySteps((current) =>
+        Math.min(Math.max(current, 1), capacityStepsAllowed),
+      );
+    }
     setError(null);
     setPurchaseNotice(null);
     setPurchaseType(type);
@@ -1418,6 +1527,9 @@ export default function CashVaultPage() {
         purchaseType === 'vault' ? 'additional_vault' : 'capacity_upgrade',
       currency: 'NGN',
       quantity,
+      ...(purchaseType === 'capacity' && activeVault
+        ? { cashVaultId: activeVault.id }
+        : {}),
       customer: {
         name: {
           first: customer.firstName.trim(),
@@ -1991,7 +2103,7 @@ async function submitCardAuthorization() {
                 <button
                   type="button"
                   onClick={() => openCashModal('income')}
-                  disabled={loading || saving}
+                  disabled={loading || saving || !activeVaultAcceptsNewEntries}
                   className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-gray-300"
                 >
                   <Plus size={17} />
@@ -2034,6 +2146,17 @@ async function submitCardAuthorization() {
             >
               <X size={16} />
             </button>
+          </div>
+        )}
+
+        {activeVault && !activeVaultAcceptsNewEntries && (
+          <div className="mb-6 flex items-start gap-3 border border-amber-200 bg-amber-50 px-5 py-4 text-sm leading-6 text-amber-900">
+            <Info size={17} className="mt-0.5 shrink-0" />
+            <p>
+              This vault and its records are preserved. Your current plan
+              pauses new deposits and sales here; withdrawals and reversals
+              remain available.
+            </p>
           </div>
         )}
 
@@ -2130,14 +2253,25 @@ async function submitCardAuthorization() {
                   {vaults.map((vault) => (
                     <option key={vault.id} value={vault.id}>
                       {vault.name} · {vault.currency}
+                      {vault.accepts_new_entries === false
+                        ? ' · Deposits paused'
+                        : ''}
                     </option>
                   ))}
                 </select>
 
-                {activeVaultIsOwned && (
+                {activeVaultIsOwned && canAddVault && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (
+                        !hasIncludedVaultSlotAvailable &&
+                        availableAdditionalVaults < 1
+                      ) {
+                        setAdditionalVaultQuantity(1);
+                        reviewPurchase('vault');
+                        return;
+                      }
                       setVaultCurrency('NGN');
                       setVaultName('');
                       setVaultModalOpen(true);
@@ -2172,7 +2306,9 @@ async function submitCardAuthorization() {
 
                     <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-200">
                       <ShieldCheck size={14} />
-                      Active
+                      {activeVaultAcceptsNewEntries
+                        ? 'Active'
+                        : 'Deposits paused'}
                     </span>
                   </div>
 
@@ -2277,7 +2413,11 @@ async function submitCardAuthorization() {
                         Vault capacity
                       </h2>
                       <p className="mt-0.5 text-xs text-gray-500">
-                        Actual capacity limit recorded for this vault.
+                        {isRetailStarter
+                          ? 'Retail Starter supports up to 300,000 units per vault with paid capacity increments.'
+                          : currentPlan === 'growing_merchant'
+                            ? 'Growing Merchant includes 500,000 units per vault.'
+                            : 'Borderless Pro includes unlimited capacity.'}
                       </p>
                     </div>
                   </div>
@@ -2331,8 +2471,26 @@ async function submitCardAuthorization() {
                   currentBalance >= (activeVaultCapacity ?? 0) && (
                     <div className="mt-4 flex items-start gap-2 border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
                       <Info size={15} className="mt-0.5 shrink-0" />
-                      This vault has reached its capacity limit. Apply a
-                      purchased capacity upgrade to increase it.
+                      This vault has reached its current capacity limit.{' '}
+                      {isRetailStarter
+                        ? activeVaultCapacity !== null &&
+                          activeVaultCapacity >= 300_000
+                          ? 'Retail Starter has reached its 300,000-unit maximum.'
+                          : 'Retail Starter can add paid capacity up to 300,000 units.'
+                        : currentPlan === 'growing_merchant'
+                          ? capacityStepsAllowed > 0
+                            ? 'Apply previously purchased capacity or upgrade the plan.'
+                            : 'Upgrade to Borderless Pro for unlimited capacity.'
+                          : 'Capacity is unlimited on Borderless Pro.'}
+                      {isRetailStarter ||
+                      currentPlan === 'growing_merchant' ? (
+                        <a
+                          href="/pricing"
+                          className="ml-1 font-semibold underline"
+                        >
+                          Compare plans
+                        </a>
+                      ) : null}
                     </div>
                   )}
 
@@ -2343,21 +2501,37 @@ async function submitCardAuthorization() {
                         Need more room?
                       </p>
                       <p className="mt-1 text-xs leading-5 text-gray-500">
-                        {capacityStepsAvailable > 0
-                          ? `${capacityStepsAvailable.toLocaleString()} capacity increment(s) available to apply.`
-                          : 'Purchase additional capacity and apply it to this vault.'}
+                        {isRetailStarter
+                          ? `${formatCurrency(
+                              Math.max(
+                                300_000 -
+                                  (activeVaultCapacity ??
+                                    STARTER_VAULT_CAPACITY),
+                                0,
+                              ),
+                              activeCurrency,
+                            )} maximum additional capacity available for this vault.`
+                          : currentPlan === 'growing_merchant'
+                            ? capacityStepsAllowed > 0
+                              ? `${capacityStepsAllowed.toLocaleString()} previously purchased increment(s) available to apply.`
+                              : 'The 500,000-unit plan capacity is included.'
+                            : 'Capacity is unlimited on Borderless Pro.'}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => reviewPurchase('capacity')}
-                      disabled={hasUnlimitedCapacity}
+                      disabled={capacityStepsAllowed < 1}
                       className="inline-flex h-10 items-center justify-center gap-2 border border-emerald-900 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Plus size={15} />
-                      {capacityStepsAvailable > 0
-                        ? 'Apply capacity'
-                        : 'Increase capacity'}
+                      {isRetailStarter && capacityStepsAllowed > 0
+                        ? capacityStepsAvailable >= capacitySteps
+                          ? 'Apply capacity'
+                          : 'Increase capacity'
+                        : capacityStepsAllowed > 0
+                          ? 'Apply purchased capacity'
+                          : 'Capacity included'}
                     </button>
                   </div>
                 </div>
@@ -2400,7 +2574,7 @@ async function submitCardAuthorization() {
                         Cash Vaults
                       </div>
                       <span className="text-sm font-semibold text-gray-900">
-                        {vaults.length}
+                        {ownedVaults.length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-3">
@@ -2616,16 +2790,16 @@ async function submitCardAuthorization() {
                         Your Cash Vaults
                       </p>
                       <p className="mt-1 text-xs text-gray-500">
-                        {vaults.length} vault(s) currently in your account
+                        {ownedVaults.length} vault(s) currently in your account
                       </p>
                     </div>
                     <span className="text-lg font-semibold text-gray-950">
-                      {vaults.length}
+                      {ownedVaults.length}
                     </span>
                   </div>
 
                   <div className="mt-3 flex flex-wrap gap-2">
-                    {vaults.map((vault) => (
+                    {ownedVaults.map((vault) => (
                       <button
                         key={vault.id}
                         type="button"
@@ -2637,6 +2811,9 @@ async function submitCardAuthorization() {
                         }`}
                       >
                         {vault.name} · {vault.currency}
+                        {vault.accepts_new_entries === false
+                          ? ' · Deposits paused'
+                          : ''}
                       </button>
                     ))}
                   </div>
@@ -2647,12 +2824,28 @@ async function submitCardAuthorization() {
                       {availableAdditionalVaults}
                     </span>
                   </p>
+                  {isRetailStarter && (
+                    <p className="mt-2 text-xs leading-5 text-gray-500">
+                      Retail Starter allows up to 3 vaults total.{' '}
+                      {ownedVaults.length >= 3 && (
+                        <a
+                          href="/pricing"
+                          className="font-semibold text-emerald-900 underline"
+                        >
+                          Upgrade to add more.
+                        </a>
+                      )}
+                    </p>
+                  )}
                 </div>
 
                 <button
                   type="button"
                   onClick={() => {
-                    if (availableAdditionalVaults > 0) {
+                    if (
+                      hasIncludedVaultSlotAvailable ||
+                      availableAdditionalVaults > 0
+                    ) {
                       setVaultCurrency('NGN');
                       setVaultName('');
                       setVaultModalOpen(true);
@@ -2661,12 +2854,17 @@ async function submitCardAuthorization() {
                       reviewPurchase('vault');
                     }
                   }}
-                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800"
+                  disabled={!canAddVault}
+                  className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Plus size={16} />
-                  {availableAdditionalVaults > 0
-                    ? 'Create purchased vault'
-                    : 'Get another vault'}
+                  {hasIncludedVaultSlotAvailable
+                    ? 'Create included vault'
+                    : availableAdditionalVaults > 0
+                      ? 'Create purchased vault'
+                      : canAddVault
+                        ? 'Get another vault'
+                        : 'Retail Starter limit reached'}
                 </button>
               </div>
             </section>
@@ -2825,7 +3023,7 @@ async function submitCardAuthorization() {
                     <button
                       type="button"
                       onClick={() => openCashModal('income')}
-                      disabled={saving}
+                      disabled={saving || !activeVaultAcceptsNewEntries}
                       className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-gray-50 disabled:opacity-50"
                     >
                       <span className="flex items-center gap-3">
@@ -3148,8 +3346,8 @@ async function submitCardAuthorization() {
               </div>
 
               <p className="text-xs leading-5 text-gray-500">
-                {vaults.length === 0
-                  ? 'Your first Cash Vault is included.'
+                {hasIncludedVaultSlotAvailable
+                  ? `This vault is included with your ${planName} plan.`
                   : 'This creation will consume one unused additional Cash Vault entitlement.'}
               </p>
             </div>
@@ -3221,14 +3419,17 @@ async function submitCardAuthorization() {
                     <input
                       type="number"
                       min="1"
-                      max="1000"
+                      max={Math.max(1, capacityStepsAllowed)}
                       step="1"
                       value={capacitySteps}
                       onChange={(event) => {
                         const value = Number(event.target.value);
                         setCapacitySteps(
                           Number.isFinite(value)
-                            ? Math.min(1000, Math.max(1, Math.floor(value)))
+                            ? Math.min(
+                                Math.max(1, capacityStepsAllowed),
+                                Math.max(1, Math.floor(value)),
+                              )
                             : 1
                         );
                       }}

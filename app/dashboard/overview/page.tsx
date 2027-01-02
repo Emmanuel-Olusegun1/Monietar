@@ -66,27 +66,23 @@ const PLAN_CONFIG: Record<
   Plan,
   {
     name: string;
-    cashVaultLimit: number;
     description: string;
   }
 > = {
   'retail-starter': {
     name: 'Retail Starter',
-    cashVaultLimit: 1,
     description:
       'A practical workspace for recording business money, importing statements and understanding performance.',
   },
 
   'growing-merchant': {
     name: 'Growing Merchant',
-    cashVaultLimit: Infinity,
     description:
       'For growing businesses that need a clearer view of sales, spending and cash movement.',
   },
 
   'borderless-pro': {
     name: 'Borderless Pro',
-    cashVaultLimit: Infinity,
     description:
       'For businesses that operate across different places and track more than one currency.',
   },
@@ -1825,7 +1821,6 @@ export default function OverviewPage() {
   const displayCurrency = '₦';
 
   const cashVaultBalance = cashVaults
-    .slice(0, plan.cashVaultLimit)
     .filter(
       (vault) =>
         (vault.currency || 'NGN').toUpperCase() === 'NGN'
@@ -1835,10 +1830,7 @@ export default function OverviewPage() {
       0
     );
 
-  const visibleCashVaultCount =
-    plan.cashVaultLimit === Infinity
-      ? cashVaults.length
-      : Math.min(cashVaults.length, plan.cashVaultLimit);
+  const visibleCashVaultCount = cashVaults.length;
 
   /*
   |--------------------------------------------------------------------------

@@ -67,6 +67,7 @@ type CashVault = {
   capacity: number | string;
   capacity_limit: number | string | null;
   is_included: boolean;
+  accepts_new_entries: boolean;
   purchase_status: string;
   purchase_amount: number | string;
   created_at: string | null;
@@ -704,6 +705,7 @@ export default function CashVaultPage() {
           capacity,
           capacity_limit,
           is_included,
+          accepts_new_entries,
           purchase_status,
           purchase_amount,
           created_at,
@@ -948,6 +950,8 @@ export default function CashVaultPage() {
   const currentBalance = toNumber(activeVault?.balance);
 
   const planName = getPlanLabel(subscription?.plan);
+  const activeVaultAcceptsNewEntries =
+    activeVault?.accepts_new_entries !== false;
 
   const activeVaultCapacity =
     activeVault?.capacity_limit === null
@@ -1069,6 +1073,13 @@ export default function CashVaultPage() {
   const lastActivity = recentTransactions[0] ?? null;
 
   function openCashModal(type: TransactionType) {
+    if (type === 'income' && !activeVaultAcceptsNewEntries) {
+      setError(
+        "This Cash Vault cannot accept new money on the business owner's current plan.",
+      );
+      return;
+    }
+
     if (!canCreateCashVault) {
       setError('You do not have permission to record Cash Vault movements.');
       return;
@@ -1092,6 +1103,13 @@ export default function CashVaultPage() {
 
     if (!activeVault) {
       setError('Select an assigned Cash Vault before recording a cash movement.');
+      return;
+    }
+
+    if (cashType === 'income' && !activeVaultAcceptsNewEntries) {
+      setError(
+        "This Cash Vault cannot accept new money on the business owner's current plan.",
+      );
       return;
     }
 
@@ -1934,7 +1952,12 @@ async function submitCardAuthorization() {
                 <button
                   type="button"
                   onClick={() => openCashModal('income')}
-                  disabled={loading || saving || !canCreateCashVault}
+                  disabled={
+                    loading ||
+                    saving ||
+                    !canCreateCashVault ||
+                    !activeVaultAcceptsNewEntries
+                  }
                   className="flex h-11 items-center justify-center gap-2 bg-emerald-900 px-5 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-gray-300"
                 >
                   <Plus size={17} />
@@ -1977,6 +2000,17 @@ async function submitCardAuthorization() {
             >
               <X size={16} />
             </button>
+          </div>
+        )}
+
+        {activeVault && !activeVaultAcceptsNewEntries && (
+          <div className="mb-6 flex items-start gap-3 border border-amber-200 bg-amber-50 px-5 py-4 text-sm leading-6 text-amber-900">
+            <Info size={17} className="mt-0.5 shrink-0" />
+            <p>
+              This vault remains available for its balance and history, but the
+              business owner's current plan does not allow new deposits or
+              sales here.
+            </p>
           </div>
         )}
 
@@ -2767,7 +2801,11 @@ async function submitCardAuthorization() {
                     <button
                       type="button"
                       onClick={() => openCashModal('income')}
-                      disabled={saving || !canCreateCashVault}
+                      disabled={
+                        saving ||
+                        !canCreateCashVault ||
+                        !activeVaultAcceptsNewEntries
+                      }
                       className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-gray-50 disabled:opacity-50"
                     >
                       <span className="flex items-center gap-3">

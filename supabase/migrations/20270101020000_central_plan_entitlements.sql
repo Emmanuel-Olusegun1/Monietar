@@ -13,6 +13,7 @@ REVOKE ALL ON TABLE public.plan_feature_entitlements
 INSERT INTO public.plan_feature_entitlements (feature_key, minimum_plan)
 VALUES
   ('team_access', 'growing_merchant'),
+  ('end_of_day_summary', 'growing_merchant'),
   ('low_stock_email_alerts', 'growing_merchant'),
   ('inventory_restock_suggestions', 'growing_merchant'),
   ('inventory_movement_analytics', 'growing_merchant'),

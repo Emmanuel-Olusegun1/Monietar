@@ -132,6 +132,7 @@ interface SaleCashVault {
   name: string;
   currency: Currency;
   balance: number;
+  accepts_new_entries: boolean;
 }
 
 interface SalesPageCache {
@@ -1068,7 +1069,7 @@ export default function SalesPage() {
           productsQuery,
           supabase
             .from("cash_vaults")
-            .select("id, name, currency, balance")
+            .select("id, name, currency, balance, accepts_new_entries")
             .eq("user_id", user.id),
           supabase
             .from("cash_vault_access")
@@ -1122,7 +1123,7 @@ export default function SalesPage() {
           assignedVaultIds.length > 0
             ? await supabase
                 .from("cash_vaults")
-                .select("id, name, currency, balance")
+                .select("id, name, currency, balance, accepts_new_entries")
                 .in("id", assignedVaultIds)
             : { data: [], error: null };
 
@@ -1140,6 +1141,7 @@ export default function SalesPage() {
             name: String(vault.name),
             currency,
             balance: toNumber(vault.balance),
+            accepts_new_entries: vault.accepts_new_entries !== false,
           });
         }
 
@@ -4174,7 +4176,11 @@ export default function SalesPage() {
                       >
                         <option value="">Select Cash Vault</option>
                         {saleCashVaults
-                          .filter((v) => v.currency === paymentTarget.currency)
+                          .filter(
+                            (v) =>
+                              v.currency === paymentTarget.currency &&
+                              v.accepts_new_entries !== false,
+                          )
                           .map((v) => (
                             <option key={v.id} value={v.id}>
                               {v.name}
@@ -5447,7 +5453,9 @@ export default function SalesPage() {
                               <option value="">Select Cash Vault</option>
                               {saleCashVaults
                                 .filter(
-                                  (vault) => vault.currency === saleCurrency,
+                                  (vault) =>
+                                    vault.currency === saleCurrency &&
+                                    vault.accepts_new_entries !== false,
                                 )
                                 .map((vault) => (
                                   <option key={vault.id} value={vault.id}>

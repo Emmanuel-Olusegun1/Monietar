@@ -10,7 +10,15 @@ reports, and plan-based feature access.
 
 - Retail Starter includes one connected bank account, 30 automatic bank transactions
   per month, unlimited statement imports and manual entries, basic reporting,
-  one cash vault, and basic sales/product management.
+  one included Cash Vault (up to three total), and basic sales/product management.
+- Cash Vault plan limits are Retail Starter: 100,000 units per vault with paid
+  capacity increments up to 300,000 and at most three total vaults; Growing
+  Merchant: two included vaults at 500,000 units each; Borderless Pro: three
+  included vaults with unlimited capacity. Paid extra vaults and existing purchase
+  entitlements are retained.
+- Cash Vault creation, capacity changes, subscription sync, and incoming balance
+  changes are enforced in Supabase. Downgraded vaults remain readable, while the
+  plan-eligible vaults are marked to accept new deposits and sales.
 - Retail Starter includes stock tracking, automatic stock reduction, and in-app
   low-stock warnings. Growing Merchant and Borderless Pro add low-stock email
   alerts, restock suggestions, and fast/slow-moving inventory insights.
@@ -184,6 +192,20 @@ reports, and plan-based feature access.
    "Unknown team member" label and log lookup failures.
 3. Validate the Cash Vault page with editor diagnostics.
 
+## Cash Vault plan-limits implementation
+
+1. Added plan-derived included vault provisioning and capacity synchronization,
+   with no deletion of existing vault rows or purchase records.
+2. Restricted incoming balance changes to plan-eligible vaults and enforced the
+   Retail Starter three-vault and 300,000-unit limits in database functions and
+   payment-order validation.
+3. Kept withdrawals and reversals available when a vault is over capacity or
+   no longer eligible for new deposits; surfaced the active state in owner and
+   sales UI.
+4. Added plan-specific limits to the pricing pages.
+5. The migration is local only; apply it to the intended Supabase project and
+   run the database integration checks before considering this slice deployed.
+
 ## Prepared Growing Merchant Cash Vault capacity correction
 
 1. Added a Supabase migration to raise active Growing Merchant vaults to at
@@ -221,7 +243,7 @@ reports, and plan-based feature access.
    plan-access API/helper; the admin plan mix now counts effective, unexpired
    subscriptions rather than the legacy `users.plan` field.
 4. Static plan names and pricing remain presentation configuration. The
-   Overview's Retail Starter one-vault display cap is retained as confirmed.
+   Overview includes all retained Cash Vault balances and counts on every plan.
    The Assistant Cash Vault is outside the dashboard provider and still makes
    its own plan-access request. The shared provider starts with Retail Starter
    while loading and keeps that fallback after an initial access-request
@@ -259,3 +281,21 @@ reports, and plan-based feature access.
 5. The quota change requires applying
    `20270101030000_growing_merchant_export_quota.sql` after the central plan
    entitlement migration. The migration has not been applied remotely.
+
+## Approved plan split and dashboard reporting update
+
+1. Retail Starter keeps the basic Profit & Loss statement: recorded money in,
+   money out, net operating result, sales summary, and transaction analysis.
+   Growing Merchant and Borderless Pro unlock net margin, period comparisons,
+   six-month trends, spending breakdowns, and detailed insights through the
+   server-sourced `live_profit_loss` entitlement.
+2. Added `end_of_day_summary` as a Growing Merchant entitlement; Borderless
+   Pro inherits it by plan rank. Both pricing views advertise the in-app,
+   owner-controlled end-of-day summary. Summary generation, settings, history,
+   idempotency, and scheduling are still pending.
+3. All owner and assistant dashboard period filters include an “All time”
+   choice. Assistant Sales and Transactions use that label consistently;
+   the owner Transactions page now filters and charts the full history.
+4. Cash Vault policy, monthly statement-import quotas, and the end-of-day
+   summary runtime remain to be implemented in separate, tested stages. The
+   new entitlement change has not been applied to Supabase.

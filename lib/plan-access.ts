@@ -9,6 +9,7 @@ export type PlanKey =
 
 export const PLAN_FEATURES = [
   'team_access',
+  'end_of_day_summary',
   'low_stock_email_alerts',
   'inventory_restock_suggestions',
   'inventory_movement_analytics',

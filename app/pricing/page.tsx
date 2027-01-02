@@ -155,8 +155,9 @@ const plans: Record<PlanKey, Plan> = {
       'Unlimited bank statement (PDF/CSV) parsing',
       'Unlimited manual bookkeeping entries',
       'Basic Profit & Loss (P&L) dashboard views',
-      '1 Independent Physical Cash Vault',
-      '100,000 Cash Vault capacity',
+      '1 included Cash Vault with 100,000 units of capacity',
+      'Up to 3 Cash Vaults total with paid add-ons',
+      'Increase each vault up to 300,000 units through PAYG',
       'Basic local product catalog & sales summaries',
       'Stock tracking, automatic stock reduction, and in-app low-stock warnings',
       'Standard customer care email support',
@@ -176,12 +177,15 @@ const plans: Record<PlanKey, Plan> = {
     originalPrice: { NGN: 7000, XOF: 5600 },
     features: [
       'Everything in Retail Starter, plus:',
+      '2 included Cash Vaults',
       'Team access for shop assistants to help manage daily business activity, even when you are away',
+      'Owner end-of-day business summary delivered in-app at a time you choose',
       'Live, instant Profit & Loss (P&L) dashboard views',
       'Low-stock alerts by email',
       'Restock suggestions using recent sales and available stock',
       'Fast- and slow-moving stock rankings for rolling 7- or 30-day periods',
-      '500,000 Cash Vault capacity',
+      '500,000 units of capacity per Cash Vault',
+      'Additional Cash Vaults available through PAYG',
       'Deeper cash-flow visibility for daily operations',
       '5 CSV transaction exports per Monday–Sunday week',
       'Priority email & developer team chat support',
@@ -201,7 +205,8 @@ const plans: Record<PlanKey, Plan> = {
     originalPrice: { NGN: 30000, XOF: 17000 },
     features: [
       'Everything in Growing Merchant, plus:',
-      'Unlimited Cash Vault capacity',
+      '3 included Cash Vaults with unlimited capacity each',
+      'Additional Cash Vaults available through PAYG',
       'Unlimited monthly transaction records',
       'Dual-Currency Ledger Engine (Naira ⇄ CFA Franc)',
       'User-entered exchange rates with date and time history',
@@ -237,26 +242,26 @@ const comparisonRows: Array<{
   },
   {
     feature: 'Physical Cash Vaults',
-    free: '1 included',
-    pro: 'Included',
-    premium: 'Included',
+    free: '1 included; up to 3 total',
+    pro: '2 included',
+    premium: '3 included',
   },
   {
     feature: 'Cash Vault capacity',
-    free: '100,000',
-    pro: '500,000',
-    premium: 'Unlimited',
+    free: '100,000; PAYG up to 300,000 each',
+    pro: '500,000 each',
+    premium: 'Unlimited each',
   },
   {
     feature: 'Additional Cash Vaults',
-    free: '₦500 each',
+    free: '₦500 each; max 3 total',
     pro: '₦500 each',
     premium: '₦500 each',
   },
   {
     feature: 'Optional capacity upgrades',
-    free: '₦10 per 10,000',
-    pro: '₦10 per 10,000',
+    free: '₦10 per 10,000; max 300,000',
+    pro: 'Included in plan',
     premium: 'Not required',
   },
   {
@@ -279,6 +284,12 @@ const comparisonRows: Array<{
   },
   {
     feature: 'Team access for shop assistants',
+    free: false,
+    pro: true,
+    premium: true,
+  },
+  {
+    feature: "Owner's end-of-day business summary (in-app)",
     free: false,
     pro: true,
     premium: true,
@@ -1803,17 +1814,17 @@ export default function PricingPage() {
                   </p>
 
                   <p className="mt-2 text-xs leading-5 text-gray-500">
-                    Increase your available Cash Vault capacity in additional
-                    10,000-unit blocks. Pricing is charged in Naira.
+                    Retail Starter vaults can increase from 100,000 to 300,000
+                      units in 10,000-unit blocks. Pricing is charged in Naira.
                   </p>
                 </div>
               </div>
             </motion.div>
 
             <p className="mt-5 text-[10px] leading-5 text-gray-400">
-              Cash Vault capacity is measured in the currency of the
-              respective vault. Additional vault and capacity add-ons are
-              separate from the subscription price.
+              Cash Vault capacity is measured in the currency of each vault.
+              Additional vaults cost ₦500 each; Retail Starter vaults can use
+              paid capacity increments up to 300,000 units per vault.
             </p>
           </div>
         </section>

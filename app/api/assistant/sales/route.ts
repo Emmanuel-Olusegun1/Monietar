@@ -232,7 +232,7 @@ export async function GET() {
       vaultIds.length > 0
         ? await supabaseAdmin
             .from('cash_vaults')
-            .select('id, name, currency')
+            .select('id, name, currency, accepts_new_entries')
             .eq('user_id', ownerId)
             .in('id', vaultIds)
         : { data: [], error: null };

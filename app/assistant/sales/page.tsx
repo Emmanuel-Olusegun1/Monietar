@@ -106,6 +106,7 @@ type CashVault = {
   id: string;
   name: string;
   currency: string;
+  accepts_new_entries: boolean;
 };
 
 type CustomerOwing = {
@@ -1308,7 +1309,8 @@ export default function AssistantSalesPage() {
                     .filter(
                       (vault) =>
                         vault.currency ===
-                        (saleType === 'credit' ? 'NGN' : cartCurrency),
+                        (saleType === 'credit' ? 'NGN' : cartCurrency) &&
+                        vault.accepts_new_entries !== false,
                     )
                     .map((vault) => (
                       <option key={vault.id} value={vault.id}>
@@ -1588,7 +1590,7 @@ export default function AssistantSalesPage() {
                 }
                 className="h-10 w-full appearance-none border border-gray-200 bg-white pl-9 pr-8 text-xs text-gray-600 outline-none focus:border-emerald-700 sm:w-[160px]"
               >
-                <option value="all">All dates</option>
+                <option value="all">All time</option>
                 <option value="today">Today</option>
                 <option value="this-week">This week</option>
                 <option value="this-month">This month</option>

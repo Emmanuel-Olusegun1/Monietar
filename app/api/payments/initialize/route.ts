@@ -44,6 +44,7 @@ type InitializeInput = {
   currency: Currency;
   billingCycle?: BillingCycle;
   quantity?: number;
+  cashVaultId?: string;
   receiptTransactionId?: string;
   customer: CustomerInput;
   paymentMethod: {
@@ -386,6 +387,7 @@ function getProductPrice(input: InitializeInput): ProductPrice {
         capacity_increment: CAPACITY_INCREMENT,
         total_capacity: quantity * CAPACITY_INCREMENT,
         unit_price: CAPACITY_INCREMENT_PRICE,
+        cash_vault_id: input.cashVaultId ?? null,
       },
     };
   }
@@ -827,6 +829,288 @@ export async function POST(request: NextRequest) {
       product.amount <= 0
     ) {
       return jsonError('Invalid payment amount.');
+    }
+
+    if (
+      product.productType === 'cash_vault' ||
+      product.productType === 'capacity_upgrade'
+    ) {
+      const { data: planData, error: planError } =
+        await supabaseAdmin.rpc('current_plan_for_user', {
+          p_user_id: user.id,
+        });
+
+      if (planError || typeof planData !== 'string') {
+        console.error('Cash Vault purchase plan lookup failed:', planError);
+        return jsonError(
+          'Unable to verify your Cash Vault plan. Please try again.',
+          500,
+        );
+      }
+
+      const requestedQuantity = input.quantity ?? 1;
+
+      if (
+        product.productType === 'cash_vault' &&
+        planData === 'retail_starter'
+      ) {
+        const [
+          vaultsResult,
+          entitlementsResult,
+          redemptionsResult,
+          pendingOrdersResult,
+        ] = await Promise.all([
+          supabaseAdmin
+            .from('cash_vaults')
+            .select('id')
+            .eq('user_id', user.id),
+          supabaseAdmin
+            .from('user_entitlements')
+            .select('id, quantity, expires_at')
+            .eq('user_id', user.id)
+            .eq('entitlement_key', 'additional_cash_vaults'),
+          supabaseAdmin
+            .from('cash_vault_entitlement_redemptions')
+            .select('entitlement_id, quantity')
+            .eq('user_id', user.id)
+            .eq('entitlement_key', 'additional_cash_vaults'),
+          supabaseAdmin
+            .from('payment_orders')
+            .select('metadata, expires_at')
+            .eq('user_id', user.id)
+            .eq('product_type', 'cash_vault')
+            .in('status', ['pending', 'succeeded'])
+            .is('fulfilled_at', null),
+        ]);
+
+        const purchaseLookupError =
+          vaultsResult.error ||
+          entitlementsResult.error ||
+          redemptionsResult.error ||
+          pendingOrdersResult.error;
+
+        if (purchaseLookupError) {
+          console.error(
+            'Cash Vault purchase limit lookup failed:',
+            purchaseLookupError,
+          );
+          return jsonError(
+            'Unable to verify your Cash Vault purchase limit. Please try again.',
+            500,
+          );
+        }
+
+        const redemptionsByEntitlement = new Map<string, number>();
+        for (const redemption of redemptionsResult.data ?? []) {
+          redemptionsByEntitlement.set(
+            redemption.entitlement_id,
+            (redemptionsByEntitlement.get(redemption.entitlement_id) ?? 0) +
+              Number(redemption.quantity),
+          );
+        }
+
+        const now = Date.now();
+        const unusedVaultEntitlements = (
+          entitlementsResult.data ?? []
+        ).reduce((total, entitlement) => {
+          if (
+            entitlement.expires_at &&
+            new Date(entitlement.expires_at).getTime() <= now
+          ) {
+            return total;
+          }
+          return (
+            total +
+            Math.max(
+              Number(entitlement.quantity) -
+                (redemptionsByEntitlement.get(entitlement.id) ?? 0),
+              0,
+            )
+          );
+        }, 0);
+
+        const pendingVaultQuantity = (
+          pendingOrdersResult.data ?? []
+        ).reduce((total, order) => {
+          if (order.expires_at && new Date(order.expires_at).getTime() <= now) {
+            return total;
+          }
+          const metadata = isObject(order.metadata) ? order.metadata : {};
+          const quantity = Number(metadata.quantity ?? 1);
+          return total + (Number.isInteger(quantity) && quantity > 0 ? quantity : 1);
+        }, 0);
+
+        if (
+          (vaultsResult.data?.length ?? 0) +
+            unusedVaultEntitlements +
+            pendingVaultQuantity +
+            requestedQuantity >
+          3
+        ) {
+          return jsonError(
+            'Retail Starter supports up to three Cash Vaults. Upgrade your plan to purchase more.',
+            409,
+          );
+        }
+      }
+
+      if (product.productType === 'capacity_upgrade') {
+        if (planData === 'borderless_pro') {
+          return jsonError(
+            'Borderless Pro already includes unlimited Cash Vault capacity.',
+            409,
+          );
+        }
+        if (planData !== 'retail_starter') {
+          return jsonError(
+            'Growing Merchant includes 500,000 units per vault. New capacity add-ons are available on Retail Starter.',
+            409,
+          );
+        }
+        if (!input.cashVaultId || !isValidUuid(input.cashVaultId)) {
+          return jsonError('Choose a Cash Vault for the capacity upgrade.');
+        }
+
+        const [
+          vaultResult,
+          entitlementsResult,
+          redemptionsResult,
+          pendingOrdersResult,
+        ] = await Promise.all([
+          supabaseAdmin
+            .from('cash_vaults')
+            .select('id')
+            .eq('id', input.cashVaultId)
+            .eq('user_id', user.id)
+            .maybeSingle(),
+          supabaseAdmin
+            .from('user_entitlements')
+            .select('id, quantity, expires_at, metadata')
+            .eq('user_id', user.id)
+            .eq('entitlement_key', 'cash_vault_capacity_units'),
+          supabaseAdmin
+            .from('cash_vault_entitlement_redemptions')
+            .select('entitlement_id, quantity, cash_vault_id')
+            .eq('user_id', user.id)
+            .eq('entitlement_key', 'cash_vault_capacity_units'),
+          supabaseAdmin
+            .from('payment_orders')
+            .select('metadata, expires_at')
+            .eq('user_id', user.id)
+            .eq('product_type', 'capacity_upgrade')
+            .in('status', ['pending', 'succeeded'])
+            .is('fulfilled_at', null),
+        ]);
+
+        const capacityLookupError =
+          vaultResult.error ||
+          entitlementsResult.error ||
+          redemptionsResult.error ||
+          pendingOrdersResult.error;
+
+        if (capacityLookupError) {
+          console.error(
+            'Cash Vault capacity purchase lookup failed:',
+            capacityLookupError,
+          );
+          return jsonError(
+            'Unable to verify the available capacity for this vault.',
+            500,
+          );
+        }
+
+        if (!vaultResult.data) {
+          return jsonError(
+            'Cash Vault not found for this capacity upgrade.',
+            404,
+          );
+        }
+
+        const redemptionsByEntitlement = new Map<string, number>();
+        let appliedCapacity = 0;
+        for (const redemption of redemptionsResult.data ?? []) {
+          const quantity = Number(redemption.quantity);
+          redemptionsByEntitlement.set(
+            redemption.entitlement_id,
+            (redemptionsByEntitlement.get(redemption.entitlement_id) ?? 0) +
+              quantity,
+          );
+          if (redemption.cash_vault_id === input.cashVaultId) {
+            appliedCapacity += quantity;
+          }
+        }
+
+        const now = Date.now();
+        const unusedCapacity = (entitlementsResult.data ?? []).reduce(
+          (total, entitlement) => {
+            if (
+              entitlement.expires_at &&
+              new Date(entitlement.expires_at).getTime() <= now
+            ) {
+              return total;
+            }
+            const metadata = isObject(entitlement.metadata)
+              ? entitlement.metadata
+              : {};
+            const targetVaultId = metadata.cash_vault_id;
+            if (
+              typeof targetVaultId === 'string' &&
+              targetVaultId !== input.cashVaultId
+            ) {
+              return total;
+            }
+            return (
+              total +
+              Math.max(
+                Number(entitlement.quantity) -
+                  (redemptionsByEntitlement.get(entitlement.id) ?? 0),
+                0,
+              )
+            );
+          },
+          0,
+        );
+
+        const pendingCapacity = (pendingOrdersResult.data ?? []).reduce(
+          (total, order) => {
+            if (
+              order.expires_at &&
+              new Date(order.expires_at).getTime() <= now
+            ) {
+              return total;
+            }
+            const metadata = isObject(order.metadata) ? order.metadata : {};
+            const targetVaultId = metadata.cash_vault_id;
+            if (
+              typeof targetVaultId === 'string' &&
+              targetVaultId !== input.cashVaultId
+            ) {
+              return total;
+            }
+            const quantity = Number(metadata.quantity ?? 1);
+            return (
+              total +
+              (Number.isInteger(quantity) && quantity > 0 ? quantity : 1) *
+                CAPACITY_INCREMENT
+            );
+          },
+          0,
+        );
+
+        if (
+          100_000 +
+            appliedCapacity +
+            unusedCapacity +
+            pendingCapacity +
+            requestedQuantity * CAPACITY_INCREMENT >
+          300_000
+        ) {
+          return jsonError(
+            'Retail Starter Cash Vaults can hold up to 300,000 units, including purchased capacity.',
+            409,
+          );
+        }
+      }
     }
 
     /*

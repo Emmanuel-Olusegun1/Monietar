@@ -77,6 +77,7 @@ type Plan =
   | 'borderless-pro';
 
 type PeriodKey =
+  | 'all-time'
   | 'today'
   | 'this-week'
   | 'this-month'
@@ -191,6 +192,10 @@ const periods: {
   key: PeriodKey;
   label: string;
 }[] = [
+  {
+    key: 'all-time',
+    label: 'All time',
+  },
   {
     key: 'today',
     label: 'Today',
@@ -315,7 +320,11 @@ function getTodayInputValue() {
   return getLagosDateString();
 }
 
-function getPeriodRange(period: PeriodKey) {
+function getPeriodRange(
+  period: PeriodKey,
+): { start: string; end: string } | null {
+  if (period === 'all-time') return null;
+
   const today = parseDateOnly(
     getLagosDateString()
   );
@@ -659,16 +668,45 @@ function getPeriodChartPoints(
   period: PeriodKey,
   transactions: Transaction[]
 ): ChartPoint[] {
-  const range =
-    getPeriodRange(period);
-
-  const start =
-    parseDateOnly(range.start);
-
-  const end =
-    parseDateOnly(range.end);
-
   const points: ChartPoint[] = [];
+
+  if (period === 'all-time') {
+    const monthlyTotals = new Map<string, ChartPoint>();
+
+    for (const transaction of transactions) {
+      const month = transaction.date.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
+
+      const point = monthlyTotals.get(month) ?? {
+        key: month,
+        label: new Intl.DateTimeFormat('en-NG', {
+          month: 'short',
+          year: '2-digit',
+          timeZone: 'UTC',
+        }).format(parseDateOnly(`${month}-01`)),
+        moneyIn: 0,
+        moneyOut: 0,
+      };
+
+      if (transaction.type === 'income') {
+        point.moneyIn += transaction.amount;
+      } else {
+        point.moneyOut += transaction.amount;
+      }
+
+      monthlyTotals.set(month, point);
+    }
+
+    return [...monthlyTotals.values()].sort((a, b) =>
+      a.key.localeCompare(b.key)
+    );
+  }
+
+  const range = getPeriodRange(period);
+  if (!range) return points;
+
+  const start = parseDateOnly(range.start);
+  const end = parseDateOnly(range.end);
 
   if (period === 'today') {
     for (
@@ -1555,7 +1593,7 @@ export default function TransactionsPage() {
     (item) =>
       item.key ===
       selectedPeriod
-  ) ?? periods[2];
+  ) ?? periods.find((item) => item.key === 'this-month') ?? periods[0];
 
   const periodRange =
     useMemo(
@@ -1699,10 +1737,9 @@ export default function TransactionsPage() {
           }
 
           if (
-            transaction.date <
-              periodRange.start ||
-            transaction.date >
-              periodRange.end
+            periodRange &&
+            (transaction.date < periodRange.start ||
+              transaction.date > periodRange.end)
           ) {
             return false;
           }
@@ -1753,8 +1790,8 @@ export default function TransactionsPage() {
         }
       );
     }, [
-      periodRange.end,
-      periodRange.start,
+      periodRange?.end,
+      periodRange?.start,
       search,
       selectedAccount,
       selectedCategory,

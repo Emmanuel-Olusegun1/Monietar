@@ -533,7 +533,7 @@ export default function AssistantTransactionsPage() {
                 }
                 className="h-10 w-full appearance-none border border-gray-200 bg-white pl-9 pr-8 text-xs text-gray-600 outline-none focus:border-emerald-700 sm:w-[160px]"
               >
-                <option value="all">All dates</option>
+                <option value="all">All time</option>
                 <option value="today">Today</option>
                 <option value="this-week">This week</option>
                 <option value="this-month">This month</option>
