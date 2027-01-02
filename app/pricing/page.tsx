@@ -37,6 +37,7 @@ type Plan = {
   popular: boolean;
   discounted: boolean;
   url: string;
+  comingSoon?: boolean;
 };
 
 type CheckoutForm = {
@@ -215,10 +216,11 @@ const plans: Record<PlanKey, Plan> = {
       'Weekly AI Voice Report Card summaries (Pidgin or English)',
       'Dedicated account priority channels',
     ],
-    cta: 'Lock In 50% Discount',
+    cta: 'Coming Soon',
     popular: false,
     discounted: true,
     url: '#waitlist-section',
+    comingSoon: true,
   },
 };
 
@@ -985,6 +987,8 @@ export default function PricingPage() {
   };
 
   const openCheckout = (planKey: PaidPlanKey) => {
+    if (plans[planKey].comingSoon) return;
+
     setSelectedPlan(planKey);
     setCheckoutForm(initialCheckoutForm);
     setCardForm(initialCardForm);
@@ -1656,13 +1660,17 @@ export default function PricingPage() {
                         0{index + 1}
                       </span>
 
-                      {plan.popular && (
+                      {plan.comingSoon ? (
+                        <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.15em] text-gray-600">
+                          Coming Soon
+                        </span>
+                      ) : plan.popular ? (
                         <span className="text-[9px] font-semibold uppercase tracking-[0.15em] text-emerald-900">
                           Most Popular
                         </span>
-                      )}
+                      ) : null}
 
-                      {plan.discounted && !plan.popular && (
+                      {!plan.comingSoon && plan.discounted && !plan.popular && (
                         <span className="text-[9px] font-semibold uppercase tracking-[0.15em] text-emerald-900">
                           50% Waitlist
                         </span>
@@ -1680,7 +1688,8 @@ export default function PricingPage() {
                     </div>
 
                     <div className="mt-8 border-y border-gray-200 py-6">
-                      {price.originalAmount !== null &&
+                      {!plan.comingSoon &&
+                        price.originalAmount !== null &&
                         price.originalAmount > 0 && (
                           <span className="block text-sm text-gray-400 line-through">
                             {price.symbol}
@@ -1701,7 +1710,9 @@ export default function PricingPage() {
                         </span>
                       </div>
 
-                      {billingPeriod === 'yearly' && price.amount > 0 && (
+                      {!plan.comingSoon &&
+                        billingPeriod === 'yearly' &&
+                        price.amount > 0 && (
                         <p className="mt-2 text-[10px] uppercase tracking-[0.12em] text-emerald-900">
                           Includes 2 months free
                         </p>
@@ -1739,18 +1750,25 @@ export default function PricingPage() {
                     {isPaidPlan ? (
                       <motion.button
                         type="button"
+                        disabled={plan.comingSoon}
                         onClick={() =>
                           openCheckout(key as PaidPlanKey)
                         }
-                        whileHover={{ x: 3 }}
-                        className={`mt-8 flex w-full cursor-pointer items-center justify-between border-t pt-4 text-left text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
-                          plan.popular
-                            ? 'border-emerald-900 text-emerald-900'
-                            : 'border-gray-300 text-gray-600 hover:border-emerald-900 hover:text-emerald-900'
+                        whileHover={plan.comingSoon ? undefined : { x: 3 }}
+                        className={`mt-8 flex w-full items-center justify-between border-t pt-4 text-left text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
+                          plan.comingSoon
+                            ? 'cursor-not-allowed border-gray-200 text-gray-400'
+                            : plan.popular
+                              ? 'cursor-pointer border-emerald-900 text-emerald-900'
+                              : 'cursor-pointer border-gray-300 text-gray-600 hover:border-emerald-900 hover:text-emerald-900'
                         }`}
                       >
                         <span>{plan.cta}</span>
-                        <ArrowUpRight className="h-4 w-4" />
+                        {plan.comingSoon ? (
+                          <Clock3 className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                        )}
                       </motion.button>
                     ) : (
                       <motion.a

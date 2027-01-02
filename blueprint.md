@@ -26,6 +26,8 @@ reports, and plan-based feature access.
   against the currently effective subscription, including start and expiry dates.
 - Transaction exports, AI endpoints, exchange-rate endpoints, bank limits, and
   team access use the same current-plan source instead of Auth metadata.
+- Borderless Pro is marked Coming Soon on both pricing surfaces, and its
+  checkout action is disabled.
 - Contact submissions send branded two-way email notifications.
 - New email signups trigger a branded welcome email through Resend; email delivery
   failures do not undo a successful account signup.
