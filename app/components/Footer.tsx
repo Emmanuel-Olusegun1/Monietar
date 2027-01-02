@@ -1,7 +1,6 @@
-
 'use client';
 
-import { motion } from 'framer-motion';
+import { motion, MotionConfig } from 'framer-motion';
 import {
   Instagram,
   Linkedin,
@@ -74,28 +73,42 @@ export default function Footer() {
   return (
     <footer className="relative isolate overflow-hidden bg-[#f1f1f1] text-gray-500">
 
-    {/* Full-width background wordmark */}
-<div
-  aria-hidden="true"
-  className="poin~ter-events-none absolute inset-x-0 bottom-0 z-0 flex w-full justify-center overflow-hidden"
->
-  <span
-    className="block w-full select-none whitespace-nowrap text-center text-[22vw] font-black leading-[0.72] tracking-[-0.09em] text-emerald-950/[0.045]"
-    style={{
-      WebkitMaskImage:
-        'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
-      maskImage:
-        'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
-    }}
-  >
-    MONIETAR
-  </span>
-</div>
+      {/* Full-width background wordmark */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex w-full justify-center overflow-hidden"
+      >
+        <span
+          className="block w-full select-none whitespace-nowrap text-center text-[22vw] font-black leading-[0.72] tracking-[-0.09em] text-emerald-950/[0.045]"
+          style={{
+            WebkitMaskImage:
+              'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
+            maskImage:
+              'linear-gradient(to bottom, transparent 0%, black 20%, black 65%, transparent 100%)',
+          }}
+        >
+          MONIETAR
+        </span>
+      </div>
 
-      <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
+      <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
 
-        {/* Top rule */}
-        <div className="border-t border-gray-300" />
+        {/* Top rule with money flowing along it */}
+        <MotionConfig reducedMotion="user">
+          <div aria-hidden="true" className="relative h-px bg-gray-300">
+            {[0, 2.5, 5].map((delay) => (
+              <motion.div
+                key={delay}
+                initial={{ x: '0%', opacity: 0 }}
+                animate={{ x: ['0%', '100%'], opacity: [0, 1, 1, 0] }}
+                transition={{ duration: 7.5, delay, repeat: Infinity, ease: 'linear' }}
+                className="absolute inset-x-0 top-0"
+              >
+                <span className="absolute -top-[3px] right-0 h-[7px] w-[7px] bg-emerald-900" />
+              </motion.div>
+            ))}
+          </div>
+        </MotionConfig>
 
         {/* Main footer */}
         <div className="grid grid-cols-2 gap-x-8 gap-y-12 py-12 sm:py-16 md:grid-cols-4 lg:grid-cols-[1.5fr_1fr_1fr_1fr] lg:gap-12 lg:py-20">
@@ -181,7 +194,7 @@ export default function Footer() {
 
         {/* Bottom metadata */}
         <motion.div
-          className="relative z-10 border-t border-gray-300 py-5"
+          className="border-t border-gray-300 py-5"
           initial={{ opacity: 0 }}
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}

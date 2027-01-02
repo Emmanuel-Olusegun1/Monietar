@@ -2,7 +2,6 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import PlanVisual from './PlanVisual';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -970,7 +969,7 @@ export default function Pricing() {
     setSelectedPlan(planKey);
     setCustomer(initialCustomer);
     setCard(initialCard);
-    setPaymentMethod(currency === 'NGN' ? 'bank_transfer' : 'card');
+    setPaymentMethod('bank_transfer');
     setPin('');
     setOtp('');
     setCheckoutError('');
@@ -1242,9 +1241,7 @@ export default function Pricing() {
     }
   };
 
-  const handleAuthorization = async (event: React.FormEvent) => {
-    event.preventDefault();
-
+  const handleAuthorization = async () => {
     if (!checkoutResult?.reference || !authorizationType) {
       return;
     }
@@ -1612,7 +1609,7 @@ export default function Pricing() {
                       </span>
 
                       {plan.comingSoon ? (
-                        <span className="bg-gray-100 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.15em] text-gray-600">
+                        <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.15em] text-gray-600">
                           Coming Soon
                         </span>
                       ) : plan.popular ? (
@@ -1675,8 +1672,6 @@ export default function Pricing() {
                         </p>
                       )}
                     </div>
-
-                    <PlanVisual plan={key} />
 
                     <ul className="mt-7 flex-1 space-y-3">
                       {plan.features.map((feature, featureIndex) => (
@@ -1991,7 +1986,7 @@ export default function Pricing() {
            aria-modal="true"
            aria-labelledby="checkout-title"
          >
-           <div className="relative my-auto w-full max-w-2xl bg-white">
+           <div className="relative my-auto w-full max-w-2xl bg-white shadow-2xl">
              <div className="flex items-start justify-between border-b border-gray-200 px-6 py-5 sm:px-8">
                <div>
                  <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-900">

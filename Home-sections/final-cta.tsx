@@ -170,14 +170,14 @@ export default function FinalCTA() {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="Enter your email"
-                        className="box-border block h-12 w-full min-w-0 appearance-none rounded-xl border border-gray-300 bg-white px-4 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 sm:rounded-full sm:px-5"
+                        className="box-border block h-12 w-full min-w-0 appearance-none border border-gray-300 bg-white px-4 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 sm:px-5"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={isLoading}
-                      className="box-border flex h-12 w-full flex-shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-900 px-6 text-sm font-semibold text-white transition-colors duration-200 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:min-w-[150px] sm:rounded-full"
+                      className="box-border flex h-12 w-full flex-shrink-0 cursor-pointer items-center justify-center gap-2 bg-emerald-900 px-6 text-sm font-semibold text-white transition-colors duration-200 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:min-w-[150px]"
                     >
                       {isLoading ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
