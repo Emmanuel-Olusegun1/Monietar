@@ -111,7 +111,7 @@ export default function Hero() {
                         className="mb-7 flex items-center gap-3 sm:mb-8"
                     >
                         <span className="text-[9px] hidden md:block font-semibold uppercase tracking-[0.2em] text-gray-500 sm:text-xs sm:tracking-[0.25em]">
-                            Financial clarity for growing businesses
+                            Financial clarity for every businesses
                         </span>
                     </motion.div>
 
@@ -193,7 +193,7 @@ export default function Hero() {
                                     }
                                     required
                                     disabled={loading}
-                                    className="h-12 w-full min-w-0 rounded-xl border border-gray-300 bg-white px-4 text-sm text-slate-900 outline-none transition-all placeholder:text-gray-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100 disabled:opacity-70 sm:h-12 sm:flex-1 sm:rounded-full sm:px-5"
+                                    className="h-12 w-full min-w-0 border border-gray-300 bg-white px-4 text-sm text-slate-900 outline-none transition-all placeholder:text-gray-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100 disabled:opacity-70 sm:h-12 sm:flex-1 sm:px-5"
                                 />
 
                                 <motion.button
@@ -201,7 +201,7 @@ export default function Hero() {
                                     disabled={loading}
                                     whileHover={{ scale: 1.02 }}
                                     whileTap={{ scale: 0.98 }}
-                                    className="flex h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-900 px-6 text-sm font-medium text-white transition-colors duration-200 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:min-w-[145px] sm:rounded-full"
+                                    className="flex h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 bg-emerald-900 px-6 text-sm font-medium text-white transition-colors duration-200 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:min-w-[145px]"
                                 >
                                     {loading ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { motion, useReducedMotion, type TargetAndTransition } from 'framer-motion';
 import { Check, Download, FileText, Landmark, Undo2, Wallet } from 'lucide-react';
 
-const chip = 'rounded-lg border border-emerald-100 bg-white px-3 py-2 text-xs font-medium text-gray-700';
+const chip = 'border border-emerald-100 bg-white px-3 py-2 text-xs font-medium text-gray-700';
 
 type Values = Record<string, number>;
 
@@ -37,7 +37,7 @@ function Pop({ from = { opacity: 0, y: 14, scale: 0.85 }, to = { opacity: 1, y: 
 // An SVG line that draws itself
 function Draw({ d, delay = 0, width = 4 }: { d: string; delay?: number; width?: number }) {
     return (
-        <motion.path d={d} fill="none" stroke="#064e3b" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" variants={useCycle({ pathLength: 0, opacity: 0 }, { pathLength: 1, opacity: 1 }, delay)} />
+        <motion.path d={d} fill="none" stroke="#064e3b" strokeWidth={width} strokeLinecap="square" strokeLinejoin="miter" variants={useCycle({ pathLength: 0, opacity: 0 }, { pathLength: 1, opacity: 1 }, delay)} />
     );
 }
 
@@ -46,9 +46,9 @@ function Bar({ label, level, delay = 0, colour = 'bg-emerald-800' }: { label: st
     return (
         <div className="flex w-full items-center gap-3 text-xs text-gray-700">
             <span className="w-14 shrink-0">{label}</span>
-            <div className="h-2.5 w-full rounded-full bg-white">
+            <div className="h-2.5 w-full bg-white">
                 <div style={{ width: `${level}%` }} className="h-full">
-                    <Pop from={{ scaleX: 0 }} to={{ scaleX: 1 }} delay={delay} className={`h-full origin-left rounded-full ${colour}`} />
+                    <Pop from={{ scaleX: 0 }} to={{ scaleX: 1 }} delay={delay} className={`h-full origin-left ${colour}`} />
                 </div>
             </div>
         </div>
@@ -65,7 +65,7 @@ const visuals: Record<string, ReactNode> = {
     ),
     'Invoices and receipts': (
         <svg viewBox="0 0 80 90" className="h-24">
-            <rect x="8" y="3" width="64" height="84" rx="8" fill="white" />
+            <rect x="8" y="3" width="64" height="84" fill="white" />
             <Draw d="M20 20H60" />
             <Draw d="M20 36H52" delay={0.25} />
             <Draw d="M20 52H58" delay={0.5} />
@@ -90,7 +90,7 @@ const visuals: Record<string, ReactNode> = {
             <Wallet className="h-9 w-9" />
             <div className="relative h-5 w-24">
                 {[0, 0.3, 0.6].map((delay) => (
-                    <Pop key={delay} from={{ x: 0, opacity: 0 }} to={{ x: 76, opacity: 1 }} delay={delay} className="absolute left-0 top-0 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white">
+                    <Pop key={delay} from={{ x: 0, opacity: 0 }} to={{ x: 76, opacity: 1 }} delay={delay} className="absolute left-0 top-0 flex h-5 w-5 items-center justify-center bg-amber-500 text-[10px] font-bold text-white">
                         ₦
                     </Pop>
                 ))}
@@ -100,8 +100,8 @@ const visuals: Record<string, ReactNode> = {
     ),
     'Multi-currency': (
         <div className="flex gap-3">
-            {['₦', 'CFA', '$'].map((sign, i) => (
-                <Pop key={sign} from={{ rotateY: 90, opacity: 0 }} to={{ rotateY: 0, opacity: 1 }} delay={i * 0.3} className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-emerald-800 bg-white text-sm font-bold text-emerald-900">
+            {['₦', 'CFA'].map((sign, i) => (
+                <Pop key={sign} from={{ rotateY: 90, opacity: 0 }} to={{ rotateY: 0, opacity: 1 }} delay={i * 0.3} className="flex h-12 w-12 items-center justify-center border-2 border-emerald-800 bg-white text-sm font-bold text-emerald-900">
                     {sign}
                 </Pop>
             ))}
@@ -118,8 +118,8 @@ const visuals: Record<string, ReactNode> = {
         <div className="flex gap-4">
             {['A', 'B', 'C'].map((person, i) => (
                 <div key={person} className="relative">
-                    <Pop delay={i * 0.2} className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-800 text-sm font-semibold text-white">{person}</Pop>
-                    <Pop from={{ scale: 0 }} to={{ scale: 1 }} delay={0.6 + i * 0.2} className="absolute -right-1 -top-1 rounded-full border border-emerald-100 bg-white p-0.5">
+                    <Pop delay={i * 0.2} className="flex h-12 w-12 items-center justify-center bg-emerald-800 text-sm font-semibold text-white">{person}</Pop>
+                    <Pop from={{ scale: 0 }} to={{ scale: 1 }} delay={0.6 + i * 0.2} className="absolute -right-1 -top-1 border border-emerald-100 bg-white p-0.5">
                         <Check className="h-3.5 w-3.5 text-emerald-700" />
                     </Pop>
                 </div>
@@ -136,14 +136,14 @@ const visuals: Record<string, ReactNode> = {
     Reports: (
         <div className="flex items-center gap-4 text-emerald-900">
             <FileText className="h-14 w-14" strokeWidth={1.4} />
-            <Pop from={{ y: -18, opacity: 0 }} to={{ y: 0, opacity: 1 }} className="rounded-full border border-emerald-100 bg-white p-3">
+            <Pop from={{ y: -18, opacity: 0 }} to={{ y: 0, opacity: 1 }} className="border border-emerald-100 bg-white p-3">
                 <Download className="h-5 w-5" />
             </Pop>
         </div>
     ),
     'Credit readiness': (
         <svg viewBox="0 0 120 70" className="h-24">
-            <path d="M12 62A48 48 0 0 1 108 62" fill="none" stroke="white" strokeWidth="12" strokeLinecap="round" />
+            <path d="M12 62A48 48 0 0 1 108 62" fill="none" stroke="white" strokeWidth="12" strokeLinecap="square" />
             <Draw d="M12 62A48 48 0 0 1 94 28" width={12} />
         </svg>
     ),
@@ -163,7 +163,7 @@ const visuals: Record<string, ReactNode> = {
 export default function FeatureVisual({ name }: { name: string }) {
     return (
         // Animations play while the card is on screen
-        <motion.div aria-hidden="true" initial="off" whileInView="on" viewport={{ amount: 0.5 }} className="flex h-36 items-center justify-center overflow-hidden rounded-2xl bg-emerald-50 p-5">
+        <motion.div aria-hidden="true" initial="off" whileInView="on" viewport={{ amount: 0.5 }} className="flex h-36 items-center justify-center overflow-hidden bg-emerald-50 p-5">
             {visuals[name]}
         </motion.div>
     );
