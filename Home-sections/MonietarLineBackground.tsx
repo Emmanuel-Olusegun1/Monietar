@@ -17,11 +17,23 @@ const AFRICA: Point[] = [
 const LAGOS: Point = [3.4, 6.5];
 const CITIES: Point[] = [[-17.4, 14.7], [31.2, 30], [36.8, -1.3], [28, -26.2]];
 
-// Names that orbit the globe on large screens
+// Names scattered over the globe
 const AFRICAN_COUNTRIES = 'Algeria|Angola|Benin|Botswana|Burkina Faso|Burundi|Cabo Verde|Cameroon|Central African Republic|Chad|Comoros|Congo|DR Congo|Côte d’Ivoire|Djibouti|Egypt|Equatorial Guinea|Eritrea|Eswatini|Ethiopia|Gabon|Gambia|Ghana|Guinea|Guinea-Bissau|Kenya|Lesotho|Liberia|Libya|Madagascar|Malawi|Mali|Mauritania|Mauritius|Morocco|Mozambique|Namibia|Niger|Nigeria|Rwanda|São Tomé and Príncipe|Senegal|Seychelles|Sierra Leone|Somalia|South Africa|South Sudan|Sudan|Tanzania|Togo|Tunisia|Uganda|Zambia|Zimbabwe'.split('|');
 const NIGERIAN_STATES = 'Abia|Adamawa|Akwa Ibom|Anambra|Bauchi|Bayelsa|Benue|Borno|Cross River|Delta|Ebonyi|Edo|Ekiti|Enugu|Gombe|Imo|Jigawa|Kaduna|Kano|Katsina|Kebbi|Kogi|Kwara|Lagos|Nasarawa|Niger|Ogun|Ondo|Osun|Oyo|Plateau|Rivers|Sokoto|Taraba|Yobe|Zamfara|Abuja'.split('|');
 const PLACES = NIGERIAN_STATES; // or AFRICAN_COUNTRIES
-const VISIBLE = 12; // names on the ring at one time
+const DESKTOP_NAMES = 22;
+const MOBILE_NAMES = 12; // fewer, so a small screen isn't crowded
+
+// Spread points evenly over the whole sphere: [longitude, latitude, height]
+const scatter = (count: number) =>
+    Array.from({ length: count }, (_, i) => [
+        i * 137.5,
+        (Math.asin(-0.85 + (1.7 * (i + 0.5)) / count) * 180) / Math.PI,
+        1.02,
+    ]);
+
+const DESKTOP_SPOTS = scatter(DESKTOP_NAMES);
+const MOBILE_SPOTS = scatter(MOBILE_NAMES);
 
 const SPEED = 8; // degrees per second
 const TILT = (12 * Math.PI) / 180;
@@ -67,8 +79,8 @@ export default function RotatingGlobeBackground() {
             const j = Math.floor(Math.random() * (i + 1));
             [queue[i], queue[j]] = [queue[j], queue[i]];
         }
-        const ring = queue.splice(0, VISIBLE);
-        const swapped = ring.map(() => false);
+        const shown = queue.splice(0, DESKTOP_NAMES);
+        const swapped = shown.map(() => false);
 
         const draw = (time: number) => {
             const seconds = still ? 0 : time / 1000;
@@ -128,28 +140,30 @@ export default function RotatingGlobeBackground() {
                 }
             });
 
-            if (window.innerWidth >= 1024) {
-                ctx.font = '600 15px system-ui, sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = EMERALD;
-                ctx.strokeStyle = '#f1f1f1'; // halo so names stay readable over lines
-                ctx.lineWidth = 4;
-                ring.forEach((name, i) => {
-                    const at = project([(i * 360) / VISIBLE, -28, 1.18]);
-                    ctx.globalAlpha = at.z > 0 ? 1 : 0.2;
-                    ctx.strokeText(name, at.x, at.y);
-                    ctx.fillText(name, at.x, at.y);
+            const small = window.innerWidth < 1024;
+            ctx.font = `600 ${small ? 11 : 15}px system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = EMERALD;
+            ctx.strokeStyle = '#f1f1f1'; // halo so names stay readable over lines
+            ctx.lineWidth = 4;
+            (small ? MOBILE_SPOTS : DESKTOP_SPOTS).forEach((spot, i) => {
+                const at = project(spot);
+                // Names fade in as they turn towards the viewer
+                if (at.z > 0) {
+                    ctx.globalAlpha = Math.min(1, at.z * 2);
+                    ctx.strokeText(shown[i], at.x, at.y);
+                    ctx.fillText(shown[i], at.x, at.y);
+                }
 
-                    // Change the name while it is directly behind the globe
-                    const behind = at.z < -0.8;
-                    if (behind && !swapped[i]) {
-                        queue.push(ring[i]);
-                        ring[i] = queue.shift()!;
-                    }
-                    swapped[i] = behind;
-                });
-            }
+                // Change the name while it is hidden behind the globe
+                const behind = at.z < -0.5;
+                if (behind && !swapped[i]) {
+                    queue.push(shown[i]);
+                    shown[i] = queue.shift()!;
+                }
+                swapped[i] = behind;
+            });
 
             if (!still) frame = requestAnimationFrame(draw);
         };
@@ -170,7 +184,7 @@ export default function RotatingGlobeBackground() {
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <canvas
                 ref={ref}
-                className="absolute left-1/2 top-[42%] aspect-square w-[115vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 opacity-45 sm:left-auto sm:right-[-96px] sm:top-1/2 sm:w-[700px] sm:max-w-none sm:translate-x-0 sm:opacity-60 lg:right-0 lg:w-[820px] lg:opacity-70"
+                className="absolute left-1/2 top-[42%] aspect-square w-[115vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 opacity-55 sm:left-auto sm:right-[-96px] sm:top-1/2 sm:w-[700px] sm:max-w-none sm:translate-x-0 sm:opacity-60 lg:right-0 lg:w-[820px] lg:opacity-70"
             />
         </div>
     );
